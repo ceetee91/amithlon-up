@@ -1,0 +1,188 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* The sound card: five requests of Amithlon's sound driver on /dev/dsp0.
+ *
+ * The driver maps the card's ring buffer, starts the card, and from then on
+ * writes one fragment for every fragment the card reports as played. It
+ * therefore stays one whole buffer ahead of the card. docs/SOUND.md has the
+ * details and the measurements behind the changes made here.
+ */
+#include <linux/soundcard.h>
+
+/* The driver's devices are /dev/dsp0 and /dev/mixer0, which /soundinit
+ * makes the OSS devices of the card it chose: of the first card they are
+ * 14:3 and 14:0, of each further card 16 more. */
+#define OSS_DSP 3
+#define OSS_MIXER 0
+
+static int fd_is_oss(long pid, int fd, unsigned int kind)
+{
+    char path[48];
+    struct stat info;
+
+    if (fd < 0)
+        return 0;
+    (void)format(path, sizeof(path), "/proc/%ld/fd/%d", pid, fd);
+    return sys(__NR_stat, path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFCHR &&
+           (info.st_rdev & ~0xf0UL) == DEVICE(14, kind);
+}
+
+/* Whenever it opens the card, the driver sets two of its volumes: the OSS
+ * "volume", which is ALSA's Master control, to what the AHI preferences
+ * say, and that is full; and the OSS "pcm" to full. On a real card full is
+ * as loud as the machine gets, and where a control goes above 0 dB (the
+ * PCM control of an AC97 codec: +12 dB) it is louder than undistorted.
+ *
+ * With amithlon.volume=N on the kernel command line the card's volumes are
+ * the ones /soundinit has set from that number (sound_init.c), and these
+ * two requests of the driver are answered with success and not passed on.
+ * Without the option they pass, as on the original.
+ */
+static int sound_volume_fixed(void)
+{
+    static int fixed = -1;
+
+    if (fixed < 0)
+        fixed = boot_option("amithlon.volume");
+    return fixed;
+}
+
+/* The end of a sound holds the emulator up for at most the first of these,
+ * and no longer once the card has stood still for the second. */
+#define DRAIN_LIMIT_MS 400
+#define DRAIN_STALLED_MS 60
+
+/* The task whose request to start the card is under way, and whether the
+ * card is running because such a request succeeded. */
+static const struct task *sound_starting;
+static int sound_playing;
+
+/* The driver stops the card the moment AHI has handed over the last of a
+ * sound, when the card still has a buffer of it to play: the end of every
+ * sound was cut off. So the request to stop is held back here, with the
+ * driver's task stopped at it, until the card has played what the driver
+ * wrote. That is the whole Amiga standing still for up to the length of
+ * the buffer, 46 ms, once at the end of a sound.
+ *
+ * How far the card has to play follows from its position alone. The driver
+ * wrote one fragment for each one played, so it has written up to the last
+ * fragment boundary the card passed, plus one buffer. Behind that the ring
+ * holds old sound, which must not be heard again. An emulated card does
+ * not play evenly but takes its sound in steps (QEMU: about 10 ms), so the
+ * wait ends as soon as one more step, as large as the largest seen, could
+ * go past the end; at least one fragment is always left.
+ *
+ * The descriptor is the driver's own, duplicated into this process, so
+ * that the position can be asked for without the driver. Its thread that
+ * asks the same question has been ended before the request to stop.
+ */
+static void sound_drain(const struct task *task, int fd)
+{
+    long process = sys(__NR_pidfd_open, task->pid, 0);
+    long dsp = process < 0 ? -1 : sys(__NR_pidfd_getfd, process, fd, 0);
+    struct audio_buf_info layout;
+    struct count_info played;
+
+    if (dsp >= 0 && sys(__NR_ioctl, dsp, SNDCTL_DSP_GETOSPACE, &layout) == 0 && layout.fragsize > 0 &&
+        sys(__NR_ioctl, dsp, SNDCTL_DSP_GETOPTR, &played) == 0) {
+        int start = played.bytes, before = played.bytes, step = layout.fragsize;
+        int end = (start / layout.fragsize + layout.fragstotal) * layout.fragsize;
+        unsigned int stalled = 0;
+
+        for (unsigned int ms = 0; ms < DRAIN_LIMIT_MS && played.bytes >= start && played.bytes + step <= end; ++ms) {
+            sleep_ms(1);
+            if (sys(__NR_ioctl, dsp, SNDCTL_DSP_GETOPTR, &played))
+                break;
+            if (played.bytes - before > step)
+                step = played.bytes - before;
+            stalled = played.bytes == before ? stalled + 1 : 0;
+            before = played.bytes;
+            if (stalled == DRAIN_STALLED_MS)
+                break;
+        }
+    }
+    if (dsp >= 0)
+        (void)sys(__NR_close, dsp);
+    if (process >= 0)
+        (void)sys(__NR_close, process);
+}
+
+/* The driver opens the card for playing and recording and, before it looks
+ * at whether the card can record at all, asks how much there is to read
+ * (SNDCTL_DSP_GETISPACE) and gives up if that fails. An OSS driver of 2001
+ * answered; ALSA's emulation refuses when the device has no recording
+ * side: an HDMI output, many USB DACs, a codec with outputs only. Such a
+ * card would be silent. So the question is asked here first, on a copy of
+ * the driver's descriptor, and if it fails the driver gets the layout of
+ * the playing side with nothing to read. Its next steps find out by
+ * themselves that the card cannot record, and it goes on playing only.
+ * Returns 1 if the request was answered here.
+ */
+static int sound_no_recording(struct task *task, int fd, __u32 pointer)
+{
+    long process = sys(__NR_pidfd_open, task->pid, 0);
+    long dsp = process < 0 ? -1 : sys(__NR_pidfd_getfd, process, fd, 0);
+    struct audio_buf_info space;
+    int answered = 0;
+
+    if (dsp >= 0 && sys(__NR_ioctl, dsp, SNDCTL_DSP_GETISPACE, &space) != 0 &&
+        sys(__NR_ioctl, dsp, SNDCTL_DSP_GETOSPACE, &space) == 0) {
+        space.fragments = 0;
+        space.bytes = 0;
+        answered = tracee_write(task->pid, pointer, &space, sizeof(space)) == 0;
+    }
+    if (dsp >= 0)
+        (void)sys(__NR_close, dsp);
+    if (process >= 0)
+        (void)sys(__NR_close, process);
+    if (answered)
+        call_cancel(task, 0);
+    return answered;
+}
+
+/* A task is about to make an ioctl request. Returns 1 if it is one of the
+ * few on the sound card that are handled here.
+ */
+static int sound_ioctl(struct task *task, int fd, __u32 request, __u32 pointer)
+{
+    int value;
+
+    if (request == SNDCTL_DSP_GETISPACE)
+        return fd_is_oss(task->pid, fd, OSS_DSP) && sound_no_recording(task, fd, pointer);
+    if (request == MIXER_WRITE(SOUND_MIXER_VOLUME) || request == MIXER_WRITE(SOUND_MIXER_PCM)) {
+        /* The driver makes these requests on the dsp device, which OSS
+         * allows, although it has /dev/mixer0 open as well. */
+        if (!sound_volume_fixed() ||
+            (!fd_is_oss(task->pid, fd, OSS_DSP) && !fd_is_oss(task->pid, fd, OSS_MIXER)))
+            return 0;
+        call_cancel(task, 0);
+        return 1;
+    }
+    if ((request != SNDCTL_DSP_SETFRAGMENT && request != SNDCTL_DSP_SETTRIGGER) ||
+        !fd_is_oss(task->pid, fd, OSS_DSP))
+        return 0;
+    if (request == SNDCTL_DSP_SETFRAGMENT) {
+        /* The driver asks for a buffer of at most 3 fragments. Answer
+         * "done" without passing the request on: the layout is then the
+         * one /soundinit has set for the emulator, which the kernel would
+         * otherwise cut down to those 3 fragments. sound_init.c explains
+         * why 3 is the one number it must not be. */
+        call_cancel(task, 0);
+    } else if (tracee_read(task->pid, pointer, &value, sizeof(value)) == 0) {
+        if (value & PCM_ENABLE_OUTPUT) {
+            sound_starting = task;
+        } else if (sound_playing) {
+            sound_playing = 0;
+            sound_drain(task, fd);
+        }
+    }
+    return 1;
+}
+
+/* A traced system call of the task has ended with this result. */
+static void sound_call_exit(const struct task *task, long result)
+{
+    if (task == sound_starting) {
+        sound_starting = 0;
+        sound_playing = result == 0;
+    }
+}

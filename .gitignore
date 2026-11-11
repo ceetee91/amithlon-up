@@ -1,0 +1,5 @@
+# The original media, which you supply (runtime/README.md)
+/AmigaOS XL/
+# Your own files, never published: testers' logs, notes, anything private
+/private/
+__pycache__/

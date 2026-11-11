@@ -1,0 +1,101 @@
+diff --git a/src/osdep/bsdsocket_host.cpp b/src/osdep/bsdsocket_host.cpp
+index 6151ac2..655b40e 100644
+--- a/src/osdep/bsdsocket_host.cpp
++++ b/src/osdep/bsdsocket_host.cpp
+@@ -3979,7 +3979,12 @@ static int copysockaddr_n2a (uae_u32 a_addr, const struct sockaddr_in *addr, uns
+ /*
+  * Copy a hostent object from native space to amiga space
+  */
+-static void copyHostent(TrapContext* ctx, const struct hostent* hostent, SB)
++/* The Amiga's copy of a hostent, allocated before the lookup (host_gethostbynameaddr):
++ * the lookup thread must not call AllocMem. What fits in the 1024 bytes the lookup gets
++ * fits in this, whose pointers are half as long. */
++#define AMIGA_HOSTENT_SIZE 1100
++
++static bool copyHostent(TrapContext* ctx, const struct hostent* hostent, SB)
+ {
+ 	int size = 28;
+ 	int i;
+@@ -4000,6 +4005,11 @@ static void copyHostent(TrapContext* ctx, const struct hostent* hostent, SB)
+ 		size += numaddr * (hostent->h_length + 4);
+ 	}
+ 
++	if (!sb->hostent || size > (int)sb->hostentsize) {
++		write_log("BSDSOCK: WARNING - copyHostent() has no room (%d bytes)\n", size);
++		return false;
++	}
++
+ 	aptr = sb->hostent + 28 + numaliases * 4 + numaddr * 4;
+ 
+ 	// transfer hostent to Amiga memory
+@@ -4020,6 +4030,7 @@ static void copyHostent(TrapContext* ctx, const struct hostent* hostent, SB)
+ 	addstr(ctx, &aptr, hostent->h_name);
+ 	
+ 	bsdsocklib_seterrno(ctx, sb, 0);
++	return true;
+ }
+ 
+ /*
+@@ -4399,9 +4410,10 @@ static int bsdlib_threadfunc(void* arg)
+ 			char buf[1024];
+ 			int herr, ret;
+ 			ret = gethostbyname_r((char*)get_real_address(sb->name), &hent, buf, sizeof(buf), &tmphostent, &herr);
+-			if (ret == 0 && tmphostent) {
+-				copyHostent(ctx, tmphostent, sb);
++			if (ret == 0 && tmphostent && copyHostent(ctx, tmphostent, sb)) {
+ 				bsdsocklib_setherrno(ctx, sb, 0);
++			} else if (ret == 0 && tmphostent) {
++				bsdsocklib_setherrno(ctx, sb, 3); // NO_RECOVERY
+ 			} else {
+ 				bsdsocklib_setherrno(ctx, sb, herr);
+ 				SETERRNO;
+@@ -4409,9 +4421,10 @@ static int bsdlib_threadfunc(void* arg)
+ #else
+ 			std::lock_guard<std::mutex> lock(bsdsock_mutex);
+ 			struct hostent* tmphostent = gethostbyname((char*)get_real_address(sb->name));
+-			if (tmphostent) {
+-				copyHostent(ctx, tmphostent, sb);
++			if (tmphostent && copyHostent(ctx, tmphostent, sb)) {
+ 				bsdsocklib_setherrno(ctx, sb, 0);
++			} else if (tmphostent) {
++				bsdsocklib_setherrno(ctx, sb, 3); // NO_RECOVERY
+ 			} else {
+ 				SETHERRNO;
+ 				SETERRNO;
+@@ -4440,9 +4453,10 @@ static int bsdlib_threadfunc(void* arg)
+ 			char buf[1024];
+ 			int herr, ret;
+ 			ret = gethostbyaddr_r((char*)get_real_address(sb->name), sb->a_addrlen, sb->flags, &hent, buf, sizeof(buf), &tmphostent, &herr);
+-			if (ret == 0 && tmphostent) {
+-				copyHostent(ctx, tmphostent, sb);
++			if (ret == 0 && tmphostent && copyHostent(ctx, tmphostent, sb)) {
+ 				bsdsocklib_setherrno(ctx, sb, 0);
++			} else if (ret == 0 && tmphostent) {
++				bsdsocklib_setherrno(ctx, sb, 3); // NO_RECOVERY
+ 			} else {
+ 				bsdsocklib_setherrno(ctx, sb, herr);
+ 				SETERRNO;
+@@ -4450,9 +4464,10 @@ static int bsdlib_threadfunc(void* arg)
+ #else
+ 			std::lock_guard<std::mutex> lock(bsdsock_mutex);
+ 			struct hostent* tmphostent = gethostbyaddr((const char*)get_real_address(sb->name), sb->a_addrlen, sb->flags);
+-			if (tmphostent) {
+-				copyHostent(ctx, tmphostent, sb);
++			if (tmphostent && copyHostent(ctx, tmphostent, sb)) {
+ 				bsdsocklib_setherrno(ctx, sb, 0);
++			} else if (tmphostent) {
++				bsdsocklib_setherrno(ctx, sb, 3); // NO_RECOVERY
+ 			} else {
+ 				SETHERRNO;
+ 				SETERRNO;
+@@ -5752,6 +5767,10 @@ void host_getservbynameport(TrapContext *ctx, SB, uae_u32 nameport, uae_u32 prot
+ 
+ void host_gethostbynameaddr (TrapContext *ctx, SB, uae_u32 name, uae_u32 namelen, long addrtype)
+ {
++	if (!sb->hostent) {
++		sb->hostent = uae_AllocMem(ctx, AMIGA_HOSTENT_SIZE, 0, sb->sysbase);
++		sb->hostentsize = sb->hostent ? AMIGA_HOSTENT_SIZE : 0;
++	}
+ 	sb->name      = name;
+ 	sb->a_addrlen = namelen;
+ 	sb->flags     = addrtype;

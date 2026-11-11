@@ -1,0 +1,281 @@
+; Amithlon setup. Run once, from an Amiga Shell, with
+;
+;     execute CD0:install
+;
+; when the CD built by runtime/mksetupcd.py is in the drive. Afterwards
+; restart with the normal AmigaOS XL CD; nothing has to be run again.
+; Running it a second time is harmless.
+;
+; It works on both kinds of boot disk and puts the same files in the same
+; places, except for the two things that do not fit on the small one:
+;
+;                      the CD's Workbench (9 MB)   an installed AmigaOS 3.9
+;   TCP/IP stack       Work:AmiTCP                 SYS:Internet/Genesis
+;   test tone          Work:tone.aiff              SYS:tone.aiff
+;
+; The CD's Workbench is the volume "amithlon_hd". It has well under 1 MB
+; free and the stack alone is 2 MB, so there a second disk formatted as
+; "Work" is required. Any other boot disk is taken to be an installed
+; system with room: SYS:Internet/Genesis is where the installer of AmigaOS
+; 3.9 itself puts Genesis, and such a system then needs no second disk.
+;
+; On the boot disk in both cases: the emulator patches and the AmithlonSetup
+; that loads them at every start, the AHI sound driver and preferences (and
+; a newer ahi.device, if the CD was built with one), the network driver and
+; the two scripts that start the network, the command that switches the PC
+; off, the three commands that exchange files with the PC side, Speed, which
+; measures how fast the Amiga is, CD1: for a
+; second CD-ROM drive, and on AmigaOS 3.9 PlayCD's icon set for CD0:.
+;
+; A failed copy stops the script (the Shell's default, FailAt 10). The
+; stack, the biggest part, is written first; the steps that change how the
+; system starts come last.
+
+; --- Which kind of boot disk? ---------------------------------------------
+Assign >T:install.tmp EXISTS SYS:
+Search >NIL: T:install.tmp "amithlon_hd"
+If WARN
+  Set stack SYS:Internet/Genesis
+  Set tone SYS:tone.aiff
+  If NOT EXISTS SYS:Internet
+    MakeDir SYS:Internet
+  EndIf
+Else
+  Set stack Work:AmiTCP
+  Set tone Work:tone.aiff
+  ; Is there a formatted work disk? The CD's startup-sequence makes Work:
+  ; another name for the boot disk when no volume is called Work, so the
+  ; name existing proves nothing.
+  Assign >NIL: EXISTS Work:
+  If WARN
+    Skip NoWork
+  EndIf
+  If EXISTS Work:C/AmithlonC
+    Skip NoWork
+  EndIf
+  ; The earlier sound CD put the 500 KB test tone on the boot disk.
+  If EXISTS SYS:tone.aiff
+    Delete >NIL: SYS:tone.aiff
+  EndIf
+EndIf
+Delete >NIL: T:install.tmp
+
+; --- The TCP/IP stack and the test tone -----------------------------------
+Echo "Copying the TCP/IP stack to $stack ..."
+If NOT EXISTS $stack
+  MakeDir $stack
+EndIf
+Copy >NIL: CD0:AmiTCP $stack ALL
+Copy >NIL: CD0:tone.aiff $tone
+; Some CD filesystems hand out the files without the "executable" flag.
+Protect >NIL: $stack/bin/#? rwed
+Protect >NIL: $stack/kernel/AmiTCP rwed
+
+; --- Boot disk: sound ------------------------------------------------------
+Echo "Installing the sound driver ..."
+Copy >NIL: CD0:Devs/AHI DEVS:AHI
+Copy >NIL: CD0:Devs/AudioModes DEVS:AudioModes
+; AmigaOS 3.9 has the AUDIO: handler already, and keeps its mount file in
+; Storage; the CD's Workbench has neither.
+If NOT EXISTS L:AHI-Handler
+  Copy >NIL: CD0:L/AHI-Handler L:
+EndIf
+If NOT EXISTS DEVS:DOSDrivers/AUDIO
+  Copy >NIL: CD0:Devs/DOSDrivers/AUDIO DEVS:DOSDrivers
+EndIf
+; The preferences select Amithlon's audio mode for every AHI unit. What
+; was there before is kept, once.
+If EXISTS ENVARC:Sys/ahi.prefs
+  If NOT EXISTS ENVARC:Sys/ahi.prefs.orig
+    Copy >NIL: ENVARC:Sys/ahi.prefs ENVARC:Sys/ahi.prefs.orig
+  EndIf
+EndIf
+Copy >NIL: CD0:Prefs/ahi.prefs ENVARC:Sys
+Copy >NIL: CD0:Prefs/ahi.prefs ENV:Sys
+Copy >NIL: CD0:C/xcat C:AmithlonC
+Copy >NIL: CD0:C/xcat.elf C:AmithlonC
+Protect >NIL: C:AmithlonC/xcat rwed
+; "C:AmithlonC/reboot powerdown" switches the PC off, "C:AmithlonC/reboot"
+; starts it again. (AmigaOS 3.9 has a Reboot command of its own in C:,
+; which resets the Amiga; this one is not put in its place.) A setup CD
+; from before 2026-10-13 does not have it.
+If EXISTS CD0:C/reboot
+  Copy >NIL: CD0:C/reboot C:AmithlonC
+  Copy >NIL: CD0:C/reboot.elf C:AmithlonC
+  Protect >NIL: C:AmithlonC/reboot rwed
+EndIf
+; The command wants 10000 bytes of stack and a Shell of AmigaOS 3.9 has
+; 8192, so typed as it is it says so and does nothing. C:PowerOff and
+; C:RestartPC are scripts that set it and run it.
+If EXISTS CD0:C/PowerOff
+  Copy >NIL: CD0:C/PowerOff C:
+  Copy >NIL: CD0:C/RestartPC C:
+  Protect >NIL: C:PowerOff srwed
+  Protect >NIL: C:RestartPC srwed
+EndIf
+; And every Shell gets the stack, so that the command also works as it is
+; typed: S:Shell-Startup, which each new Shell runs, sets it, unless it
+; sets a stack already (the CD's Workbench has "Stack 200000").
+If EXISTS S:Shell-Startup
+  Search >NIL: S:Shell-Startup "Stack "
+  If WARN
+    Echo >>S:Shell-Startup "Stack 20000"
+  EndIf
+EndIf
+; PCGet, PCPut and PCDir copy files from and to the directory
+; amithlon/shared of the USB stick; their x86 half is looked for beside
+; them and in C:AmithlonC. A setup CD from before 2026-10-14, or one built
+; without an assembler, does not have them.
+If EXISTS CD0:C/PCGet
+  Copy >NIL: CD0:C/PCGet C:
+  Copy >NIL: CD0:C/PCPut C:
+  Copy >NIL: CD0:C/PCDir C:
+  Copy >NIL: CD0:C/pcfile.elf C:AmithlonC
+  Protect >NIL: C:PCGet rwed
+  Protect >NIL: C:PCPut rwed
+  Protect >NIL: C:PCDir rwed
+EndIf
+; Speed measures how fast the Amiga is (CPU, FPU, memory, the screen and,
+; with a directory, the disk) and saves it in amithlon/shared on the stick
+; with pcfile.elf, copied above. A setup CD from before 2026-10-16 does
+; not have it.
+If EXISTS CD0:C/Speed
+  Copy >NIL: CD0:C/Speed C:
+  Protect >NIL: C:Speed rwed
+EndIf
+; The ahi.device of the CD's Workbench (5.17) and of AmigaOS 3.9 (5.19)
+; drops a sample at every buffer a player hands over. The old one is kept
+; (as ahi.device.5.17 by earlier versions of this script); to go back, copy
+; it over DEVS:ahi.device.
+If EXISTS CD0:Update/ahi.device
+  If NOT EXISTS DEVS:ahi.device.5.17
+    If NOT EXISTS DEVS:ahi.device.orig
+      Copy >NIL: DEVS:ahi.device DEVS:ahi.device.orig
+    EndIf
+  EndIf
+  Copy >NIL: CD0:Update/ahi.device DEVS:
+EndIf
+
+; --- Boot disk: network ----------------------------------------------------
+Echo "Installing the network driver ..."
+; The .device loads its x86 half from exactly DEVS:networks/amithlon1_net.elf
+Copy >NIL: CD0:Devs/Networks DEVS:Networks
+Copy >NIL: CD0:S/Start-Network S:
+Copy >NIL: CD0:S/Configure-Network S:
+If NOT EXISTS S:User-Startup
+  Echo >S:User-Startup "; S:User-Startup: run by the startup-sequence before Workbench loads"
+EndIf
+Search >NIL: S:User-Startup "Start-Network"
+If WARN
+  Echo >>S:User-Startup "If EXISTS S:Start-Network"
+  Echo >>S:User-Startup "  Execute S:Start-Network"
+  Echo >>S:User-Startup "EndIf"
+EndIf
+
+; --- Boot disk: a second CD-ROM drive --------------------------------------
+; The emulator's cdrom.device has a unit for each CD-ROM drive, from 0, and
+; the Linux side always makes at least two (a drive plugged in later gets
+; the free one). Both systems mount only CD0:. CD1: is mounted at every
+; start from here on; while unit 1 has no drive it is an empty drive.
+; AmigaOS 3.9 keeps the mount files of its AMIthlon drives in Storage, and
+; its startup-sequence mounts DEVS:DOSDrivers/AMIthlon; the CD's Workbench
+; mounts DEVS:DOSDrivers. A setup CD from before 2026-10-15 does not have
+; the file.
+Echo "Adding CD1: for a second CD-ROM drive ..."
+If EXISTS CD0:Devs/DOSDrivers/CD1
+  If EXISTS DEVS:DOSDrivers/AMIthlon
+    If NOT EXISTS DEVS:DOSDrivers/AMIthlon/CD1
+      If EXISTS SYS:Storage/DOSDrivers/AMIthlon/CD1
+        Copy >NIL: SYS:Storage/DOSDrivers/AMIthlon/CD1#? DEVS:DOSDrivers/AMIthlon
+      Else
+        Copy >NIL: CD0:Devs/DOSDrivers/CD1 DEVS:DOSDrivers/AMIthlon
+      EndIf
+    EndIf
+  Else
+    If NOT EXISTS DEVS:DOSDrivers/CD1
+      Copy >NIL: CD0:Devs/DOSDrivers/CD1 DEVS:DOSDrivers
+    EndIf
+  EndIf
+EndIf
+
+; --- Boot disk: PlayCD ------------------------------------------------------
+; AmigaOS 3.9's PlayCD looks for drives of scsi.device and finds none
+; here; started from its icon it says so in a requester. The icon has the
+; tool type DOSDEV=CD0, switched off in parentheses; the CD has the same
+; icon with it switched on. An icon that has it on already, or not at all
+; (one changed by hand), is left alone. The CD's Workbench has no PlayCD.
+; A setup CD from before 2026-10-16 does not have the icon.
+If EXISTS CD0:Icons/PlayCD.info
+  If EXISTS SYS:Utilities/PlayCD.info
+    Search >NIL: SYS:Utilities/PlayCD.info "(DOSDEV=CD0)"
+    If NOT WARN
+      Echo "Letting PlayCD find the CD-ROM drive ..."
+      If NOT EXISTS SYS:Utilities/PlayCD.info.orig
+        Copy >NIL: SYS:Utilities/PlayCD.info SYS:Utilities/PlayCD.info.orig
+      EndIf
+      Copy >NIL: CD0:Icons/PlayCD.info SYS:Utilities
+    EndIf
+  EndIf
+EndIf
+
+; --- Boot disk: emulator patches -------------------------------------------
+; AmithlonSetup is run at the top of the startup-sequence and loads every
+; file in S:amithlon_patches. The one on the CD's Workbench (1.16) does not
+; know about patches at all; AmigaOS 3.9 installs 1.25 and five patches of
+; 2001. The update's AmithlonSetup (1.52) replaces either, and the patches
+; that the update's newer ones replace are removed: loading both versions
+; would install the same fix twice. (They remain in OS3.9-Install.lha on
+; the AmigaOS XL CD.) Other files in the directory are left alone.
+Echo "Installing the emulator patches ..."
+If NOT EXISTS S:amithlon_patches
+  MakeDir S:amithlon_patches
+EndIf
+Copy >NIL: CD0:Patches S:amithlon_patches
+; patch4_compemu_fpp.o replaces these four:
+If EXISTS S:amithlon_patches/patch1_compemu_fpp.o
+  Delete >NIL: S:amithlon_patches/patch1_compemu_fpp.o
+EndIf
+If EXISTS S:amithlon_patches/patch2_compemu_fpp.o
+  Delete >NIL: S:amithlon_patches/patch2_compemu_fpp.o
+EndIf
+If EXISTS S:amithlon_patches/patch3_compemu_fpp.o
+  Delete >NIL: S:amithlon_patches/patch3_compemu_fpp.o
+EndIf
+If EXISTS S:amithlon_patches/patch1_fucomi.o
+  Delete >NIL: S:amithlon_patches/patch1_fucomi.o
+EndIf
+; patch2_vec.o replaces this one:
+If EXISTS S:amithlon_patches/patch1_vec.o
+  Delete >NIL: S:amithlon_patches/patch1_vec.o
+EndIf
+; patch3_mouse.o replaces these two:
+If EXISTS S:amithlon_patches/patch1_mouse.o
+  Delete >NIL: S:amithlon_patches/patch1_mouse.o
+EndIf
+If EXISTS S:amithlon_patches/patch2_mouse.o
+  Delete >NIL: S:amithlon_patches/patch2_mouse.o
+EndIf
+If NOT EXISTS C:AmithlonC/AmithlonSetup.1.16
+  If NOT EXISTS C:AmithlonC/AmithlonSetup.orig
+    Copy >NIL: C:AmithlonC/AmithlonSetup C:AmithlonC/AmithlonSetup.orig
+  EndIf
+EndIf
+Copy >NIL: CD0:C/AmithlonSetup C:AmithlonC
+; Without this flag the startup-sequence stops at its first command.
+Protect >NIL: C:AmithlonC/AmithlonSetup rwed
+
+Echo "Done. Restart with the normal AmigaOS XL CD in the drive."
+Echo "Afterwards:   ping example.com      copy $tone AUDIO:"
+Quit
+
+Lab NoWork
+Delete >NIL: T:install.tmp
+Echo "This is the Workbench from the CD, and there is no volume named Work"
+Echo "to put the TCP/IP stack on (Work: is at present only another name for"
+Echo "the boot disk). Nothing was installed."
+Echo "If the second disk is formatted under another name, rename it:"
+Echo "    relabel DH1: Work"
+Echo "If it is new (Workbench shows DH1:Uninitialized), format it:"
+Echo "    format drive DH1: name Work quick ffs intl noicons"
+Echo "Then restart and run this script again."
+Quit 5

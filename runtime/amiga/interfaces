@@ -1,0 +1,5 @@
+# AmiTCP:db/interfaces - Sana-II interfaces known to the AmiTCP kernel.
+# Unit N of amithlon1_net.device is the Linux interface ethN.
+eth0 DEV=DEVS:Networks/amithlon1_net.device UNIT=0 IPTYPE=2048 ARPTYPE=2054
+# An NE2000 PCI card that the Amiga drives itself. S:Start-Network picks one.
+ne0 DEV=DEVS:Networks/powerne2k.device UNIT=0 IPTYPE=2048 ARPTYPE=2054

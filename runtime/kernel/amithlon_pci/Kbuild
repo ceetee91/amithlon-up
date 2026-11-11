@@ -1,0 +1,3 @@
+obj-m := amithlon_pci.o
+amithlon_pci-y := main.o command.o bars.o irq.o release_code.o
+ccflags-y := -I$(src)/../../include

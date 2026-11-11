@@ -1,0 +1,3 @@
+obj-m := amithlon_compat.o
+amithlon_compat-y := main.o memory.o fast_page_fault.o cpuinfo.o tsc.o
+ccflags-y := -I$(src)/../../include

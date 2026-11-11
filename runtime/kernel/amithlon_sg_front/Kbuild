@@ -1,0 +1,2 @@
+obj-m := amithlon_sg_front.o
+ccflags-y := -I$(src)/../../include

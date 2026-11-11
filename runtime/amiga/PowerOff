@@ -1,0 +1,16 @@
+; C:PowerOff - switches the PC off from the Amiga.
+; Installed by the setup CD (runtime/mksetupcd.py).
+;
+; The work is done by the "reboot" command of the Amithlon update, which
+; wants more stack than a Shell of AmigaOS 3.9 has (10000 bytes; the
+; Shell's default is 8192, and the command says so and does nothing).
+; What AmigaOS has written is saved before the power goes
+; (userspace/supervisor/power.h).
+; The command was written for a reboot() that does not come back. Here it
+; does, so that AmigaOS can still write to its disks, and the command then
+; prints two lines that mean nothing ("Could not find reboot method",
+; "Unknown command"): it is run in the background with no output.
+FailAt 21
+Stack 20000
+Echo "Switching the PC off."
+Run >NIL: <NIL: C:AmithlonC/reboot powerdown

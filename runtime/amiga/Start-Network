@@ -1,0 +1,67 @@
+; S:Start-Network - run at every start from S:User-Startup.
+; Installed by the setup CD (runtime/mksetupcd.py).
+;
+; Finds the AmiTCP kernel of Genesis, the TCP/IP stack of AmigaOS 3.9,
+; makes the stack's programs known to the Shell, decides which network
+; card is the Amiga's, and leaves the rest to S:Configure-Network, which it
+; starts in the background: that script starts the stack with the address
+; this network gives the Amiga. It may have to wait a few seconds for a
+; DHCP server, or as long as it takes for a network adapter to be plugged
+; in; the Workbench does not wait with it.
+;
+; The stack is looked for in the two places the setup puts it:
+;
+;   SYS:Internet/Genesis   on an installed AmigaOS 3.9
+;   Work:AmiTCP            with the small Workbench of the CD, whose disk
+;                          has no room for it
+;
+; There are two ways to a network card, and this script takes the one the
+; machine was started with:
+;
+;   eth0  Linux drives the card (boot.py --net, and any card of a real PC);
+;         the Amiga sends frames through amithlon1_net.device. This is the
+;         way taken unless the other applies, also when Linux has no card
+;         at this moment: a USB network adapter may not have been found
+;         yet, or may be plugged in later, and S:Configure-Network waits
+;         for it.
+;   ne0   An NE2000 PCI card that Linux leaves alone (boot.py --ne2k); the
+;         Amiga drives it itself with powerne2k.device, which has been on
+;         the boot disk all along. Recognised by the card being on the PCI
+;         bus while Linux has no interface.
+;
+; The stack's programs (ping, ifconfig, ...) are put on the Shell's path
+; whether or not there is a card. Does nothing, and asks nothing, when the
+; stack is in neither place. Work: is only looked at if the name exists: on the
+; CD's Workbench it always does (the startup-sequence points it at the boot
+; disk if no such volume is there), on AmigaOS 3.9 only with a disk of that
+; name, and asking for a name that does not exist brings up a requester.
+; xcat reads Linux's own lists of interfaces and of PCI cards.
+FailAt 21
+Set stack none
+If EXISTS SYS:Internet/Genesis/kernel/AmiTCP
+  Set stack SYS:Internet/Genesis
+Else
+  Assign >NIL: EXISTS Work:
+  If NOT WARN
+    If EXISTS Work:AmiTCP/kernel/AmiTCP
+      Set stack Work:AmiTCP
+    EndIf
+  EndIf
+EndIf
+If NOT "$stack" EQ "none"
+  Assign AmiTCP: $stack
+  Assign LIBS: AmiTCP:libs ADD
+  Path AmiTCP:bin ADD
+  Set interface eth0
+  C:AmithlonC/xcat >T:Start-Network.tmp /proc/net/dev
+  Search >NIL: T:Start-Network.tmp "eth0"
+  If WARN
+    C:AmithlonC/xcat >T:Start-Network.tmp /proc/bus/pci/devices
+    Search >NIL: T:Start-Network.tmp "10ec8029"
+    If NOT WARN
+      Set interface ne0
+    EndIf
+  EndIf
+  Run >NIL: <NIL: Execute S:Configure-Network $interface
+  Delete >NIL: T:Start-Network.tmp
+EndIf

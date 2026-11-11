@@ -1,0 +1,11 @@
+; C:RestartPC - restarts the PC from the Amiga: Linux, the emulator and
+; AmigaOS all start again. (Ctrl-Amiga-Amiga and C:Reboot reset only the
+; Amiga.) Installed by the setup CD (runtime/mksetupcd.py); see C:PowerOff.
+; The command was written for a reboot() that does not come back. Here it
+; does, so that AmigaOS can still write to its disks, and the command then
+; prints two lines that mean nothing ("Could not find reboot method",
+; "Unknown command"): it is run in the background with no output.
+FailAt 21
+Stack 20000
+Echo "Restarting the PC."
+Run >NIL: <NIL: C:AmithlonC/reboot

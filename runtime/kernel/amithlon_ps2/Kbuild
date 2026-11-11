@@ -1,0 +1,3 @@
+obj-m := amithlon_ps2.o
+amithlon_ps2-y := main.o touch.o
+ccflags-y := -I$(src)/../../include

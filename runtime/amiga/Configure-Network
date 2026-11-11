@@ -1,0 +1,119 @@
+.KEY interface/A
+.BRA {
+.KET }
+; S:Configure-Network - started in the background by S:Start-Network, with
+; the name of the interface (eth0 or ne0, AmiTCP:db/interfaces).
+; Installed by the setup CD (runtime/mksetupcd.py).
+;
+; Starts the AmiTCP kernel and gives the interface the address, the router
+; and the name servers of the network the machine is on today. They are
+; not kept on this disk: the Linux side finds them at every start, from
+; the network's DHCP server or from the kernel command line (amithlon.ip=,
+; amithlon.gateway=, amithlon.dns=), and writes them to its file
+; /amiga-network as a few "Set" commands (runtime/userspace/netinit.c).
+; xcat fetches that file and it is executed here. A copy stays in
+; T:Network-Settings: type it to see what the Amiga was given, or why it
+; was given nothing. netstate in it is one of
+;
+;   pending  DHCP has not answered yet. Asked again every second, for at
+;            most two minutes; Linux gives up before that
+;   dhcp     the settings are a DHCP server's
+;   static   the settings are from the kernel command line
+;   none     there are none: no cable, no DHCP server, or amithlon.ip=off.
+;            The stack is started all the same, without an address, so
+;            that "ifconfig eth0 ADDRESS netmask MASK" can give it one
+;   nocard   Linux drives no card, so it asked nobody. For ne0 that is as
+;            it should be: this is the NE2000 card that the Amiga drives
+;            itself; the settings are then those of the kernel command
+;            line, if it has any. For eth0 it means "not yet": a USB
+;            network adapter may still be found or plugged in. The stack
+;            is started with nothing but its loopback interface, and the
+;            file is asked for again every five seconds, for as long as
+;            the Amiga runs
+;
+; For ne0 without settings from the command line, and when the Linux side
+; is an older one that writes no such file, the settings are those of
+; QEMU's user-mode network, which is where such a machine is.
+FailAt 21
+; The file is only executed once it is final: after an Execute inside a
+; script, Skip cannot go back to a label that came before it.
+Set tries 0
+Set started no
+Lab Ask
+C:AmithlonC/xcat >T:Network-Settings /amiga-network
+Search >NIL: T:Network-Settings "Set netstate pending"
+If NOT WARN
+  If NOT $tries GE 120 VAL
+    Set tries `Eval $tries + 1`
+    Wait 1
+    Skip Ask BACK
+  EndIf
+EndIf
+If "{interface}" EQ "eth0"
+  Search >NIL: T:Network-Settings "Set netstate nocard"
+  If NOT WARN
+    If "$started" EQ "no"
+      Set started yes
+      Run >NIL: <NIL: AmiTCP:kernel/AmiTCP
+      AmiTCP:bin/WaitForPort AMITCP
+      AmiTCP:bin/ifconfig >NIL: lo0 127.0.0.1
+    EndIf
+    Wait 5
+    Skip Ask BACK
+  EndIf
+EndIf
+Set netstate missing
+Search >NIL: T:Network-Settings "Set netstate"
+If NOT WARN
+  Execute T:Network-Settings
+EndIf
+If "$netstate" EQ "pending"
+  Set netstate none
+EndIf
+; Only ne0 gets here with "nocard". An address given on the kernel command
+; line comes with it and is used.
+If "$netstate" EQ "nocard"
+  If "$netaddress" EQ "none"
+    Set netstate missing
+  Else
+    Set netstate static
+  EndIf
+EndIf
+If "$netstate" EQ "missing"
+  Set netstate qemu
+  Set netaddress 10.0.2.15
+  Set netmask 255.255.255.0
+  Set netgateway 10.0.2.2
+  Set netdns1 10.0.2.3
+  Set netdns2 none
+  Set netdns3 none
+  Set netdomain none
+EndIf
+; The stack reads its name servers from this file when it starts.
+If NOT "$netstate" EQ "none"
+  Echo >AmiTCP:db/resolv.conf "; AmiTCP:db/resolv.conf - written at every start by S:Configure-Network ($netstate)"
+  If NOT "$netdns1" EQ "none"
+    Echo >>AmiTCP:db/resolv.conf "NAMESERVER $netdns1"
+  EndIf
+  If NOT "$netdns2" EQ "none"
+    Echo >>AmiTCP:db/resolv.conf "NAMESERVER $netdns2"
+  EndIf
+  If NOT "$netdns3" EQ "none"
+    Echo >>AmiTCP:db/resolv.conf "NAMESERVER $netdns3"
+  EndIf
+  If NOT "$netdomain" EQ "none"
+    Echo >>AmiTCP:db/resolv.conf "DOMAIN $netdomain"
+  EndIf
+EndIf
+If "$started" EQ "no"
+  Run >NIL: <NIL: AmiTCP:kernel/AmiTCP
+  AmiTCP:bin/WaitForPort AMITCP
+  AmiTCP:bin/ifconfig >NIL: lo0 127.0.0.1
+EndIf
+; The two interfaces are defined in AmiTCP:db/interfaces.
+If NOT "$netstate" EQ "none"
+  AmiTCP:bin/ifconfig >NIL: {interface} $netaddress netmask $netmask
+  If NOT "$netgateway" EQ "none"
+    AmiTCP:bin/route >NIL: add default $netgateway
+  EndIf
+EndIf

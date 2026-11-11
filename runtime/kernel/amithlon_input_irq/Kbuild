@@ -1,0 +1,2 @@
+obj-m := amithlon_input_irq.o
+ccflags-y := -I$(src)/../../include

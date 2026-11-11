@@ -1,0 +1,150 @@
+# Builds everything that runs in the modern Amithlon guest except the
+# proprietary payload: the kernel, the userspace programs, the kernel
+# modules and the initramfs that carries them.
+#
+#   make kernel     the guest kernel, from upstream source (kernel-build/)
+#   make wifi       wpa_supplicant, for wireless network cards, from upstream
+#                   source (wifi-build/). Optional: without it the image is
+#                   built without wireless network
+#   make            userspace programs and kernel modules
+#   make initramfs  build/initramfs.cpio.gz (needs payload/, see README.md)
+#   make kit        build/amithlon-kit-DATE.tar.gz, without the payload, for
+#                   others to make a stick with their own CD (mkkit.py);
+#                   KIT_OPTIONS="--check CD.iso" also tries it
+#   make rig        build/initramfs-wifirig.cpio.gz: the same with a wireless
+#                   network made of software in it, for the "wifi" tests of
+#                   regress.py
+#   make clean      removes build/, not the kernel or wpa_supplicant
+#
+# WIFI_DRIVERS=mt7921,iwlwifi limits the wireless card drivers in the image
+# to those families (mkinitramfs.py --help lists them; default: all).
+# GPU_DRIVERS=amdgpu, =i915, =gma500_gfx or =nouveau keeps only that
+# graphics chip driver, =none leaves them all out (default: all four).
+# FIRMWARE=DIR is where the regulatory database of wireless cards is taken
+# from (default /usr/lib/firmware).
+#
+# KERNEL chooses the kernel the guest runs, and with it the tree the modules
+# are built against and the stock modules come from:
+#
+#   KERNEL=own   the pinned upstream kernel that "make kernel" builds
+#   KERNEL=host  the kernel this machine is running (needs its build tree
+#                and uncompressed vmlinux under /usr/lib/modules)
+#
+# "make initramfs" records the kernel image beside the initramfs, where
+# boot.py reads it, so the kernel that boots is the one the initramfs was
+# built for.
+#
+# python3 regress.py then boots the image and tests it.
+
+KERNEL ?= own
+O      := build
+WIFI_DRIVERS ?= all
+GPU_DRIVERS  ?= amdgpu,i915,gma500_gfx,nouveau
+FIRMWARE     ?= /usr/lib/firmware
+
+ifeq ($(KERNEL),own)
+KBUILD ?= $(abspath kernel-build/work/out)
+KMODS  ?= $(KBUILD)
+KIMAGE ?= $(KBUILD)/arch/x86/boot/bzImage
+else ifeq ($(KERNEL),host)
+KVER   ?= $(shell uname -r)
+KBUILD ?= /usr/lib/modules/$(KVER)/build
+KMODS  ?= /usr/lib/modules/$(KVER)/kernel
+KIMAGE ?= $(KBUILD)/vmlinux
+else
+$(error KERNEL must be "own" or "host", not "$(KERNEL)")
+endif
+
+# Every program is freestanding and static: the initramfs has no libc.
+# userspace/sys.h is what they use instead.
+CFLAGS := -std=gnu11 -nostdlib -static -no-pie -ffreestanding -fno-pie \
+          -fno-builtin -fno-stack-protector -Wl,--build-id=none -O2 \
+          -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Werror \
+          -Iinclude -Iuserspace
+CC     := gcc -m64 $(CFLAGS)
+
+# The boot chain, in the order the programs start each other, then the three
+# processes that /session starts. mkinitramfs.py has the same list.
+PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys
+MODULES  := amithlon_compat amithlon_input_irq amithlon_ps2 amithlon_sg_front amithlon_pci
+# In the test image of "make rig" only.
+RIG_PROGRAMS := wifirig
+
+HEADERS := $(wildcard include/*.h userspace/*.h userspace/supervisor/*.h)
+
+.PHONY: all programs modules initramfs kit rig clean kernel wifi FORCE
+all: programs modules
+programs: $(PROGRAMS:%=$(O)/%) $(RIG_PROGRAMS:%=$(O)/%)
+modules: $(MODULES:%=$(O)/%.ko)
+
+$(O):
+	mkdir -p $@
+
+# --- programs: one source file each -------------------------------------------
+
+SOURCE_init       := userspace/diskinit.c
+SOURCE_pciinit    := userspace/pci_init.c
+SOURCE_soundinit  := userspace/sound_init.c
+SOURCE_netinit    := userspace/netinit.c
+SOURCE_cdinit     := userspace/cd_init.c
+SOURCE_coreinit   := userspace/core_init.c
+SOURCE_session    := userspace/session.c
+SOURCE_cdbridge   := userspace/cd_bridge.c
+SOURCE_supervisor := userspace/supervisor/main.c
+SOURCE_hotkeys    := userspace/hotkeys.c
+SOURCE_wifirig    := userspace/wifi_rig.c
+
+.SECONDEXPANSION:
+$(PROGRAMS:%=$(O)/%) $(RIG_PROGRAMS:%=$(O)/%): $(O)/%: $$(SOURCE_$$*) $(HEADERS) | $(O)
+	$(CC) -o $@ $<
+
+# --- kernel modules -----------------------------------------------------------
+
+# JOBS=n limits the kernel build to n parallel jobs.
+kernel:
+	kernel-build/build.sh
+
+# JOBS=n likewise.
+wifi:
+	wifi-build/build.sh
+
+# Rewritten only when another kernel is chosen. Modules are built again
+# then, and when the chosen kernel's configuration or symbols change.
+$(O)/kernel: FORCE | $(O)
+	@test -f $(KBUILD)/Module.symvers || { echo 'No kernel build tree at $(KBUILD):' \
+	    'run "make kernel" first, or use KERNEL=host.' >&2; exit 1; }
+	@echo '$(KIMAGE)' | cmp -s - $@ || { echo '$(KIMAGE)' > $@.tmp && mv $@.tmp $@; }
+
+$(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
+           $(KBUILD)/Module.symvers $(KBUILD)/include/generated/autoconf.h
+	rm -rf $(O)/kmod-$* && mkdir -p $(O)/kmod-$*/kernel
+	cp -r kernel/$* $(O)/kmod-$*/kernel/ && cp -r include $(O)/kmod-$*/
+	$(MAKE) -C $(KBUILD) M=$(abspath $(O)/kmod-$*/kernel/$*) LLVM=1 W=1 \
+	    KCFLAGS="-Werror" modules
+	cp $(O)/kmod-$*/kernel/$*/$*.ko $@
+
+# --- image ----------------------------------------------------------------------
+
+initramfs: $(O)/initramfs.cpio.gz
+$(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256
+	python3 mkinitramfs.py --build $(O) --payload payload --kmods $(KMODS) \
+	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) -o $@
+	cp $(O)/kernel $@.kernel
+
+# The kit for others to make a stick with their own CD (mkkit.py): the
+# initramfs without the payload, and the one with it to check against.
+kit: $(O)/initramfs-open.cpio.gz $(O)/initramfs.cpio.gz
+	python3 mkkit.py --build $(O) $(KIT_OPTIONS)
+$(O)/initramfs-open.cpio.gz: programs modules mkinitramfs.py
+	python3 mkinitramfs.py --build $(O) --no-payload --kmods $(KMODS) \
+	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) -o $@
+	cp $(O)/kernel $@.kernel
+
+rig: $(O)/initramfs-wifirig.cpio.gz
+$(O)/initramfs-wifirig.cpio.gz: programs modules mkinitramfs.py payload.sha256
+	python3 mkinitramfs.py --build $(O) --payload payload --kmods $(KMODS) \
+	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) --wifi-rig -o $@
+	cp $(O)/kernel $@.kernel
+
+clean:
+	rm -rf $(O)
