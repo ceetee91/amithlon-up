@@ -137,4 +137,11 @@ struct amithlon_fb_stats {
 };
 #define AMITHLON_FB_GET_STATS _IOR(AMITHLON_FB_IOCTL, 4, struct amithlon_fb_stats)
 
+/* 1: a presenter shows the pointer (a KMS cursor), so the emulator's
+ * SET_CURSOR and POS_CURSOR are taken; 0: they are refused (the default
+ * unless the module was loaded with cursor=1). The emulator asks once, when
+ * it starts, so a presenter says this before. Pointer changes that
+ * GET_CURSOR has not yet returned make the control device report POLLPRI. */
+#define AMITHLON_FB_SET_POINTER _IOW(AMITHLON_FB_IOCTL, 5, __u32)
+
 #endif

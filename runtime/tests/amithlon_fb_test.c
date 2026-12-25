@@ -18,6 +18,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -235,6 +236,28 @@ int main(void)
 	struct amithlon_poscursor pos = {.x = 1, .y = 2, .on = 1};
 	CHECK("pointer refused while cursor=0", command(AMITHLON_POS_CURSOR, &pos) == -EINVAL);
 	CHECK("COPY_RECT_COMPLETE refused", command(AMITHLON_COPY_RECT_COMPLETE, &pos) == -EINVAL);
+
+	/* The pointer, once a presenter has said that it shows it. */
+	uint32_t shown = 1, words[64] = {0};
+	uint8_t red[4] = {0, 0x11, 0x22, 0x33}, green[4] = {0, 0x44, 0x55, 0x66}, blue[4] = {0, 0x77, 0x88, 0x99};
+	struct amithlon_setcursor set = {(uint32_t)(uintptr_t)words, (uint32_t)(uintptr_t)red,
+					 (uint32_t)(uintptr_t)green, (uint32_t)(uintptr_t)blue};
+	static struct amithlon_fb_cursor cursor;
+	struct pollfd wait = {.fd = control, .events = POLLPRI};
+
+	words[0] = 0x80000000u;		/* row 0, plane 0: x 0 has colour 1 */
+	words[1] = 0x40000000u;		/* row 0, plane 1: x 1 has colour 2 */
+	CHECK("pointer taken after SET_POINTER", ioctl(control, AMITHLON_FB_SET_POINTER, &shown) == 0 &&
+	      command(AMITHLON_SET_CURSOR, &set) == 0 && command(AMITHLON_POS_CURSOR, &pos) == 0);
+	CHECK("a pointer change is POLLPRI", poll(&wait, 1, 0) == 1 && (wait.revents & POLLPRI));
+	CHECK("pointer image and place", ioctl(control, AMITHLON_FB_GET_CURSOR, &cursor) == 0 &&
+	      cursor.image[0] == 0xff114477u && cursor.image[1] == 0xff225588u && cursor.image[2] == 0 &&
+	      cursor.x == 1 && cursor.y == 2 && cursor.visible == 1);
+	wait.revents = 0;
+	CHECK("no POLLPRI once read", poll(&wait, 1, 0) == 0);
+	shown = 0;
+	CHECK("pointer refused again after SET_POINTER 0",
+	      ioctl(control, AMITHLON_FB_SET_POINTER, &shown) == 0 && command(AMITHLON_POS_CURSOR, &pos) == -EINVAL);
 
 	struct amithlon_fb_stats stats;
 	CHECK("statistics", ioctl(control, AMITHLON_FB_GET_STATS, &stats) == 0 && stats.done[0] >= 3 &&

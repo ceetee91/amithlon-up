@@ -83,6 +83,8 @@ static struct {
 
 	spinlock_t cursor_lock;
 	struct amithlon_fb_cursor pointer;
+	bool pointer_shown;	/* AMITHLON_FB_SET_POINTER */
+	u32 pointer_read;	/* the serial GET_CURSOR returned last */
 
 	struct amithlon_fb_stats stats;
 } fb;
@@ -363,6 +365,11 @@ static long template(const struct amithlon_blittemplate *t)
 	return 0;
 }
 
+static bool pointer_taken(void)
+{
+	return cursor || READ_ONCE(fb.pointer_shown);
+}
+
 /* SET_CURSOR: 32 rows of two planes, MSB leftmost; colour 0 transparent. */
 static long cursor_set(const struct amithlon_setcursor *s)
 {
@@ -440,12 +447,12 @@ static long emulator_command(unsigned int command, void __user *argument)
 		pixels = a.template.width * a.template.height;
 		break;
 	case AMITHLON_SET_CURSOR:
-		result = !cursor ? -EINVAL :
+		result = !pointer_taken() ? -EINVAL :
 			 copy_from_user(&a.setcursor, argument, sizeof(a.setcursor)) ? -EFAULT :
 			 cursor_set(&a.setcursor);
 		break;
 	case AMITHLON_POS_CURSOR:
-		result = !cursor ? -EINVAL :
+		result = !pointer_taken() ? -EINVAL :
 			 copy_from_user(&a.poscursor, argument, sizeof(a.poscursor)) ? -EFAULT :
 			 cursor_position(&a.poscursor);
 		break;
@@ -509,6 +516,14 @@ static long control_ioctl(struct file *file, unsigned int command, unsigned long
 		mutex_unlock(&fb.draw);
 		return 0;
 	}
+	case AMITHLON_FB_SET_POINTER: {
+		u32 shown;
+
+		if (get_user(shown, (u32 __user *)user))
+			return -EFAULT;
+		WRITE_ONCE(fb.pointer_shown, !!shown);
+		return 0;
+	}
 	case AMITHLON_FB_GET_CHANGES:
 		return collect(user);
 	case AMITHLON_FB_GET_CURSOR: {
@@ -520,6 +535,7 @@ static long control_ioctl(struct file *file, unsigned int command, unsigned long
 			return -ENOMEM;
 		spin_lock_irqsave(&fb.cursor_lock, flags);
 		*copy_of = fb.pointer;
+		fb.pointer_read = fb.pointer.serial;
 		spin_unlock_irqrestore(&fb.cursor_lock, flags);
 		if (copy_to_user(user, copy_of, sizeof(*copy_of)))
 			result = -EFAULT;
@@ -541,17 +557,24 @@ static long control_ioctl(struct file *file, unsigned int command, unsigned long
 	return -ENOTTY;
 }
 
-/* Readable when anything was written or drawn, or the pointer changed,
- * since the last AMITHLON_FB_GET_CHANGES. */
+/* POLLIN when anything was written or drawn since the last
+ * AMITHLON_FB_GET_CHANGES; POLLPRI when the pointer changed since the last
+ * AMITHLON_FB_GET_CURSOR. */
 static __poll_t control_poll(struct file *file, poll_table *wait)
 {
-	bool pending;
+	__poll_t mask = 0;
+	unsigned long flags;
 
 	poll_wait(file, &fb.wait, wait);
 	mutex_lock(&fb.track);
-	pending = fb.rect_count || fb.lost || !bitmap_empty(fb.dirty, fb.pages);
+	if (fb.rect_count || fb.lost || !bitmap_empty(fb.dirty, fb.pages))
+		mask |= EPOLLIN | EPOLLRDNORM;
 	mutex_unlock(&fb.track);
-	return pending ? EPOLLIN | EPOLLRDNORM : 0;
+	spin_lock_irqsave(&fb.cursor_lock, flags);
+	if (fb.pointer.serial != fb.pointer_read)
+		mask |= EPOLLPRI;
+	spin_unlock_irqrestore(&fb.cursor_lock, flags);
+	return mask;
 }
 
 static const struct file_operations control_fops = {
