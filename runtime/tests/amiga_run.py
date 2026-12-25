@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Run Amiga programs at boot, without typing, and collect what they say.
+
+    python3 tests/amiga_run.py --out build/bridge-run \\
+        --file build/bridge/bridge_test --file build/bridge/bridge.elf \\
+        --run bridge_test --seconds 900 -- --accel tcg
+
+puts the files into SYS:Test of a copy of the original boot disk, writes an
+S:User-Startup (which the CD's Startup-Sequence runs before LoadWB) that
+runs each --run line in SYS:Test with its output appended to
+SYS:Test/out.txt, boots the copy with boot.py for --seconds, and then
+prints out.txt, read back from the disk, and the lines the x86 side wrote
+with the emulator's write_log (serial.log).
+
+For machines too slow for drive.py's typing and clicking: software
+emulation (boot.py --accel tcg) loses keys and double clicks.
+
+Needs amitools' xdftool (pip install amitools): XDFTOOL names it.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RUNTIME = os.path.dirname(HERE)
+PRISTINE_DISK = os.path.join(RUNTIME, 'payload', 'uaefiles', 'diskfile_haage')
+
+
+def xdftool(image, *commands):
+    tool = os.environ.get('XDFTOOL', 'xdftool')
+    result = subprocess.run([tool, image] + list(commands), capture_output=True, text=True)
+    if result.returncode:
+        sys.exit('xdftool %s: %s%s' % (' '.join(commands), result.stdout, result.stderr))
+    return result.stdout
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--out', required=True, help='directory for the disk, serial.log and screenshots')
+    p.add_argument('--file', action='append', default=[], metavar='PATH[:NAME]',
+                   help='a file for SYS:Test (as NAME)')
+    p.add_argument('--run', action='append', default=[], metavar='LINE',
+                   help='a command line to run in SYS:Test at boot')
+    p.add_argument('--seconds', type=int, default=900, help='how long the machine runs (default 900)')
+    p.add_argument('--disk', default=PRISTINE_DISK, help='the boot disk to copy (default: the original)')
+    p.add_argument('boot', nargs='*', help='options for boot.py, after --')
+    a = p.parse_args()
+
+    if os.path.exists(a.out):
+        shutil.rmtree(a.out)
+    os.makedirs(a.out)
+    disk = os.path.join(a.out, 'boot.hdf')
+    shutil.copyfile(a.disk, disk)
+
+    xdftool(disk, 'makedir', 'Test')
+    for item in a.file:
+        path, _, name = item.partition(':')
+        name = name or os.path.basename(path)
+        xdftool(disk, 'write', path, 'Test/' + name)
+        xdftool(disk, 'protect', 'Test/' + name, 'rwed')
+    lines = ['; written by tests/amiga_run.py', 'FailAt 21', 'Stack 65536', 'CD SYS:Test',
+             'Echo >SYS:Test/out.txt "amiga_run: begin"']
+    for line in a.run:
+        lines += ['Echo >>SYS:Test/out.txt "amiga_run: %s"' % line.replace('"', "'"),
+                  '%s >>SYS:Test/out.txt' % line]
+    lines += ['Echo >>SYS:Test/out.txt "amiga_run: end"', 'CD SYS:', '']
+    startup = os.path.join(a.out, 'User-Startup')
+    with open(startup, 'w', newline='\n') as f:
+        f.write('\n'.join(lines))
+    xdftool(disk, 'write', startup, 'S/User-Startup')
+
+    shots = '%d' % a.seconds
+    command = [sys.executable, os.path.join(RUNTIME, 'boot.py'), '--disk', disk, '--no-image', '--cd', 'none',
+               '--out', a.out, '--shots', shots] + a.boot
+    print('amiga_run: ' + ' '.join(command), flush=True)
+    subprocess.run(command, stdout=open(os.path.join(a.out, 'boot.log'), 'w'), stderr=subprocess.STDOUT)
+
+    out = os.path.join(a.out, 'out.txt')
+    result = subprocess.run([os.environ.get('XDFTOOL', 'xdftool'), disk, 'read', 'Test/out.txt', out],
+                            capture_output=True, text=True)
+    print('--- SYS:Test/out.txt')
+    if result.returncode or not os.path.exists(out):
+        print('(not there: the startup did not get that far, or the disk was not written back)')
+    else:
+        with open(out, 'rb') as f:
+            sys.stdout.write(f.read().decode('latin-1'))
+    serial = os.path.join(a.out, 'serial.log')
+    if os.path.exists(serial):
+        print('--- serial.log, lines of the programs and of open_elf')
+        with open(serial, 'rb') as f:
+            for line in f.read().decode('latin-1').splitlines():
+                if any(word in line for word in ('bridge', 'Test1', 'Test2', 'elf', 'w3d', 'warp3d')):
+                    print(line)
+
+
+if __name__ == '__main__':
+    main()

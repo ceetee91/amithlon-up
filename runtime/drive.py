@@ -71,6 +71,11 @@ import time
 
 import boot
 
+# Seconds each key stays down and up. More for a machine under software
+# emulation (boot.py --accel tcg), which loses keys typed at the usual pace:
+# DRIVE_KEY_SECONDS=0.25.
+KEY_SECONDS = float(os.environ.get('DRIVE_KEY_SECONDS', '0.04'))
+
 SHIFTED = {'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8',
            '(': '9', ')': '0', '_': 'minus', '+': 'equal', '{': 'bracket_left',
            '}': 'bracket_right', '|': 'backslash', ':': 'semicolon', '"': 'apostrophe',
@@ -93,14 +98,14 @@ class User:
 
     def key_state(self, name, down):
         self.events(self.key_event(name, down))
-        time.sleep(0.04)
+        time.sleep(KEY_SECONDS)
 
     def key(self, name, shift=False, burst=False):
         if shift:
             self.key_state('shift', True)
         if burst:
             self.events(self.key_event(name, True), self.key_event(name, False))
-            time.sleep(0.04)
+            time.sleep(KEY_SECONDS)
         else:
             self.key_state(name, True)
             self.key_state(name, False)
