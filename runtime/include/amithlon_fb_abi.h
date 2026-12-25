@@ -144,4 +144,34 @@ struct amithlon_fb_stats {
  * GET_CURSOR has not yet returned make the control device report POLLPRI. */
 #define AMITHLON_FB_SET_POINTER _IOW(AMITHLON_FB_IOCTL, 5, __u32)
 
+/* /dev/amithlon_3d: the doorbell between the Warp3D code in the emulator
+ * (the client, warp3d.elf, i386) and the 3D renderer (the server). The
+ * commands are in a ring in Amiga memory, which the server reads through
+ * /dev/amithlon_ram; this device only says where the ring is, how far it is
+ * filled (submitted) and how far it is done. Sequence numbers wrap; "a is
+ * at least b" means (__s32)(a - b) >= 0. */
+struct amithlon_3d_ring {
+	__u32 address;		/* Amiga address of the ring */
+	__u32 size;		/* its size in bytes */
+};
+struct amithlon_3d_work {
+	__u32 address, size;	/* the ring, as the client set it (0, 0: none) */
+	__u32 submitted;	/* the client filled it up to this */
+	__u32 done;		/* the server finished up to this */
+	__u32 generation;	/* counts SET_RING calls: a new ring, read from its start */
+};
+#define AMITHLON_3D_IOCTL 'W'
+/* client */
+#define AMITHLON_3D_SET_RING _IOW(AMITHLON_3D_IOCTL, 1, struct amithlon_3d_ring)
+#define AMITHLON_3D_SUBMIT _IOW(AMITHLON_3D_IOCTL, 2, __u32)
+/* Waits until done is at least the number: EAGAIN after 2 s (the server is
+ * stuck; the client may wait again or give up), ENOTCONN if there is no
+ * server or it went away. */
+#define AMITHLON_3D_WAIT _IOW(AMITHLON_3D_IOCTL, 3, __u32)
+/* server: one at a time (EBUSY); its descriptor polls readable while
+ * submitted is not done, and its close releases waiting clients. */
+#define AMITHLON_3D_SERVE _IO(AMITHLON_3D_IOCTL, 4)
+#define AMITHLON_3D_GET_WORK _IOR(AMITHLON_3D_IOCTL, 5, struct amithlon_3d_work)
+#define AMITHLON_3D_COMPLETE _IOW(AMITHLON_3D_IOCTL, 6, __u32)
+
 #endif

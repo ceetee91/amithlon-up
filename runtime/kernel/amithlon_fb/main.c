@@ -586,6 +586,132 @@ static const struct file_operations control_fops = {
 	.compat_ioctl = compat_ptr_ioctl,
 };
 
+/* ---- /dev/amithlon_3d: the doorbell of the 3D renderer -------------------- */
+
+static struct {
+	struct mutex lock;
+	wait_queue_head_t wait;		/* clients wait for done, the server for submitted */
+	struct file *server;
+	struct amithlon_3d_work work;
+} doorbell;
+
+static bool seq_reached(u32 a, u32 b)
+{
+	return (s32)(a - b) >= 0;
+}
+
+static long doorbell_ioctl(struct file *file, unsigned int command, unsigned long argument)
+{
+	void __user *user = (void __user *)argument;
+	long result = 0;
+	u32 value;
+
+	switch (command) {
+	case AMITHLON_3D_SET_RING: {
+		struct amithlon_3d_ring ring;
+
+		if (copy_from_user(&ring, user, sizeof(ring)))
+			return -EFAULT;
+		mutex_lock(&doorbell.lock);
+		doorbell.work.address = ring.address;
+		doorbell.work.size = ring.size;
+		doorbell.work.submitted = doorbell.work.done = 0;
+		++doorbell.work.generation;
+		mutex_unlock(&doorbell.lock);
+		wake_up_interruptible(&doorbell.wait);
+		return 0;
+	}
+	case AMITHLON_3D_SUBMIT:
+		if (get_user(value, (u32 __user *)user))
+			return -EFAULT;
+		mutex_lock(&doorbell.lock);
+		result = doorbell.server ? 0 : -ENOTCONN;
+		if (!result)
+			doorbell.work.submitted = value;
+		mutex_unlock(&doorbell.lock);
+		wake_up_interruptible(&doorbell.wait);
+		return result;
+	case AMITHLON_3D_WAIT: {
+		long left;
+
+		if (get_user(value, (u32 __user *)user))
+			return -EFAULT;
+		left = wait_event_interruptible_timeout(doorbell.wait,
+			!READ_ONCE(doorbell.server) || seq_reached(READ_ONCE(doorbell.work.done), value), 2 * HZ);
+		if (left < 0)
+			return left;
+		mutex_lock(&doorbell.lock);
+		result = seq_reached(doorbell.work.done, value) ? 0 : !doorbell.server ? -ENOTCONN : -EAGAIN;
+		mutex_unlock(&doorbell.lock);
+		return result;
+	}
+	case AMITHLON_3D_SERVE:
+		mutex_lock(&doorbell.lock);
+		if (doorbell.server && doorbell.server != file)
+			result = -EBUSY;
+		else
+			doorbell.server = file;
+		mutex_unlock(&doorbell.lock);
+		return result;
+	case AMITHLON_3D_GET_WORK: {
+		struct amithlon_3d_work work;
+
+		mutex_lock(&doorbell.lock);
+		result = doorbell.server == file ? 0 : -EPERM;
+		work = doorbell.work;
+		mutex_unlock(&doorbell.lock);
+		if (result)
+			return result;
+		return copy_to_user(user, &work, sizeof(work)) ? -EFAULT : 0;
+	}
+	case AMITHLON_3D_COMPLETE:
+		if (get_user(value, (u32 __user *)user))
+			return -EFAULT;
+		mutex_lock(&doorbell.lock);
+		result = doorbell.server == file ? 0 : -EPERM;
+		if (!result)
+			doorbell.work.done = value;
+		mutex_unlock(&doorbell.lock);
+		wake_up_interruptible(&doorbell.wait);
+		return result;
+	}
+	return -ENOTTY;
+}
+
+static __poll_t doorbell_poll(struct file *file, poll_table *wait)
+{
+	__poll_t mask = 0;
+
+	poll_wait(file, &doorbell.wait, wait);
+	mutex_lock(&doorbell.lock);
+	if (doorbell.server == file && doorbell.work.submitted != doorbell.work.done)
+		mask = EPOLLIN | EPOLLRDNORM;
+	mutex_unlock(&doorbell.lock);
+	return mask;
+}
+
+static int doorbell_release(struct inode *inode, struct file *file)
+{
+	mutex_lock(&doorbell.lock);
+	if (doorbell.server == file)
+		doorbell.server = NULL;
+	mutex_unlock(&doorbell.lock);
+	wake_up_interruptible(&doorbell.wait);
+	return 0;
+}
+
+static const struct file_operations doorbell_fops = {
+	.owner = THIS_MODULE,
+	.poll = doorbell_poll,
+	.release = doorbell_release,
+	.unlocked_ioctl = doorbell_ioctl,
+	.compat_ioctl = compat_ptr_ioctl,
+};
+
+static struct miscdevice doorbell_device = {
+	.minor = MISC_DYNAMIC_MINOR, .name = "amithlon_3d", .fops = &doorbell_fops, .mode = 0666,
+};
+
 static struct miscdevice emulator_device = {
 	.minor = MISC_DYNAMIC_MINOR, .name = "amithlon_fb0", .fops = &emulator_fops, .mode = 0666,
 };
@@ -605,6 +731,8 @@ static int __init amithlon_fb_init(void)
 	mutex_init(&fb.draw);
 	spin_lock_init(&fb.cursor_lock);
 	init_waitqueue_head(&fb.wait);
+	mutex_init(&doorbell.lock);
+	init_waitqueue_head(&doorbell.wait);
 	fb.vram = vmalloc_user(fb.bytes);
 	fb.dirty = bitmap_zalloc(fb.pages, GFP_KERNEL);
 	if (!fb.vram || !fb.dirty) {
@@ -619,6 +747,12 @@ static int __init amithlon_fb_init(void)
 		misc_deregister(&control_device);
 		goto fail;
 	}
+	error = misc_register(&doorbell_device);
+	if (error) {
+		misc_deregister(&emulator_device);
+		misc_deregister(&control_device);
+		goto fail;
+	}
 	pr_info("amithlon_fb: %u MiB of video memory; drawing commands %s, pointer %s\n", vram_mb,
 		accel ? "on" : "off", cursor ? "on" : "off");
 	return 0;
@@ -630,6 +764,7 @@ fail:
 
 static void __exit amithlon_fb_exit(void)
 {
+	misc_deregister(&doorbell_device);
 	misc_deregister(&emulator_device);
 	misc_deregister(&control_device);
 	if (fb.mapping_inode)
@@ -641,4 +776,4 @@ static void __exit amithlon_fb_exit(void)
 module_init(amithlon_fb_init);
 module_exit(amithlon_fb_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Amithlon video memory with tracked writes, and the emulator's drawing commands");
+MODULE_DESCRIPTION("Amithlon video memory with tracked writes, the emulator's drawing commands, and the 3D doorbell");

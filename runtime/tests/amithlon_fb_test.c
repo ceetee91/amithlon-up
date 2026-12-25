@@ -259,6 +259,39 @@ int main(void)
 	CHECK("pointer refused again after SET_POINTER 0",
 	      ioctl(control, AMITHLON_FB_SET_POINTER, &shown) == 0 && command(AMITHLON_POS_CURSOR, &pos) == -EINVAL);
 
+	/* The 3D doorbell. */
+	CHECK("doorbell node made", node("amithlon_3d", "/dev/amithlon_3d") == 0);
+	int client = open("/dev/amithlon_3d", O_RDWR), server = open("/dev/amithlon_3d", O_RDWR);
+	int other = open("/dev/amithlon_3d", O_RDWR);
+	uint32_t seq = 1;
+	struct amithlon_3d_ring ring = {.address = 0x10000000u, .size = 65536};
+	struct amithlon_3d_work work;
+	struct pollfd ready = {.fd = server, .events = POLLIN};
+
+	CHECK("doorbell devices open", client >= 0 && server >= 0 && other >= 0);
+	CHECK("no server: SUBMIT and WAIT say ENOTCONN",
+	      ioctl(client, AMITHLON_3D_SUBMIT, &seq) == -1 && errno == ENOTCONN &&
+	      ioctl(client, AMITHLON_3D_WAIT, &seq) == -1 && errno == ENOTCONN);
+	CHECK("one server only", ioctl(server, AMITHLON_3D_SERVE) == 0 &&
+	      ioctl(other, AMITHLON_3D_SERVE) == -1 && errno == EBUSY);
+	CHECK("a client cannot take the work", ioctl(client, AMITHLON_3D_GET_WORK, &work) == -1 && errno == EPERM);
+	CHECK("the ring reaches the server", ioctl(client, AMITHLON_3D_SET_RING, &ring) == 0 &&
+	      ioctl(server, AMITHLON_3D_GET_WORK, &work) == 0 && work.address == ring.address &&
+	      work.size == ring.size && work.generation == 1 && poll(&ready, 1, 0) == 0);
+	seq = 5;
+	CHECK("SUBMIT wakes the server", ioctl(client, AMITHLON_3D_SUBMIT, &seq) == 0 && poll(&ready, 1, 0) == 1 &&
+	      ioctl(server, AMITHLON_3D_GET_WORK, &work) == 0 && work.submitted == 5);
+	CHECK("COMPLETE ends the wait", ioctl(server, AMITHLON_3D_COMPLETE, &seq) == 0 &&
+	      ioctl(client, AMITHLON_3D_WAIT, &seq) == 0 && poll(&ready, 1, 0) == 0);
+	seq = 6;
+	CHECK("a stuck server: EAGAIN after 2 s", ioctl(client, AMITHLON_3D_SUBMIT, &seq) == 0 &&
+	      ioctl(client, AMITHLON_3D_WAIT, &seq) == -1 && errno == EAGAIN);
+	close(server);
+	CHECK("server gone: ENOTCONN", ioctl(client, AMITHLON_3D_WAIT, &seq) == -1 && errno == ENOTCONN);
+	CHECK("then another may serve", ioctl(other, AMITHLON_3D_SERVE) == 0);
+	close(other);
+	close(client);
+
 	struct amithlon_fb_stats stats;
 	CHECK("statistics", ioctl(control, AMITHLON_FB_GET_STATS, &stats) == 0 && stats.done[0] >= 3 &&
 	      stats.write_faults >= 2);

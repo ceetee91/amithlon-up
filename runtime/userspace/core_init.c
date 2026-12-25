@@ -440,6 +440,10 @@ static void accelerated_framebuffer(void)
         (void)sys(__NR_unlink, "/dev/amithlon_fb");
         return;
     }
+    /* The 3D doorbell, for the Warp3D code in the emulator; without it
+     * there is simply no 3D. */
+    if (misc_node("amithlon_3d", "/dev/amithlon_3d", 0666))
+        print("coreinit: /dev/amithlon_3d could not be made: no 3D\n");
     print("coreinit: amithlon_fb loaded%s%s\n", parameters[0] ? ", " : "", parameters);
 }
 
