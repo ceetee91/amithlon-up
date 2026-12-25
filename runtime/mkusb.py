@@ -808,7 +808,7 @@ def one_file(stub, kernel, initrd, profiles, path):
     systemd-boot go by.
     """
     sections = []
-    for line in run(['objdump', '-h', stub]).splitlines():
+    for line in run([os.environ.get('OBJDUMP', 'objdump'), '-h', stub]).splitlines():
         fields = line.split()
         if len(fields) == 7 and fields[0].isdigit():
             sections.append((int(fields[3], 16), int(fields[2], 16)))
@@ -831,7 +831,7 @@ def one_file(stub, kernel, initrd, profiles, path):
         if name == '.osrel':
             # The kernel after the initramfs, as systemd's ukify puts them.
             parts += [('.initrd', initrd), ('.linux', kernel)]
-    arguments = ['objcopy']
+    arguments = [os.environ.get('OBJCOPY', 'objcopy')]
     for name, source in parts:
         address = (address + align - 1) // align * align
         arguments += ['--add-section', '%s=%s' % (name, source),
