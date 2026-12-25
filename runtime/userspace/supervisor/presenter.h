@@ -61,35 +61,15 @@
 /* amithlon.scale: how a picture smaller than the screen is enlarged. */
 enum scale { SCALE_FIT, SCALE_INTEGER, SCALE_STRETCH };
 
-struct palette {
-    __u16 rgb[256][3];
-};
-
-/* The screen mode the emulator has set. A row of video memory is
- * xres_virtual pixels long, and the visible picture starts xoffset pixels
- * plus yoffset rows into video memory. bpp is 8 (palette), 16 (RGB565) or
- * 32 (XRGB8888), little-endian.
- */
-struct screen_mode {
-    __u32 xres, yres, xres_virtual, bpp, xoffset, yoffset;
-};
-
-/* One page shared between the supervisor, which writes the palette and the
- * mode as the emulator sets them, and the presenter, which reads them. */
-struct display_shared {
-    struct palette palette;
-    struct screen_mode mode;
-    __u32 lock;                 /* 1 while one side reads or writes the two above */
-    __u32 ready;                /* presenter: 1 after the first frame, 2 if it gave up */
-    __u32 stop;                 /* supervisor: asks the presenter to finish */
-    /* presenter, before "ready": the largest Amiga screen the device can
-     * show, or 0 if it takes any size */
-    __u32 limit_width, limit_height;
-};
-_Static_assert(sizeof(struct display_shared) <= 4096, "the shared state must fit one page");
+/* struct palette, screen_mode and display_shared: amithlon_display_abi.h. */
 
 static struct display_shared *display;
 static long presenter_pid = -1;
+static long display_fd = -1;    /* the memfd of the shared page */
+
+/* The GPU presenter, if the image has it (mkgl.py, mkinitramfs.py --gl). */
+#define GL_LOADER "/gl/lib/ld-linux-x86-64.so.2"
+#define GL_PROGRAM "/gl/amithlon-gl"
 
 /* The video memory: what the emulator maps as its framebuffer. */
 static const volatile __u8 *video_memory;
@@ -1041,6 +1021,194 @@ static void picture_reap(void)
 }
 
 /* The presenter process. Returns its exit status. */
+/* The mouse pointer as a KMS cursor, when the emulator hands it to
+ * amithlon_fb (AMITHLON_FB_SET_POINTER). The image is enlarged as the
+ * picture is, and two buffers take turns so that the one being shown is
+ * never written. */
+struct pointer {
+    int on;                     /* the device has a cursor and the module was told */
+    __u32 size;                 /* of the cursor buffers, square */
+    __u32 handle[2], next;
+    long view[2];
+    __u32 serial;
+    int shown, have_image;
+    __s32 at_x, at_y;
+    __u32 scale_width, scale_columns;    /* what the image was enlarged for */
+    struct amithlon_fb_cursor state;
+    __u32 image[1024];          /* the image the buffers were last drawn from */
+};
+
+static void pointer_free(long card, struct pointer *pointer)
+{
+    for (int i = 0; i < 2; ++i) {
+        if (pointer->view[i] > 0)
+            (void)sys(__NR_munmap, pointer->view[i], (unsigned long)pointer->size * pointer->size * 4);
+        if (pointer->handle[i]) {
+            struct drm_mode_destroy_dumb destroy = {.handle = pointer->handle[i]};
+
+            (void)card_ioctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
+        }
+        pointer->view[i] = -1;
+        pointer->handle[i] = 0;
+    }
+}
+
+/* Has the device a cursor? Makes the buffers, shows an empty cursor once and
+ * hides it. Then tells amithlon_fb to take the pointer, unless
+ * amithlon.cursor=0. */
+static void pointer_start(long card, __u32 crtc, struct pointer *pointer)
+{
+    struct drm_get_cap cap = {.capability = DRM_CAP_CURSOR_WIDTH};
+    struct drm_mode_cursor set = {0};
+    char option[8] = "";
+    __u32 shown = 1;
+
+    pointer->view[0] = pointer->view[1] = -1;
+    if (!video_memory_tracked)
+        return;
+    if (boot_option_value("amithlon.cursor", option, sizeof(option)) && text_equal(option, "0")) {
+        print("display: amithlon.cursor=0: the emulator draws the mouse pointer itself\n");
+        return;
+    }
+    pointer->size = 64;
+    if (!card_ioctl(card, DRM_IOCTL_GET_CAP, &cap) && cap.value >= 64 && cap.value <= 256)
+        pointer->size = (__u32)cap.value;
+    for (int i = 0; i < 2; ++i) {
+        struct drm_mode_create_dumb create = {.width = pointer->size, .height = pointer->size, .bpp = 32};
+        struct drm_mode_map_dumb map = {0};
+
+        if (card_ioctl(card, DRM_IOCTL_MODE_CREATE_DUMB, &create) || create.pitch != pointer->size * 4)
+            goto none;
+        pointer->handle[i] = create.handle;
+        map.handle = create.handle;
+        if (card_ioctl(card, DRM_IOCTL_MODE_MAP_DUMB, &map))
+            goto none;
+        pointer->view[i] = sys(__NR_mmap, 0, (unsigned long)pointer->size * pointer->size * 4,
+                               PROT_READ | PROT_WRITE, MAP_SHARED, card, map.offset);
+        if ((unsigned long)pointer->view[i] >= (unsigned long)-4095) {
+            pointer->view[i] = -1;
+            goto none;
+        }
+        memset((void *)pointer->view[i], 0, (unsigned long)pointer->size * pointer->size * 4);
+    }
+    set.flags = DRM_MODE_CURSOR_BO;
+    set.crtc_id = crtc;
+    set.width = set.height = pointer->size;
+    set.handle = pointer->handle[0];
+    if (card_ioctl(card, DRM_IOCTL_MODE_CURSOR, &set))
+        goto none;
+    set.handle = 0;
+    (void)card_ioctl(card, DRM_IOCTL_MODE_CURSOR, &set);
+    if (sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_SET_POINTER, &shown))
+        goto none;
+    pointer->on = 1;
+    print("display: the mouse pointer is the graphics card's cursor (%ux%u; amithlon.cursor=0 leaves it "
+          "to the emulator)\n", pointer->size, pointer->size);
+    return;
+none:
+    print("display: the graphics device has no cursor that can be used: the emulator draws the mouse "
+          "pointer itself\n");
+    pointer_free(card, pointer);
+}
+
+/* Brings the cursor up to date with what the emulator last said. */
+static void pointer_update(long card, __u32 crtc, struct pointer *pointer, const struct layout *layout,
+                           const struct shown *shown)
+{
+    struct drm_mode_cursor set = {0};
+    int new_image;
+    __u32 drawn;
+    __s32 x, y;
+
+    if (!pointer->on || !shown->valid || !layout->columns || !layout->rows)
+        return;
+    if (sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CURSOR, &pointer->state))
+        return;
+    set.crtc_id = crtc;
+    if (!pointer->state.visible) {
+        if (pointer->shown) {
+            set.flags = DRM_MODE_CURSOR_BO;
+            (void)card_ioctl(card, DRM_IOCTL_MODE_CURSOR, &set);
+            pointer->shown = 0;
+        }
+        pointer->serial = pointer->state.serial;
+        return;
+    }
+
+    /* The image, enlarged as the picture is (nearest pixel), as far as the
+     * buffer holds it. */
+    drawn = (__u32)(32ULL * layout->width / layout->columns);
+    if (drawn > pointer->size)
+        drawn = pointer->size;
+    if (!drawn)
+        drawn = 1;
+    new_image = !pointer->have_image ||
+                !same_bytes(pointer->image, pointer->state.image, sizeof(pointer->image)) ||
+                pointer->scale_width != layout->width || pointer->scale_columns != layout->columns;
+    if (new_image) {
+        __u32 *out = (__u32 *)pointer->view[pointer->next];
+
+        for (__u32 row = 0; row < pointer->size; ++row)
+            for (__u32 column = 0; column < pointer->size; ++column)
+                out[row * pointer->size + column] =
+                    row < drawn && column < drawn
+                        ? pointer->state.image[(row * 32 / drawn) * 32 + column * 32 / drawn] : 0;
+        memcpy(pointer->image, pointer->state.image, sizeof(pointer->image));
+        pointer->have_image = 1;
+        pointer->scale_width = layout->width;
+        pointer->scale_columns = layout->columns;
+    }
+
+    x = (__s32)layout->left + (__s32)((__s64)pointer->state.x * layout->width / layout->columns);
+    y = (__s32)layout->top + (__s32)((__s64)pointer->state.y * layout->height / layout->rows);
+    if (new_image || !pointer->shown) {
+        set.flags = DRM_MODE_CURSOR_BO;
+        set.width = set.height = pointer->size;
+        set.handle = pointer->handle[pointer->next];
+        (void)card_ioctl(card, DRM_IOCTL_MODE_CURSOR, &set);
+        pointer->next ^= 1;
+        pointer->shown = 1;
+        pointer->at_x = pointer->at_y = -100000;
+    }
+    if (x != pointer->at_x || y != pointer->at_y) {
+        set.flags = DRM_MODE_CURSOR_MOVE;
+        set.x = x;
+        set.y = y;
+        (void)card_ioctl(card, DRM_IOCTL_MODE_CURSOR, &set);
+        pointer->at_x = x;
+        pointer->at_y = y;
+    }
+    pointer->serial = pointer->state.serial;
+}
+
+/* The pause between frames. With the pointer it waits for amithlon_fb to
+ * say that the pointer has changed and moves the cursor at once. */
+static int pointer_pause(long card, __u32 crtc, struct pointer *pointer, const struct layout *layout,
+                         const struct shown *shown)
+{
+    __u64 until;
+
+    if (!pointer->on)
+        return display_pause();
+    until = monotonic_ns() + PRESENTER_PERIOD_NS;
+    for (;;) {
+        __u64 now = monotonic_ns();
+        long left[2];
+        struct pollfd wait = {.fd = (int)video_memory_fd, .events = POLLPRI};
+        long ready;
+
+        if (now >= until)
+            return 0;
+        left[0] = (long)((until - now) / 1000000000ULL);
+        left[1] = (long)((until - now) % 1000000000ULL);
+        ready = sys(__NR_ppoll, &wait, 1, left, 0, 0);
+        if (ready < 0 && ready != -EINTR)
+            return -1;
+        if (ready > 0 && (wait.revents & POLLPRI))
+            pointer_update(card, crtc, pointer, layout, shown);
+    }
+}
+
 static int presenter_main(long parent)
 {
     long card = -1, tty, rows;
@@ -1049,6 +1217,7 @@ static int presenter_main(long parent)
     __u32 widest = DISPLAY_MAX_WIDTH, tallest = DISPLAY_MAX_HEIGHT;
     __u64 cost = 0, worst = 0, drawn = 0, since = 0;
     static struct output output;
+    static struct pointer pointer;
     struct scanout scanout = {0};
     static struct shown shown;
     static struct layout layout;
@@ -1122,6 +1291,7 @@ static int presenter_main(long parent)
     }
     if (layout_start(&layout, widest, tallest))
         goto finish;
+    pointer_start(card, output.crtc, &pointer);
 
     while (!__atomic_load_n(&display->stop, __ATOMIC_ACQUIRE)) {
         struct drm_mode_modeinfo wanted;
@@ -1212,12 +1382,15 @@ static int presenter_main(long parent)
         picture_reap();
         if (signal_wait(SIGNAL_BIT(PICTURE_SIGNAL), 0, 0) == PICTURE_SIGNAL)
             picture_take(card, &scanout);
-        if (display_pause())
+        /* After a frame, the cursor follows the picture's new place. */
+        pointer_update(card, output.crtc, &pointer, &layout, &shown);
+        if (pointer_pause(card, output.crtc, &pointer, &layout, &shown))
             goto finish;
     }
     result = 0;
 finish:
     if (card >= 0) {
+        pointer_free(card, &pointer);
         scanout_free(card, &scanout);
         (void)sys(__NR_close, card);
     }
@@ -1229,11 +1402,49 @@ finish:
 /* Starts the presenter and waits for its first frame. The shared page must
  * hold the initial palette and mode. Returns 0 on success.
  */
+/* Makes "from" also descriptor "to", kept open across execve. dup2 of a
+ * descriptor onto itself changes nothing, close-on-exec included. */
+static int fd_as(long from, long to)
+{
+    if (from == to)
+        return sys(__NR_fcntl, to, F_SETFD, 0) ? -1 : 0;
+    return sys(__NR_dup2, from, to) == to ? 0 : -1;
+}
+
+/* In the presenter's process: becomes the GPU presenter. Returns only if
+ * that cannot be started. */
+static void presenter_exec_gl(void)
+{
+    static const char *const argv[] = {GL_LOADER, "--library-path", "/gl/lib", GL_PROGRAM, PRESENTER_CARD, 0};
+    static const char *const environment[] = {
+        "LD_LIBRARY_PATH=/gl/lib", "LIBGL_DRIVERS_PATH=/gl/lib/dri", "GBM_BACKENDS_PATH=/gl/lib/gbm",
+        "__EGL_VENDOR_LIBRARY_FILENAMES=/gl/share/50_mesa.json", "MESA_SHADER_CACHE_DISABLE=true",
+        "HOME=/tmp", 0};
+
+    if (fd_as(display_fd, AMITHLON_DISPLAY_FD) || fd_as(video_memory_fd, AMITHLON_CONTROL_FD))
+        return;
+    (void)sys(__NR_execve, GL_LOADER, argv, environment);
+}
+
+/* Starts the presenter and waits for its first frame: the GPU presenter if
+ * the image has it and the video memory is amithlon_fb's (unless
+ * amithlon.presenter=cpu), and the supervisor's own if not or if that
+ * gives up. */
 static int presenter_start(void)
 {
     long parent = sys(__NR_getpid);
-    int status = 0;
+    int status = 0, gl = 0;
+    char option[8] = "";
+    struct stat info;
 
+    if (video_memory_tracked && sys(__NR_stat, GL_PROGRAM, &info) == 0) {
+        gl = !(boot_option_value("amithlon.presenter", option, sizeof(option)) && text_equal(option, "cpu"));
+        if (!gl)
+            print("display: amithlon.presenter=cpu: the supervisor draws the screen itself\n");
+    }
+again:
+    __atomic_store_n(&display->ready, 0, __ATOMIC_RELEASE);
+    display->limit_width = display->limit_height = 0;
     presenter_pid = sys(__NR_fork);
     if (presenter_pid < 0)
         return -1;
@@ -1243,19 +1454,34 @@ static int presenter_start(void)
         signals_block(SIGNAL_BIT(PICTURE_SIGNAL));
         /* Its own name, for /session's account of processor time. */
         (void)sys(__NR_prctl, PR_SET_NAME, "display");
+        (void)sys(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
+        if (gl) {
+            presenter_exec_gl();
+            print("display: %s cannot be started\n", GL_PROGRAM);
+            (void)sys(__NR_exit, 1);
+        }
         (void)sys(__NR_exit, presenter_main(parent));
         __builtin_unreachable();
     }
-    for (unsigned int i = 0; i < 200; ++i) {
+    /* Mesa takes a while to start: up to a minute for it. */
+    for (unsigned int i = 0; i < (gl ? 2000u : 200u); ++i) {
         __u32 ready = __atomic_load_n(&display->ready, __ATOMIC_ACQUIRE);
 
         if (ready == 1)
             return 0;
         if (ready == 2 || display_pause())
             break;
+        /* The GPU presenter ended without a word. */
+        if (gl && sys(__NR_wait4, presenter_pid, &status, WNOHANG, 0) == presenter_pid)
+            goto fall_back;
     }
     (void)sys(__NR_kill, presenter_pid, SIGKILL);
     (void)sys(__NR_wait4, presenter_pid, &status, 0, 0);
+fall_back:
+    if (gl) {
+        gl = 0;
+        goto again;
+    }
     return -1;
 }
 

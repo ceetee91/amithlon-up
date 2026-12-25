@@ -110,7 +110,7 @@ RIG_MODULES = ['bridge', 'mac80211_hwsim']
 # Graphics chips with a driver of their own (kernel-build/amithlon.config
 # says why there is one): the module, and what /coreinit is to find in the
 # directory gpu/ of the image. What it depends on is read from the module.
-GPU_DRIVERS = ['amdgpu', 'i915', 'gma500_gfx', 'nouveau']
+GPU_DRIVERS = ['amdgpu', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu']
 # The firmware each may ask for. amdgpu.ko names hundreds of files in its
 # module information, but which ones a chip needs the driver works out
 # while it starts, from the versions of the chip's parts that the chip
@@ -137,7 +137,7 @@ GPU_DRIVERS = ['amdgpu', 'i915', 'gma500_gfx', 'nouveau']
 # one: 52 MB for every chip from GA102 on, which mkusb.py puts on the
 # stick once (links.txt), and 14 MB for Turing. And nothing of the
 # chips that are part of a Tegra system, never on a PCI card.
-GPU_FIRMWARE = {'amdgpu': ['amdgpu/*'], 'i915': [], 'gma500_gfx': [], 'nouveau': []}
+GPU_FIRMWARE = {'amdgpu': ['amdgpu/*'], 'i915': [], 'gma500_gfx': [], 'nouveau': [], 'virtio_gpu': []}
 DMC_FIRMWARE = re.compile(r'i915/[a-z0-9_]+_dmc[a-z0-9_.]*\.bin$')
 NVIDIA_FIRMWARE = re.compile(r'nvidia/(?!gk20a/|gm20b/|gp10b/|ga10b/|tegra)(?!.*-535\.113\.01\.bin$)')
 NAMED_FIRMWARE = {'i915': DMC_FIRMWARE, 'nouveau': NVIDIA_FIRMWARE}
@@ -517,6 +517,22 @@ def payload_archive(directory):
     return gzip.compress(newc(payload_entries(directory)), compresslevel=6, mtime=0)
 
 
+def gl_entries(directory):
+    """The files of DIRECTORY (mkgl.py) under /gl, with their permissions."""
+    entries = [('gl', DIR | 0o755, b'', (0, 0))]
+    for here, directories, files in sorted(os.walk(directory)):
+        relative = os.path.relpath(here, directory)
+        prefix = 'gl' if relative == '.' else 'gl/' + relative
+        directories.sort()
+        for name in directories:
+            entries.append((prefix + '/' + name, DIR | 0o755, b'', (0, 0)))
+        for name in sorted(files):
+            path = os.path.join(here, name)
+            mode = 0o755 if os.stat(path).st_mode & 0o111 else 0o444
+            entries.append((prefix + '/' + name, FILE | mode, read(path), (0, 0)))
+    return entries
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--build', default=os.path.join(HERE, 'build'))
@@ -531,7 +547,7 @@ def main():
     p.add_argument('--wifi-drivers', default='all', metavar='LIST',
                    help='the wireless card drivers to include, with commas: %s; or all (default), '
                         'which adds 2.7 MB to the image' % ', '.join(sorted(WIFI_DRIVERS)))
-    p.add_argument('--gpu-drivers', default='amdgpu,i915,gma500_gfx,nouveau', metavar='LIST',
+    p.add_argument('--gpu-drivers', default='amdgpu,i915,gma500_gfx,nouveau,virtio_gpu', metavar='LIST',
                    help='the graphics chip drivers to include, with commas: %s (default: all), or none'
                         % ', '.join(GPU_DRIVERS))
     p.add_argument('--firmware', default='/usr/lib/firmware',
@@ -542,6 +558,8 @@ def main():
     p.add_argument('--no-payload', action='store_true',
                    help='leave the original Amithlon files out, for an image to give to others: '
                         'mkusb.py adds them when it builds a stick (OUTPUT.payload says so)')
+    p.add_argument('--gl', metavar='DIR',
+                   help='the GPU presenter and its libraries, as mkgl.py gathered them, as /gl')
     p.add_argument('-o', '--output', required=True)
     a = p.parse_args()
 
@@ -562,6 +580,9 @@ def main():
     gpu_entries, gpu_record = graphics(a, notes.append)
     entries += gpu_entries
     net_record = wired(a, notes.append)
+    if a.gl:
+        entries += gl_entries(a.gl)
+        notes.append('GPU presenter: /gl from %s' % a.gl)
     magic = check_one_kernel(entries)
     if not a.no_payload:
         entries += payload_entries(a.payload, a.disk)

@@ -135,6 +135,8 @@ static const struct gpu gpus[] = {
      "0be9 0bea 0beb 0bec 0bed 0bee 0bef "},
     {"i915", "Intel", "0x8086", "/gpu/i915", "i915.", "", 0, "i915", 0},
     {"nouveau", "NVIDIA", "0x10de", "/gpu/nouveau", "nouveau.", "", "nvidia", 0, 0},
+    /* QEMU's virtio-gpu, which has a cursor plane: for testing. */
+    {"virtio_gpu", "QEMU", "0x1af4", "/gpu/virtio_gpu", "virtio_gpu.", "", 0, 0, "1050 "},
 };
 
 /* A display controller on the PCI bus. */
@@ -763,7 +765,10 @@ static int gpu_start(const struct gpu *gpu, const struct chip *chip, char *drive
     }
     /* The card of that chip: a driver takes every chip of its maker, and
      * of two the other one may come first. */
-    while (!(found = find_card(driver, driver_size, gpu->name, chip->slot, &card)) && now_ms() - loaded < GPU_WAIT_MS)
+    /* virtio-gpu's card belongs to the PCI function, whose driver is virtio-pci. */
+    while (!(found = find_card(driver, driver_size, text_equal(gpu->name, "virtio_gpu") ? "virtio-pci" : gpu->name,
+                               chip->slot, &card)) &&
+           now_ms() - loaded < GPU_WAIT_MS)
         sleep_ms(100);
     if (!found) {
         print("coreinit: %s has shown no screen for %s %lu ms after it was loaded; the kernel's lines with "

@@ -18,8 +18,9 @@
 #
 # WIFI_DRIVERS=mt7921,iwlwifi limits the wireless card drivers in the image
 # to those families (mkinitramfs.py --help lists them; default: all).
-# GPU_DRIVERS=amdgpu, =i915, =gma500_gfx or =nouveau keeps only that
-# graphics chip driver, =none leaves them all out (default: all four).
+# GPU_DRIVERS=amdgpu, =i915, =gma500_gfx, =nouveau or =virtio_gpu keeps only that
+# graphics chip driver, =none leaves them all out (default: all five;
+# virtio_gpu is QEMU's card with a cursor plane, for testing).
 # FIRMWARE=DIR is where the regulatory database of wireless cards is taken
 # from (default /usr/lib/firmware).
 #
@@ -39,7 +40,7 @@
 KERNEL ?= own
 O      := build
 WIFI_DRIVERS ?= all
-GPU_DRIVERS  ?= amdgpu,i915,gma500_gfx,nouveau
+GPU_DRIVERS  ?= amdgpu,i915,gma500_gfx,nouveau,virtio_gpu
 FIRMWARE     ?= /usr/lib/firmware
 
 ifeq ($(KERNEL),own)
@@ -75,7 +76,7 @@ RIG_PROGRAMS := wifirig
 
 HEADERS := $(wildcard include/*.h userspace/*.h userspace/supervisor/*.h)
 
-.PHONY: all programs modules initramfs kit rig clean kernel wifi FORCE
+.PHONY: all programs modules initramfs kit rig clean kernel wifi gl FORCE
 all: programs modules
 programs: $(PROGRAMS:%=$(O)/%) $(RIG_PROGRAMS:%=$(O)/%)
 modules: $(MODULES:%=$(O)/%.ko)
@@ -126,12 +127,27 @@ $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
 	    KCFLAGS="-Werror" modules
 	cp $(O)/kmod-$*/kernel/$*/$*.ko $@
 
+# --- GPU presenter (optional) -------------------------------------------------
+# "make gl" builds /gl/amithlon-gl against Mesa (GBM, EGL, GLES 3) and gathers
+# it with its libraries in build/gl (mkgl.py); "make initramfs" then puts
+# that into the image. GL_CC is a compiler for x86-64 with glibc, with the
+# Mesa and libdrm development files for x86-64 (multiarch :amd64 packages
+# when cross-building; mkgl.py names them).
+GL_CC ?= gcc
+gl: $(O)/gl/amithlon-gl
+$(O)/amithlon-gl: userspace/gl/amithlon_gl.c include/amithlon_fb_abi.h include/amithlon_display_abi.h | $(O)
+	$(GL_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -I/usr/include/libdrm -o $@ $< \
+	    -lgbm -lEGL -lGLESv2 -ldrm
+$(O)/gl/amithlon-gl: $(O)/amithlon-gl mkgl.py
+	python3 mkgl.py --binary $< -o $(O)/gl
+
 # --- image ----------------------------------------------------------------------
 
 initramfs: $(O)/initramfs.cpio.gz
 $(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256
 	python3 mkinitramfs.py --build $(O) --payload payload --kmods $(KMODS) \
-	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) -o $@
+	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) \
+	    $(if $(wildcard $(O)/gl/amithlon-gl),--gl $(O)/gl) -o $@
 	cp $(O)/kernel $@.kernel
 
 # The kit for others to make a stick with their own CD (mkkit.py): the

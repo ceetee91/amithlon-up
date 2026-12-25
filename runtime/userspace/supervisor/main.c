@@ -43,6 +43,7 @@
 #include <linux/filter.h>
 #include <linux/kd.h>
 #include <linux/memfd.h>
+#include <linux/poll.h>
 #include <linux/prctl.h>
 #include <linux/ptrace.h>
 #include <linux/seccomp.h>
@@ -51,6 +52,7 @@
 #include "amithlon_abi.h"
 #include "amithlon_pci_abi.h"
 #include "amithlon_fb_abi.h"
+#include "amithlon_display_abi.h"
 
 #define EMULATOR "/linuxrc"
 

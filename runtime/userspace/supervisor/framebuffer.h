@@ -267,7 +267,12 @@ static int framebuffer_start(void)
 
     view = sys(__NR_mmap, 0, VIDEO_MEMORY_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED,
                VIDEO_MEMORY_RDWR_FD, 0);
-    shared = sys(__NR_mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    /* The page shared with the presenter: a memfd, so that the GPU
+     * presenter, a program of its own, can be given it. */
+    display_fd = sys(__NR_memfd_create, "amithlon-display", MFD_CLOEXEC);
+    if (display_fd < 0 || sys(__NR_ftruncate, display_fd, 4096))
+        return -1;
+    shared = sys(__NR_mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, display_fd, 0);
     if ((unsigned long)view >= (unsigned long)-4095 || (unsigned long)shared >= (unsigned long)-4095)
         return -1;
     video_memory = (const volatile __u8 *)view;
