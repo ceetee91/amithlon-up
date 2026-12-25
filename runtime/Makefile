@@ -61,7 +61,10 @@ CFLAGS := -std=gnu11 -nostdlib -static -no-pie -ffreestanding -fno-pie \
           -fno-builtin -fno-stack-protector -Wl,--build-id=none -O2 \
           -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Werror \
           -Iinclude -Iuserspace
-CC     := gcc -m64 $(CFLAGS)
+# TARGET_CC: compiler for the x86-64 programs (x86_64-linux-gnu-gcc when cross-building).
+TARGET_CC ?= gcc -m64
+KARCH     ?= x86_64
+CC     := $(TARGET_CC) $(CFLAGS)
 
 # The boot chain, in the order the programs start each other, then the three
 # processes that /session starts. mkinitramfs.py has the same list.
@@ -119,7 +122,7 @@ $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
            $(KBUILD)/Module.symvers $(KBUILD)/include/generated/autoconf.h
 	rm -rf $(O)/kmod-$* && mkdir -p $(O)/kmod-$*/kernel
 	cp -r kernel/$* $(O)/kmod-$*/kernel/ && cp -r include $(O)/kmod-$*/
-	$(MAKE) -C $(KBUILD) M=$(abspath $(O)/kmod-$*/kernel/$*) LLVM=1 W=1 \
+	$(MAKE) -C $(KBUILD) M=$(abspath $(O)/kmod-$*/kernel/$*) ARCH=$(KARCH) LLVM=1 W=1 \
 	    KCFLAGS="-Werror" modules
 	cp $(O)/kmod-$*/kernel/$*/$*.ko $@
 
