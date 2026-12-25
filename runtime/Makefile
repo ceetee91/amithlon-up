@@ -129,8 +129,10 @@ $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
 
 # --- GPU presenter (optional) -------------------------------------------------
 # "make gl" builds /gl/amithlon-gl against Mesa (GBM, EGL, GLES 3) and gathers
-# it with its libraries in build/gl (mkgl.py); "make initramfs" then puts
-# that into the image. GL_CC is a compiler for x86-64 with glibc, with the
+# it with its libraries in build/gl (mkgl.py); "make GL=1 initramfs" puts
+# that into the image. It is not in it by default: with Mesa and LLVM the
+# image is 84 MB instead of 13 (about 300 MB once unpacked), more than
+# boot.py's default of 512 MB of memory holds (boot.py --memory 1536). GL_CC is a compiler for x86-64 with glibc, with the
 # Mesa and libdrm development files for x86-64 (multiarch :amd64 packages
 # when cross-building; mkgl.py names them).
 GL_CC ?= gcc
@@ -144,10 +146,10 @@ $(O)/gl/amithlon-gl: $(O)/amithlon-gl mkgl.py
 # --- image ----------------------------------------------------------------------
 
 initramfs: $(O)/initramfs.cpio.gz
-$(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256
+$(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256 $(if $(GL),$(O)/gl/amithlon-gl)
 	python3 mkinitramfs.py --build $(O) --payload payload --kmods $(KMODS) \
 	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) \
-	    $(if $(wildcard $(O)/gl/amithlon-gl),--gl $(O)/gl) -o $@
+	    $(if $(GL),--gl $(O)/gl) -o $@
 	cp $(O)/kernel $@.kernel
 
 # The kit for others to make a stick with their own CD (mkkit.py): the
