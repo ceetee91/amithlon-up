@@ -497,7 +497,8 @@ static int is_video_memory(long pid, const struct mapping *mapping, unsigned lon
 
     return mapping->permissions[0] == 'r' && mapping->permissions[1] == 'w' &&
            mapping->permissions[3] == 's' && mapping->offset == offset &&
-           mapping_file(pid, mapping, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG &&
+           mapping_file(pid, mapping, &info) == 0 &&
+           (info.st_mode & S_IFMT) == (video_memory_tracked ? S_IFCHR : S_IFREG) &&
            info.st_dev == video_memory_device && info.st_ino == video_memory_inode;
 }
 
