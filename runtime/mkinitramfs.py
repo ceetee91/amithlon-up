@@ -45,7 +45,8 @@ DIR, FILE, CHR = 0o040000, 0o100000, 0o020000
 # up and starting the next; /session then starts the last three.
 PROGRAMS = ['init', 'pciinit', 'soundinit', 'netinit', 'cdinit', 'coreinit', 'session',
             'cdbridge', 'supervisor', 'hotkeys']
-MODULES = ['amithlon_compat', 'amithlon_input_irq', 'amithlon_ps2', 'amithlon_sg_front', 'amithlon_pci']
+MODULES = ['amithlon_compat', 'amithlon_input_irq', 'amithlon_ps2', 'amithlon_sg_front', 'amithlon_pci',
+           'amithlon_fb']
 
 # Stock modules, stored under the names the init programs load them by.
 STOCK_MODULES = {

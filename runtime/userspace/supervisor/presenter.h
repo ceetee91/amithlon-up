@@ -95,6 +95,65 @@ static long presenter_pid = -1;
 static const volatile __u8 *video_memory;
 static __u32 video_memory_bytes;
 
+/* 1 if the video memory is amithlon_fb's (/dev/amithlon_fb, made by
+ * /coreinit; framebuffer_start() decides): the module knows which pages were
+ * written, does the emulator's drawing commands and is told the mode
+ * (mode_publish()). The presenter then only compares the rows on written
+ * pages (changed_rows()). */
+static int video_memory_tracked;
+static int video_memory_fd = -1;    /* the descriptor of /dev/amithlon_fb then */
+
+/* --- what amithlon_fb says was written ------------------------------------ */
+
+#define TRACKED_PAGE_BITS 65536U    /* 256 MiB, amithlon_fb's largest vram_mb */
+static __u64 tracked_pages[TRACKED_PAGE_BITS / 64];
+static struct amithlon_fb_changes tracked_changes;
+
+/* Marks in candidate[] the visible rows that lie on pages written since the
+ * last frame. Returns 1 with candidate[] filled, 0 if every row is to be
+ * compared (no module, or it could not say). */
+static __u64 monotonic_ns(void);
+
+static int changed_rows(const struct screen_mode *mode, __u8 *candidate, __u32 rows)
+{
+    __u64 size = mode->bpp / 8, row_bytes = (__u64)mode->xres_virtual * size;
+    __u64 origin = ((__u64)mode->yoffset * mode->xres_virtual + mode->xoffset) * size;
+    __u64 kept = (__u64)mode->xres * size;
+
+    static __u64 next_report;
+
+    if (!video_memory_tracked)
+        return 0;
+    /* Once a minute: what amithlon_fb did for the emulator. */
+    if (monotonic_ns() >= next_report) {
+        struct amithlon_fb_stats stats;
+
+        if (next_report && !sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_STATS, &stats))
+            print("display: amithlon_fb: fill %lu/%lu, copy %lu/%lu, template %lu/%lu, "
+                  "pointer %lu+%lu/%lu+%lu (done/refused); %lu write faults\n",
+                  (unsigned long)stats.done[0], (unsigned long)stats.refused[0],
+                  (unsigned long)stats.done[1], (unsigned long)stats.refused[1],
+                  (unsigned long)stats.done[2], (unsigned long)stats.refused[2],
+                  (unsigned long)stats.done[3], (unsigned long)stats.done[4],
+                  (unsigned long)stats.refused[3], (unsigned long)stats.refused[4],
+                  (unsigned long)stats.write_faults);
+        next_report = monotonic_ns() + 60000000000ULL;
+    }
+    tracked_changes.pages = (__u64)(unsigned long)tracked_pages;
+    tracked_changes.page_bits = TRACKED_PAGE_BITS;
+    if (sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CHANGES, &tracked_changes))
+        return 0;
+    for (__u32 y = 0; y < rows; ++y) {
+        __u64 first = (origin + y * row_bytes) >> 12, last = (origin + y * row_bytes + kept - 1) >> 12;
+        __u8 any = 0;
+
+        for (__u64 page = first; page <= last && page < TRACKED_PAGE_BITS && !any; ++page)
+            any = (__u8)((tracked_pages[page / 64] >> (page % 64)) & 1);
+        candidate[y] = any;
+    }
+    return 1;
+}
+
 static int display_pause(void)
 {
     long time[2] = {0, PRESENTER_PERIOD_NS};
@@ -346,6 +405,8 @@ static int draw_frame(const struct palette *palette, const struct screen_mode *m
                       struct shown *shown, const struct scanout *scanout, struct layout *layout,
                       enum scale scale, struct drm_clip_rect *damage)
 {
+    static __u8 candidate[DISPLAY_MAX_HEIGHT + 1];
+    int some_rows;
     __u32 *surface = (__u32 *)scanout->view;
     __u32 size = mode->bpp / 8, stride = scanout->pitch / 4;
     __u32 columns = mode->xres < scanout->width ? mode->xres : scanout->width;
@@ -384,12 +445,18 @@ static int draw_frame(const struct palette *palette, const struct screen_mode *m
 
     /* Which rows have changed? Their copies are taken at the same time and
      * the picture is drawn from the copies, so that a copy is what was
-     * drawn even if the emulator is writing to that row just now. */
+     * drawn even if the emulator is writing to that row just now. With
+     * amithlon_fb only the rows on written pages are compared; a move of
+     * the start of the picture writes nothing, so then every row is. The
+     * pages are asked for every frame, so that none stays marked. */
+    some_rows = changed_rows(mode, candidate, rows) && shown->valid &&
+                shown->mode.xoffset == mode->xoffset && shown->mode.yoffset == mode->yoffset &&
+                shown->mode.xres_virtual == mode->xres_virtual;
     for (__u32 y = 0; y < rows; ++y) {
         const __u8 *source = (const __u8 *)video_memory + origin + y * row_bytes;
         __u8 *copy = shown->rows + (unsigned long)y * kept;
 
-        layout->changed[y] = all || !same_bytes(copy, source, kept);
+        layout->changed[y] = all || ((!some_rows || candidate[y]) && !same_bytes(copy, source, kept));
         if (!layout->changed[y])
             continue;
         memcpy(copy, source, kept);

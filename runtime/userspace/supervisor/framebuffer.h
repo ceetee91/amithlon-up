@@ -221,6 +221,8 @@ static int mode_option(__u32 *width, __u32 *height)
     return 1;
 }
 
+static void mode_publish(void);
+
 /* Creates the video memory and the page shared with the presenter, and
  * starts the presenter. Returns 0 on success.
  */
@@ -231,15 +233,28 @@ static int framebuffer_start(void)
     __u32 width, height, asked_width = 0, asked_height = 0;
     int chosen;
 
-    fd = sys(__NR_memfd_create, "amithlon-video-memory", MFD_ALLOW_SEALING);
-    if (fd < 0)
-        return -1;
-    /* Sealed so that nothing can change its size under the mappings. */
-    if (sys(__NR_ftruncate, fd, VIDEO_MEMORY_BYTES) ||
-        sys(__NR_fcntl, fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW) ||
-        sys(__NR_dup2, fd, VIDEO_MEMORY_RDWR_FD) != VIDEO_MEMORY_RDWR_FD ||
-        sys(__NR_fstat, VIDEO_MEMORY_RDWR_FD, &info))
-        return -1;
+    if (sys(__NR_stat, "/dev/fb0", &info) == 0 && (info.st_mode & S_IFMT) == S_IFCHR)
+        device_fb0 = info.st_rdev;
+    fd = sys(__NR_open, "/dev/amithlon_fb", O_RDWR | O_CLOEXEC);
+    if (fd >= 0) {
+        /* The module's video memory: 64 MiB at least (vram_mb). */
+        video_memory_tracked = 1;
+        video_memory_fd = VIDEO_MEMORY_RDWR_FD;
+        if (sys(__NR_dup2, fd, VIDEO_MEMORY_RDWR_FD) != VIDEO_MEMORY_RDWR_FD ||
+            sys(__NR_fstat, VIDEO_MEMORY_RDWR_FD, &info))
+            return -1;
+        print("supervisor: video memory and drawing commands from amithlon_fb\n");
+    } else {
+        fd = sys(__NR_memfd_create, "amithlon-video-memory", MFD_ALLOW_SEALING);
+        if (fd < 0)
+            return -1;
+        /* Sealed so that nothing can change its size under the mappings. */
+        if (sys(__NR_ftruncate, fd, VIDEO_MEMORY_BYTES) ||
+            sys(__NR_fcntl, fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW) ||
+            sys(__NR_dup2, fd, VIDEO_MEMORY_RDWR_FD) != VIDEO_MEMORY_RDWR_FD ||
+            sys(__NR_fstat, VIDEO_MEMORY_RDWR_FD, &info))
+            return -1;
+    }
     (void)sys(__NR_close, fd);
     video_memory_device = info.st_dev;
     video_memory_inode = info.st_ino;
@@ -264,6 +279,7 @@ static int framebuffer_start(void)
     display->mode.yres = current_mode.yres;
     display->mode.xres_virtual = current_mode.xres_virtual;
     display->mode.bpp = current_mode.bits_per_pixel;
+    mode_publish();
     if (presenter_start())
         return -1;
 
@@ -299,6 +315,17 @@ static void mode_publish(void)
     display->mode.xoffset = current_mode.xoffset;
     display->mode.yoffset = current_mode.yoffset;
     display_unlock();
+    if (video_memory_tracked) {
+        struct amithlon_fb_mode mode = {
+            .xres = current_mode.xres, .yres = current_mode.yres,
+            .xres_virtual = current_mode.xres_virtual, .bpp = current_mode.bits_per_pixel,
+            .xoffset = current_mode.xoffset, .yoffset = current_mode.yoffset,
+        };
+
+        if (sys(__NR_ioctl, VIDEO_MEMORY_RDWR_FD, AMITHLON_FB_SET_MODE, &mode))
+            print("supervisor: amithlon_fb did not take the mode %ux%u in %u bits\n",
+                  mode.xres, mode.yres, mode.bpp);
+    }
 }
 
 /* Does the visible picture of this mode lie inside video memory?

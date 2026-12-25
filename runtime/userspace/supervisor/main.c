@@ -50,6 +50,7 @@
 #include "memory_map.h"
 #include "amithlon_abi.h"
 #include "amithlon_pci_abi.h"
+#include "amithlon_fb_abi.h"
 
 #define EMULATOR "/linuxrc"
 

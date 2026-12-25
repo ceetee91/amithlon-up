@@ -386,6 +386,61 @@ static void sound_after_nouveau(void)
     soundinit_late();
 }
 
+/* The node of a misc device: its numbers from /sys/class/misc/NAME/dev. */
+static int misc_node(const char *name, const char *path, unsigned int mode)
+{
+    char file[64], text[16];
+    unsigned long major = 0, minor = 0;
+    const char *digit = text;
+
+    (void)format(file, sizeof(file), "/sys/class/misc/%s/dev", name);
+    if (read_small(file, text, sizeof(text)) < 0)
+        return -1;
+    for (; *digit >= '0' && *digit <= '9'; ++digit) major = major * 10 + (unsigned long)(*digit - '0');
+    if (*digit++ != ':')
+        return -1;
+    for (; *digit >= '0' && *digit <= '9'; ++digit) minor = minor * 10 + (unsigned long)(*digit - '0');
+    (void)sys(__NR_unlink, path);
+    return sys(__NR_mknod, path, S_IFCHR | mode,
+               (minor & 0xff) | (major << 8) | ((minor & ~0xffUL) << 12)) ? -1 : 0;
+}
+
+/* amithlon_fb: video memory whose written pages are known, and the
+ * emulator's drawing commands (docs/W2_FB_DESIGN.md of the gfx-accel work).
+ * Optional: without it, or with amithlon.accel=none, /dev/fb0 stays the
+ * node without a driver that the supervisor answers for, as before.
+ * amithlon.accel=off loads it but refuses the drawing commands;
+ * amithlon.cursor=1 lets it take the mouse pointer; amithlon.vram=N MiB. */
+static void accelerated_framebuffer(void)
+{
+    char value[16], parameters[96];
+    unsigned int used = 0;
+    long result;
+
+    if (boot_option_value("amithlon.accel", value, sizeof(value)) && text_equal(value, "none")) {
+        print("coreinit: amithlon.accel=none: no amithlon_fb\n");
+        return;
+    }
+    parameters[0] = 0;
+    if (boot_option_value("amithlon.accel", value, sizeof(value)) && text_equal(value, "off"))
+        used += format(parameters + used, (unsigned int)sizeof(parameters) - used, "accel=0 ");
+    if (boot_option_value("amithlon.cursor", value, sizeof(value)) && text_equal(value, "1"))
+        used += format(parameters + used, (unsigned int)sizeof(parameters) - used, "cursor=1 ");
+    if (boot_option_value("amithlon.vram", value, sizeof(value)) && value[0])
+        used += format(parameters + used, (unsigned int)sizeof(parameters) - used, "vram_mb=%s ", value);
+    result = load_module("/amithlon_fb.ko", parameters);
+    if (result) {
+        print("coreinit: amithlon_fb not loaded (error %ld); the framebuffer is the supervisor's alone\n", -result);
+        return;
+    }
+    if (misc_node("amithlon_fb", "/dev/amithlon_fb", 0600) || misc_node("amithlon_fb0", "/dev/fb0", 0666)) {
+        print("coreinit: amithlon_fb loaded, but its device nodes could not be made\n");
+        (void)sys(__NR_unlink, "/dev/amithlon_fb");
+        return;
+    }
+    print("coreinit: amithlon_fb loaded%s%s\n", parameters[0] ? ", " : "", parameters);
+}
+
 static void load(const char *path, const char *parameters)
 {
     long result = load_module(path, parameters);
@@ -852,6 +907,7 @@ int main(void)
     if (boot_option("amithlon.tsc_sites"))
         used += format(parameters + used, (unsigned int)sizeof(parameters) - used, "tsc_sites=1");
     load("/amithlon_compat.ko", parameters);
+    accelerated_framebuffer();
 
     /* The emulator takes the rate of the time-stamp counter from the last
      * "cpu MHz" line of /proc/cpuinfo. It gets the module's version of that

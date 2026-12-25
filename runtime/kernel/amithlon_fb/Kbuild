@@ -1,0 +1,3 @@
+obj-m := amithlon_fb.o
+amithlon_fb-y := main.o
+ccflags-y := -I$(src)/../../include

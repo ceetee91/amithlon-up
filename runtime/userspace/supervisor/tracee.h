@@ -19,7 +19,10 @@
 /* Device numbers as stat() reports them, for small major and minor numbers. */
 #define DEVICE(major, minor) ((unsigned long)(((major) << 8) | (minor)))
 #define DEVICE_MEM DEVICE(1, 1)
-#define DEVICE_FB0 DEVICE(29, 0)
+/* /dev/fb0: 29,0 as upstream made it, or amithlon_fb's device when
+ * /coreinit loaded that module (framebuffer_start() looks). */
+static unsigned long device_fb0 = DEVICE(29, 0);
+#define DEVICE_FB0 device_fb0
 
 static long ptrace(unsigned long request, long pid, unsigned long address, void *data)
 {

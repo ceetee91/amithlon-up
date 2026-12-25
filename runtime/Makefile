@@ -69,7 +69,7 @@ CC     := $(TARGET_CC) $(CFLAGS)
 # The boot chain, in the order the programs start each other, then the three
 # processes that /session starts. mkinitramfs.py has the same list.
 PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys
-MODULES  := amithlon_compat amithlon_input_irq amithlon_ps2 amithlon_sg_front amithlon_pci
+MODULES  := amithlon_compat amithlon_input_irq amithlon_ps2 amithlon_sg_front amithlon_pci amithlon_fb
 # In the test image of "make rig" only.
 RIG_PROGRAMS := wifirig
 
