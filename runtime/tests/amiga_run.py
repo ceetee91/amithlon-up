@@ -65,8 +65,11 @@ def main():
         path, _, name = item.partition(':')
         name = name or os.path.basename(path)
         target = name if '/' in name else 'Test/' + name
+        tool = os.environ.get('XDFTOOL', 'xdftool')
+        parts = target.split('/')[:-1]
+        for n in range(2, len(parts) + 1):     # parent directories (Test/PGSDAT/...)
+            subprocess.run([tool, disk, 'makedir', '/'.join(parts[:n])], capture_output=True)
         if '/' in name:
-            tool = os.environ.get('XDFTOOL', 'xdftool')
             subprocess.run([tool, disk, 'delete', target], capture_output=True)
         xdftool(disk, 'write', path, target)
         xdftool(disk, 'protect', target, 'rwed')

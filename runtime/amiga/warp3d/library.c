@@ -222,7 +222,10 @@ static ULONG bits_of(ULONG format)
 
 /* The bitmap where the context draws: its memory, size and format, into
  * the context and to the native side. */
-static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm, LONG yoffset, APTR memory)
+/* "memory" and "memory_bpr": where p96LockBitMap says the bitmap is now, and its rows
+ * there (a displayed bitmap may be elsewhere, with another pitch); 0 for P96's attributes */
+static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm, LONG yoffset, APTR memory,
+                       ULONG memory_bpr)
 {
     ULONG address, bpr, width, height, format, a[5];
     LONG result;
@@ -241,7 +244,7 @@ static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm,
         rgb = p96GetBitMapAttr(bitmap, P96BMA_RGBFORMAT);
         format = rgb < 14 ? formats[rgb] : 0;
         address = memory ? (ULONG)memory : p96GetBitMapAttr(bitmap, P96BMA_MEMORY);
-        bpr = p96GetBitMapAttr(bitmap, P96BMA_BYTESPERROW);
+        bpr = memory && memory_bpr ? memory_bpr : p96GetBitMapAttr(bitmap, P96BMA_BYTESPERROW);
         width = p96GetBitMapAttr(bitmap, P96BMA_WIDTH);
         height = p96GetBitMapAttr(bitmap, P96BMA_HEIGHT);
     }
@@ -309,7 +312,7 @@ static W3D_Context *W3D_CreateContext(ULONG *error R(a0), struct TagItem *tags R
     if (!bitmap) {
         result = W3D_ILLEGALINPUT;
     } else {
-        result = set_region(c, w3dbm ? 0 : bitmap, w3dbm ? (W3D_Bitmap *)bitmap : 0, (LONG)yoffset, 0);
+        result = set_region(c, w3dbm ? 0 : bitmap, w3dbm ? (W3D_Bitmap *)bitmap : 0, (LONG)yoffset, 0, 0);
     }
     if (result != W3D_SUCCESS) {
         N(w3dn_context_free, p->native, 0, 0);
@@ -423,8 +426,8 @@ static ULONG W3D_LockHardware(W3D_Context *c R(a0))
             p->locked = c->drawregion;
             p->p96lock = held;
             /* where the bitmap is now: it may have moved */
-            if (info.Memory && info.Memory != c->drawmem)
-                result = (ULONG)set_region(c, c->drawregion, 0, c->yoffset, info.Memory);
+            if (info.Memory && (info.Memory != c->drawmem || (info.BytesPerRow > 0 && info.BytesPerRow != c->bprow)))
+                result = (ULONG)set_region(c, c->drawregion, 0, c->yoffset, info.Memory, (ULONG)info.BytesPerRow);
         }
     }
     if (result == W3D_SUCCESS)
@@ -687,6 +690,8 @@ static ULONG W3D_SetDrawRegion(W3D_Context *c R(a0), struct BitMap *bitmap R(a1)
 
     if (!c)
         return (ULONG)W3D_ILLEGALINPUT;
+    struct RenderInfo info = {0, 0, 0, 0};
+
     ObtainSemaphore(&lock);
     if (c->HWlocked && private_of(c)->locked != bitmap) {
         /* the hardware stays locked, on the new bitmap */
@@ -694,16 +699,16 @@ static ULONG W3D_SetDrawRegion(W3D_Context *c R(a0), struct BitMap *bitmap R(a1)
         unlock_bitmap(c);
         c->HWlocked = TRUE;
         if (P96Base && p96GetBitMapAttr(bitmap, P96BMA_ISP96)) {
-            struct RenderInfo info;
             ULONG held = p96LockBitMap(bitmap, &info);
 
             if (held) {
                 private_of(c)->locked = bitmap;
                 private_of(c)->p96lock = held;
-            }
+            } else
+                info.Memory = 0;
         }
     }
-    result = set_region(c, bitmap, 0, yoffset, 0);
+    result = set_region(c, bitmap, 0, yoffset, info.Memory, info.BytesPerRow > 0 ? (ULONG)info.BytesPerRow : 0);
     if (result == W3D_SUCCESS) {
         N(w3dn_scissor, native_of(c), scissor, 0);
         if (scissor)
@@ -877,7 +882,7 @@ static ULONG W3D_SetDrawRegionWBM(W3D_Context *c R(a0), W3D_Bitmap *bitmap R(a1)
     ObtainSemaphore(&lock);
     if (c->HWlocked)
         N(w3dn_flush, native_of(c), 1, 0);
-    result = set_region(c, 0, bitmap, 0, 0);
+    result = set_region(c, 0, bitmap, 0, 0, 0);
     if (result == W3D_SUCCESS)
         N(w3dn_scissor, native_of(c), scissor, 0);
     ReleaseSemaphore(&lock);
