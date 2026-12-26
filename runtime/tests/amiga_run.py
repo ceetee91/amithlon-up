@@ -41,7 +41,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--out', required=True, help='directory for the disk, serial.log and screenshots')
     p.add_argument('--file', action='append', default=[], metavar='PATH[:NAME]',
-                   help='a file for SYS:Test (as NAME)')
+                   help='a file for SYS:Test (as NAME); a NAME with a slash is a path on the disk, '
+                        'e.g. LIBS/Warp3D.library, and replaces a file that is there')
     p.add_argument('--run', action='append', default=[], metavar='LINE',
                    help='a command line to run in SYS:Test at boot')
     p.add_argument('--seconds', type=int, default=900, help='how long the machine runs (default 900)')
@@ -59,8 +60,12 @@ def main():
     for item in a.file:
         path, _, name = item.partition(':')
         name = name or os.path.basename(path)
-        xdftool(disk, 'write', path, 'Test/' + name)
-        xdftool(disk, 'protect', 'Test/' + name, 'rwed')
+        target = name if '/' in name else 'Test/' + name
+        if '/' in name:
+            tool = os.environ.get('XDFTOOL', 'xdftool')
+            subprocess.run([tool, disk, 'delete', target], capture_output=True)
+        xdftool(disk, 'write', path, target)
+        xdftool(disk, 'protect', target, 'rwed')
     lines = ['; written by tests/amiga_run.py', 'FailAt 21', 'Stack 65536', 'CD SYS:Test',
              'Echo >SYS:Test/out.txt "amiga_run: begin"']
     for line in a.run:
@@ -92,7 +97,7 @@ def main():
         print('--- serial.log, lines of the programs and of open_elf')
         with open(serial, 'rb') as f:
             for line in f.read().decode('latin-1').splitlines():
-                if any(word in line for word in ('bridge', 'Test1', 'Test2', 'elf', 'w3d', 'warp3d')):
+                if any(word in line for word in ('bridge', 'Test1', 'Test2', 'elf', 'w3d', 'warp3d', '3D', 'render3d')):
                     print(line)
 
 

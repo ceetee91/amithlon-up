@@ -64,6 +64,20 @@ static void say(const char *format, ...)
     fflush(stdout);
 }
 
+#include "render3d.h"
+
+/* the 3D renderer's lines (render3d.c), in our log */
+void render3d_log(const char *format, ...)
+{
+    va_list list;
+
+    fputs("display: ", stdout);
+    va_start(list, format);
+    vprintf(format, list);
+    va_end(list);
+    fflush(stdout);
+}
+
 static uint64_t now_ns(void)
 {
     struct timespec t;
@@ -781,6 +795,10 @@ int main(int argc, char **argv)
         return give_up("OpenGL ES 3 through Mesa cannot be started on this device");
     if (picture_start(&picture))
         return give_up("the shaders cannot be made");
+    /* Warp3D's renderer, in a thread of its own with a context of its own:
+     * it serves /dev/amithlon_3d (amithlon.3d=0 leaves it out) */
+    if (!boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0"))
+        render3d_serve_start(gpu.egl);
     display->limit_width = output.mode.hdisplay;
     display->limit_height = output.mode.vdisplay;
     pointer_start(&output, &pointer);

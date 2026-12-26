@@ -617,6 +617,7 @@ static long doorbell_ioctl(struct file *file, unsigned int command, unsigned lon
 		doorbell.work.size = ring.size;
 		doorbell.work.submitted = doorbell.work.done = 0;
 		++doorbell.work.generation;
+		doorbell.work.pid = task_tgid_vnr(current);
 		mutex_unlock(&doorbell.lock);
 		wake_up_interruptible(&doorbell.wait);
 		return 0;

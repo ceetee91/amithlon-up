@@ -1,0 +1,540 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* The Warp3D chain without the emulator: warp3d_native.c (built for the
+ * host) writes commands into a ring in a buffer that stands for Amiga
+ * memory, the doorbell is a direct call, and render3d.c draws them with
+ * Mesa (surfaceless EGL, llvmpipe or whatever GPU there is). The test
+ * calls the native functions as Warp3D.library would, with big-endian
+ * structures, and checks the pixels written back into the "bitmaps".
+ *
+ *   cc -DW3D_HOST -o w3d_host w3d_host.c ../../amiga/warp3d/warp3d_native.c \
+ *      ../../userspace/gl/render3d.c -lEGL -lGLESv2 -lm
+ */
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../amiga/warp3d/warp3d_native.h"
+#include "../../include/amithlon_3d_ring.h"
+#include "../../include/amithlon_warp3d.h"
+#include "../../userspace/gl/render3d.h"
+
+#define MEMORY (16u << 20)
+uint8_t *host_amiga;
+
+/* the native functions, as the host build has them */
+#define DECLARE(name) uint32_t name();
+W3DN_FUNCTIONS(DECLARE)
+
+static int failures, checks;
+
+#define CHECK(what, condition) check(what, (condition), __LINE__)
+static void check(const char *what, int ok, int line)
+{
+    checks++;
+    if (!ok)
+        failures++;
+    printf("w3d_host: %s %s (line %d)\n", ok ? "ok  " : "FAIL", what, line);
+}
+
+void host_log(const char *format, ...)
+{
+    va_list list;
+
+    va_start(list, format);
+    vprintf(format, list);
+    va_end(list);
+}
+
+void render3d_log(const char *format, ...)
+{
+    va_list list;
+
+    va_start(list, format);
+    vprintf(format, list);
+    va_end(list);
+}
+
+/* ---- Amiga memory and the doorbell ------------------------------------------------- */
+
+static int memory_read(void *self, uint32_t address, void *to, size_t bytes)
+{
+    (void)self;
+    if (address >= MEMORY || bytes > MEMORY - address)
+        return -1;
+    memcpy(to, host_amiga + address, bytes);
+    return 0;
+}
+
+static int memory_write(void *self, uint32_t address, const void *from, size_t bytes)
+{
+    (void)self;
+    if (address >= MEMORY || bytes > MEMORY - address)
+        return -1;
+    memcpy(host_amiga + address, from, bytes);
+    return 0;
+}
+
+static struct {
+    struct render3d *renderer;
+    uint32_t address, size, position;
+    int serving;
+    uint64_t submits;
+} server;
+
+int host_set_ring(uint32_t address, uint32_t size)
+{
+    server.address = address;
+    server.size = size;
+    server.position = 0;
+    render3d_reset(server.renderer);
+    return 0;
+}
+
+/* The renderer runs at once, as far as submitted. */
+int host_submit(uint32_t position)
+{
+    struct r3d_memory memory = {memory_read, memory_write, 0};
+
+    if (!server.serving)
+        return -107;
+    server.submits++;
+    while (server.position != position) {
+        uint32_t offset = server.position & (server.size - 1), chunk = position - server.position;
+
+        if (chunk > server.size - offset)
+            chunk = server.size - offset;
+        render3d_execute(server.renderer, &memory, host_amiga + server.address + offset, chunk);
+        server.position += chunk;
+    }
+    return 0;
+}
+
+/* Everything submitted is done already; a wait for an earlier position
+ * must not move the server back. */
+int host_wait(uint32_t position)
+{
+    if (!server.serving)
+        return -107;
+    return (int32_t)(position - server.position) > 0 ? host_submit(position) : 0;
+}
+
+/* ---- building big-endian structures --------------------------------------------- */
+
+static uint32_t heap = 0x100000;
+
+static uint32_t amiga_alloc(uint32_t bytes)
+{
+    uint32_t at = heap;
+
+    heap += (bytes + 15) & ~15u;
+    memset(host_amiga + at, 0, bytes);
+    return at;
+}
+
+static void put32(uint32_t at, uint32_t v)
+{
+    uint8_t *p = host_amiga + at;
+
+    p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
+}
+
+static void putf(uint32_t at, float f)
+{
+    uint32_t v;
+
+    memcpy(&v, &f, 4);
+    put32(at, v);
+}
+
+static void putd(uint32_t at, double d)
+{
+    uint64_t v;
+
+    memcpy(&v, &d, 8);
+    put32(at, (uint32_t)(v >> 32));
+    put32(at + 4, (uint32_t)v);
+}
+
+static double getd(uint32_t at)
+{
+    const uint8_t *p = host_amiga + at;
+    uint64_t v = 0;
+    double d;
+
+    for (int i = 0; i < 8; ++i)
+        v = v << 8 | p[i];
+    memcpy(&d, &v, 8);
+    return d;
+}
+
+static uint32_t args(int n, ...)
+{
+    uint32_t block = amiga_alloc(4u * (uint32_t)n);
+    va_list list;
+
+    va_start(list, n);
+    for (int i = 0; i < n; ++i)
+        put32(block + 4u * (uint32_t)i, va_arg(list, uint32_t));
+    va_end(list);
+    return block;
+}
+
+struct v {
+    float x, y;
+    double z;
+    float w, u, v, r, g, b, a;
+};
+
+static void put_vertex(uint32_t at, const struct v *v)
+{
+    putf(at + W3D_VERTEX_X, v->x);
+    putf(at + W3D_VERTEX_Y, v->y);
+    putd(at + W3D_VERTEX_Z, v->z);
+    putf(at + W3D_VERTEX_W, v->w);
+    putf(at + W3D_VERTEX_U, v->u);
+    putf(at + W3D_VERTEX_V, v->v);
+    putf(at + W3D_VERTEX_COLOR, v->r);
+    putf(at + W3D_VERTEX_COLOR + 4, v->g);
+    putf(at + W3D_VERTEX_COLOR + 8, v->b);
+    putf(at + W3D_VERTEX_COLOR + 12, v->a);
+}
+
+/* A W3D_Triangle. */
+static uint32_t triangle(const struct v *a, const struct v *b, const struct v *c, uint32_t texture)
+{
+    uint32_t t = amiga_alloc(200);
+
+    put_vertex(t, a);
+    put_vertex(t + 64, b);
+    put_vertex(t + 128, c);
+    put32(t + W3D_TRIANGLE_TEX, texture);
+    return t;
+}
+
+/* A W3D_Texture, its native part behind it. */
+static uint32_t texture_new(uint32_t format, uint32_t width, uint32_t height, uint32_t image, uint32_t palette)
+{
+    uint32_t t = amiga_alloc(W3D_TEXTURE_SIZE + 2 + W3DN_TEXTURE_BYTES);
+    uint32_t native = t + ((W3D_TEXTURE_SIZE + 7) & ~7u);
+    uint32_t result;
+
+    put32(t + W3D_TEXTURE_DRIVER, native);
+    result = w3dn_texture_new(native, args(7, format, width, height, image, palette, 0u, 0u));
+    CHECK("texture made", result == W3D_SUCCESS);
+    return t;
+}
+
+/* ---- the bitmaps ---------------------------------------------------------------- */
+
+static uint16_t pixel16(uint32_t bitmap, uint32_t bpr, int x, int y)
+{
+    const uint8_t *p = host_amiga + bitmap + (uint32_t)y * bpr + (uint32_t)x * 2;
+
+    return (uint16_t)(p[0] | p[1] << 8);       /* R5G6B5PC: little-endian */
+}
+
+static uint32_t pixel32(uint32_t bitmap, uint32_t bpr, int x, int y)
+{
+    const uint8_t *p = host_amiga + bitmap + (uint32_t)y * bpr + (uint32_t)x * 4;
+
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];   /* bytes in order */
+}
+
+static int near565(uint16_t v, int r, int g, int b)
+{
+    int vr = (v >> 11) << 3, vg = (v >> 5 & 63) << 2, vb = (v & 31) << 3;
+
+    return abs(vr - r) <= 12 && abs(vg - g) <= 12 && abs(vb - b) <= 12;
+}
+
+static struct v at(float x, float y, double z, float r, float g, float b, float a)
+{
+    struct v v = {x, y, z, 1.0f, 0, 0, r, g, b, a};
+
+    return v;
+}
+
+int main(void)
+{
+    EGLDisplay display;
+    EGLint major, minor;
+    char why[256];
+    uint32_t ring, context, native, bitmap, bitmap32, bpr = 64 * 2, bpr32 = 32 * 4, result;
+
+    setvbuf(stdout, 0, _IONBF, 0);
+    host_amiga = calloc(1, MEMORY);
+    display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
+    if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor)) {
+        printf("w3d_host: no surfaceless EGL display\n");
+        return 2;
+    }
+    server.renderer = render3d_new(display, why, sizeof(why));
+    if (!server.renderer) {
+        printf("w3d_host: no renderer: %s\n", why);
+        return 2;
+    }
+
+    /* the doorbell, first without a renderer */
+    ring = amiga_alloc(W3DN_RING_BYTES + W3DN_REPLY_BYTES);
+    CHECK("version", w3dn_version() == W3DN_VERSION);
+    CHECK("ring set", w3dn_init(ring, W3DN_RING_BYTES) == 0);
+    CHECK("no renderer: not available", w3dn_available() == 0);
+    server.serving = 1;
+    CHECK("renderer: available", w3dn_available() == 1);
+
+    /* a context on a 64x64 R5G6B5PC bitmap */
+    bitmap = amiga_alloc(bpr * 64);
+    context = amiga_alloc(64 + W3DN_CONTEXT_BYTES);
+    native = context + 64;
+    CHECK("context made", w3dn_context_new(native, 0) == 0);
+    CHECK("target set", w3dn_set_target(native, args(5, bitmap, bpr, 64u, 64u, W3D_FMT_R5G6B5PC)) == W3D_SUCCESS);
+    CHECK("CLUT refused", w3dn_set_target(native, args(5, bitmap, bpr, 64u, 64u, W3D_FMT_CLUT)) == (uint32_t)W3D_UNSUPPORTEDFMT);
+
+    /* clear to blue */
+    w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff0000ffu, 0u, 0u));
+    w3dn_flush(native, 1);
+    CHECK("cleared to blue", pixel16(bitmap, bpr, 0, 0) == 0x001f && pixel16(bitmap, bpr, 63, 63) == 0x001f);
+
+    /* a red triangle on the top left half; the rest stays blue */
+    {
+        struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 1, 0, 0, 1), c = at(0, 64, 0.5, 1, 0, 0, 1);
+
+        result = w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        CHECK("triangle drawn", result == W3D_SUCCESS);
+        w3dn_flush(native, 1);
+        CHECK("triangle is red at the top left", pixel16(bitmap, bpr, 4, 4) == 0xf800);
+        CHECK("and blue at the bottom right", pixel16(bitmap, bpr, 60, 60) == 0x001f);
+    }
+
+    /* what the program drew into the bitmap itself stays: a magenta pixel,
+     * then a small triangle far from it */
+    {
+        uint8_t *p = host_amiga + bitmap + 2 * bpr + 60 * 2;
+        struct v a = at(4, 50, 0.5, 0, 1, 0, 1), b = at(12, 50, 0.5, 0, 1, 0, 1), c = at(4, 58, 0.5, 0, 1, 0, 1);
+
+        p[0] = 0x1f, p[1] = 0xf8;      /* 0xf81f */
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        CHECK("the program's own pixel stays", pixel16(bitmap, bpr, 60, 2) == 0xf81f);
+        CHECK("the small triangle is green", pixel16(bitmap, bpr, 5, 51) == 0x07e0);
+    }
+
+    /* Gouraud shading from red to blue */
+    {
+        struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 0, 0, 1, 1), c = at(0, 64, 0.5, 1, 0, 0, 1);
+        uint16_t middle;
+
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        middle = pixel16(bitmap, bpr, 30, 1);
+        CHECK("shaded: red and blue mix in the middle", near565(middle, 132, 0, 123));
+        w3dn_set_state(native, W3D_GOURAUD, W3D_DISABLE);
+        CHECK("Gouraud off", w3dn_get_state(native, W3D_GOURAUD) == W3D_DISABLED);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        middle = pixel16(bitmap, bpr, 30, 1);
+        CHECK("flat: one colour", middle == 0xf800 || middle == 0x001f);
+        w3dn_set_state(native, W3D_GOURAUD, W3D_ENABLE);
+    }
+
+    /* the Z buffer: green at 0.3 in front of red at 0.6 drawn after it */
+    {
+        struct v g1 = at(0, 0, 0.3, 0, 1, 0, 1), g2 = at(128, 0, 0.3, 0, 1, 0, 1), g3 = at(0, 128, 0.3, 0, 1, 0, 1);
+        struct v r1 = at(0, 0, 0.6, 1, 0, 0, 1), r2 = at(128, 0, 0.6, 1, 0, 0, 1), r3 = at(0, 128, 0.6, 1, 0, 0, 1);
+        uint32_t depths = amiga_alloc(8 * 4), one = amiga_alloc(8);
+
+        putd(one, 1.0);
+        w3dn_buffers(native, 1, 1);
+        w3dn_clear(native, R3D_CLEAR_DEPTH, args(3, 0u, one, 0u));
+        w3dn_set_state(native, W3D_ZBUFFER, W3D_ENABLE);
+        w3dn_set_state(native, W3D_ZBUFFERUPDATE, W3D_ENABLE);
+        CHECK("Z compare LESS", w3dn_zcompare(native, W3D_Z_LESS) == W3D_SUCCESS);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&g1, &g2, &g3, 0));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&r1, &r2, &r3, 0));
+        w3dn_flush(native, 1);
+        CHECK("the nearer triangle wins", pixel16(bitmap, bpr, 10, 10) == 0x07e0);
+        result = w3dn_span_read(native, args(5, (uint32_t)R3D_SPAN_DEPTH, 10u, 10u, 4u, depths));
+        printf("w3d_host: Z at (10, 10): %d %f %f\n", (int)result, getd(depths), getd(depths + 24));
+        CHECK("Z values read", result == W3D_SUCCESS && fabs(getd(depths) - 0.3) < 0.001 &&
+                                   fabs(getd(depths + 24) - 0.3) < 0.001);
+        /* write Z 0.1 at (20, 20) and read it back */
+        {
+            uint32_t value = amiga_alloc(8);
+
+            putd(value, 0.1);
+            result = w3dn_span_write(native, args(7, (uint32_t)R3D_SPAN_DEPTH, 20u, 20u, 1u, 0u, 0u, value));
+            w3dn_span_read(native, args(5, (uint32_t)R3D_SPAN_DEPTH, 20u, 20u, 1u, depths));
+            CHECK("a Z value written", result == W3D_SUCCESS && fabs(getd(depths) - 0.1) < 0.001);
+        }
+        /* stencil values */
+        {
+            uint32_t values = args(3, 5u, 7u, 9u), back = amiga_alloc(12);
+
+            result = w3dn_span_write(native, args(7, (uint32_t)R3D_SPAN_STENCIL, 30u, 30u, 3u, values, 0u, 0u));
+            w3dn_span_read(native, args(5, (uint32_t)R3D_SPAN_STENCIL, 30u, 30u, 3u, back));
+            CHECK("stencil values written and read", result == W3D_SUCCESS && host_amiga[back + 3] == 5 &&
+                                                         host_amiga[back + 7] == 7 && host_amiga[back + 11] == 9);
+        }
+        w3dn_set_state(native, W3D_ZBUFFER, W3D_DISABLE);
+    }
+
+    /* a 2x2 texture, A8R8G8B8, nearest, REPLACE: four quadrants */
+    {
+        uint32_t image = amiga_alloc(16), texture, tnative;
+        static const uint8_t texels[16] = {255, 255, 0, 0,   255, 0, 255, 0,    /* red, green */
+                                           255, 0, 0, 255,   255, 255, 255, 0}; /* blue, yellow */
+        struct v a = {0, 0, 0.5, 1, 0, 0, 1, 1, 1, 1}, b = {64, 0, 0.5, 1, 2, 0, 1, 1, 1, 1};
+        struct v c = {0, 64, 0.5, 1, 0, 2, 1, 1, 1, 1}, d = {64, 64, 0.5, 1, 2, 2, 1, 1, 1, 1};
+
+        memcpy(host_amiga + image, texels, 16);
+        texture = texture_new(W3D_A8R8G8B8, 2, 2, image, 0);
+        tnative = (texture + W3D_TEXTURE_SIZE + 7) & ~7u;
+        CHECK("filter", w3dn_texture_filter(tnative, W3D_NEAREST, W3D_NEAREST) == W3D_SUCCESS);
+        CHECK("env", w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_REPLACE, 0u)) == W3D_SUCCESS);
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_ENABLE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&b, &d, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("texel red", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+        CHECK("texel green", pixel16(bitmap, bpr, 50, 10) == 0x07e0);
+        CHECK("texel blue", pixel16(bitmap, bpr, 10, 50) == 0x001f);
+        CHECK("texel yellow", pixel16(bitmap, bpr, 50, 50) == 0xffe0);
+
+        /* MODULATE with a grey vertex colour halves it */
+        a.r = a.g = a.b = b.r = b.g = b.b = c.r = c.g = c.b = d.r = d.g = d.b = 0.5f;
+        w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_MODULATE, 0u));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&b, &d, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("modulated red", near565(pixel16(bitmap, bpr, 10, 10), 128, 0, 0));
+
+        /* a chunky (palette) texture of 1x1 */
+        {
+            uint32_t chunky = amiga_alloc(4), palette = amiga_alloc(1024), t2, n2;
+
+            host_amiga[chunky] = 3;
+            put32(palette + 12, 0xff00ffffu);       /* index 3: cyan */
+            t2 = texture_new(W3D_CHUNKY, 1, 1, chunky, palette);
+            n2 = (t2 + W3D_TEXTURE_SIZE + 7) & ~7u;
+            w3dn_tex_env(native, n2, args(2, (uint32_t)W3D_REPLACE, 0u));
+            w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, t2));
+            w3dn_flush(native, 1);
+            CHECK("palette texture: cyan", pixel16(bitmap, bpr, 10, 10) == 0x07ff);
+            w3dn_texture_free(n2);
+        }
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_DISABLE);
+        w3dn_texture_free(tnative);
+    }
+
+    /* blending: half-transparent red over blue */
+    {
+        struct v a = at(0, 0, 0.5, 0, 0, 1, 1), b = at(128, 0, 0.5, 0, 0, 1, 1), c = at(0, 128, 0.5, 0, 0, 1, 1);
+        struct v ra = at(0, 0, 0.5, 1, 0, 0, 0.5f), rb = at(128, 0, 0.5, 1, 0, 0, 0.5f), rc = at(0, 128, 0.5, 1, 0, 0, 0.5f);
+
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_set_state(native, W3D_BLENDING, W3D_ENABLE);
+        CHECK("blend mode", w3dn_blend_mode(native, W3D_SRC_ALPHA, W3D_ONE_MINUS_SRC_ALPHA) == W3D_SUCCESS);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&ra, &rb, &rc, 0));
+        w3dn_flush(native, 1);
+        CHECK("blended: purple", near565(pixel16(bitmap, bpr, 10, 10), 128, 0, 128));
+        w3dn_set_state(native, W3D_BLENDING, W3D_DISABLE);
+    }
+
+    /* a fan of 3001 vertices (more than one command): a disc around (32, 32) */
+    {
+        uint32_t n = 3001, vertices = amiga_alloc(W3D_VERTEX_SIZE * n), fan = amiga_alloc(16);
+
+        for (uint32_t i = 0; i < n; ++i) {
+            float angle = (float)(i - 1) / (float)(n - 2) * 6.2831853f;
+            struct v v = at(i ? 32 + 30 * cosf(angle) : 32, i ? 32 + 30 * sinf(angle) : 32, 0.5, 1, 1, 0, 1);
+
+            put_vertex(vertices + W3D_VERTEX_SIZE * i, &v);
+        }
+        put32(fan + W3D_TRIANGLES_COUNT, n);
+        put32(fan + W3D_TRIANGLES_V, vertices);
+        CHECK("a long fan drawn", w3dn_draw(native, W3DN_TRIFAN, fan) == W3D_SUCCESS);
+        w3dn_flush(native, 1);
+        CHECK("the disc is yellow all round", pixel16(bitmap, bpr, 32, 32) == 0xffe0 &&
+                                                  pixel16(bitmap, bpr, 32 + 25, 32) == 0xffe0 &&
+                                                  pixel16(bitmap, bpr, 32 - 25, 32) == 0xffe0 &&
+                                                  pixel16(bitmap, bpr, 32, 32 + 25) == 0xffe0 &&
+                                                  pixel16(bitmap, bpr, 32, 32 - 25) == 0xffe0);
+    }
+
+    /* the scissor: a clear limited to a rectangle */
+    {
+        uint32_t scissor = args(4, 8u, 8u, 8u, 8u);
+
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff000000u, 0u, 0u));
+        w3dn_scissor(native, scissor);
+        w3dn_set_state(native, W3D_SCISSOR, W3D_ENABLE);
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xffffffffu, 0u, 0u));
+        w3dn_flush(native, 1);
+        CHECK("scissored clear: inside white", pixel16(bitmap, bpr, 10, 10) == 0xffff);
+        CHECK("scissored clear: outside black", pixel16(bitmap, bpr, 20, 20) == 0 && pixel16(bitmap, bpr, 7, 7) == 0);
+        w3dn_set_state(native, W3D_SCISSOR, W3D_DISABLE);
+    }
+
+    /* a second context on a 32-bit (B8G8R8A8) bitmap: the byte order */
+    {
+        uint32_t context2 = amiga_alloc(64 + W3DN_CONTEXT_BYTES), native2 = context2 + 64;
+
+        bitmap32 = amiga_alloc(bpr32 * 32);
+        w3dn_context_new(native2, 0);
+        w3dn_set_target(native2, args(5, bitmap32, bpr32, 32u, 32u, W3D_FMT_B8G8R8A8));
+        w3dn_clear(native2, R3D_CLEAR_COLOR, args(3, 0xff102030u, 0u, 0u));
+        w3dn_flush(native2, 1);
+        CHECK("32-bit clear: bytes B G R A", pixel32(bitmap32, bpr32, 5, 5) == 0x302010ffu);
+        /* and back to the first, which kept its picture */
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff00ff00u, 0u, 0u));
+        w3dn_flush(native, 1);
+        CHECK("first context again: green", pixel16(bitmap, bpr, 5, 5) == 0x07e0);
+        CHECK("second untouched", pixel32(bitmap32, bpr32, 5, 5) == 0x302010ffu);
+        w3dn_context_free(native2);
+    }
+
+    /* many single triangles are drawn together */
+    {
+        struct render3d_stats stats;
+
+        render3d_take_stats(server.renderer, &stats);
+        for (int i = 0; i < 500; ++i) {
+            struct v a = at((float)(i % 60), 0, 0.5, 1, 1, 1, 1), b = at((float)(i % 60) + 4, 0, 0.5, 1, 1, 1, 1);
+            struct v c = at((float)(i % 60), 4, 0.5, 1, 1, 1, 1);
+
+            w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        }
+        w3dn_flush(native, 1);
+        render3d_take_stats(server.renderer, &stats);
+        CHECK("500 triangles in few draws", stats.vertices == 1500 && stats.draws < 10);
+        printf("w3d_host: 500 triangles: %lu draws, %lu submits so far\n", (unsigned long)stats.draws,
+               (unsigned long)server.submits);
+    }
+
+    /* the ring wraps: much more than its size goes through */
+    {
+        uint32_t before = heap;
+
+        for (int round = 0; round < 40; ++round) {
+            for (int i = 0; i < 400; ++i) {
+                struct v a = at(0, 0, 0.5, 0, 0, 1, 1), b = at(8, 0, 0.5, 0, 0, 1, 1), c = at(0, 8, 0.5, 0, 0, 1, 1);
+
+                w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+            }
+            heap = before;      /* reuse the scratch structures */
+        }
+        w3dn_flush(native, 1);
+        CHECK("after wrapping the ring still drawing", pixel16(bitmap, bpr, 1, 1) == 0x001f);
+    }
+
+    w3dn_context_free(native);
+    server.serving = 0;
+    CHECK("renderer gone: drawing refused", w3dn_available() == 0);
+    printf("w3d_host: %d of %d checks failed\n", failures, checks);
+    return failures != 0;
+}

@@ -1,0 +1,1181 @@
+/* SPDX-License-Identifier: MIT */
+/* warp3d.elf: the native half of our Warp3D.library, run by the emulator
+ * (i386, no C library). It turns what the 68k program passed into the
+ * commands of include/amithlon_3d_ring.h, writes them into the ring and
+ * rings the doorbell, /dev/amithlon_3d.
+ *
+ * Amiga memory is this process's memory at the same addresses; the data in
+ * it is big-endian. The library serialises the calls (one task at a time),
+ * so there is no locking here.
+ *
+ * Built a second time for the host test (W3D_HOST): there Amiga addresses
+ * are offsets into a buffer, and the doorbell is a call into the renderer.
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+#include "../../include/amithlon_3d_ring.h"
+#include "../../include/amithlon_warp3d.h"
+#include "warp3d_native.h"
+
+#ifdef W3D_HOST
+extern uint8_t *host_amiga;
+#define AMIGA(a) ((void *)(host_amiga + (uint32_t)(a)))
+#define ELFFUN
+int host_set_ring(uint32_t address, uint32_t size);
+int host_submit(uint32_t position);
+int host_wait(uint32_t position);
+void host_log(const char *format, ...);
+#define write_log host_log
+#else
+#define AMIGA(a) ((void *)(uintptr_t)(a))
+#define ELFFUN __attribute__((regparm(3)))
+extern void write_log(const char *format, ...);
+#endif
+
+#ifndef W3D_HOST
+/* gcc may call these for structure copies even here */
+void *memcpy(void *to, const void *from, size_t n)
+{
+    uint8_t *t = to;
+    const uint8_t *f = from;
+
+    while (n--)
+        *t++ = *f++;
+    return to;
+}
+
+void *memset(void *to, int value, size_t n)
+{
+    uint8_t *t = to;
+
+    while (n--)
+        *t++ = (uint8_t)value;
+    return to;
+}
+#else
+#include <string.h>
+#endif
+
+/* ---- big-endian Amiga data ------------------------------------------------------- */
+
+static uint32_t be32(uint32_t address)
+{
+    const uint8_t *p = AMIGA(address);
+
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static float bef(uint32_t address)
+{
+    uint32_t v = be32(address);
+    float f;
+
+    memcpy(&f, &v, 4);
+    return f;
+}
+
+static double bed(uint32_t address)
+{
+    uint64_t v = (uint64_t)be32(address) << 32 | be32(address + 4);
+    double d;
+
+    memcpy(&d, &v, 8);
+    return d;
+}
+
+static void put_be32(uint32_t address, uint32_t v)
+{
+    uint8_t *p = AMIGA(address);
+
+    p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
+}
+
+static void put_bed(uint32_t address, double d)
+{
+    uint64_t v;
+
+    memcpy(&v, &d, 8);
+    put_be32(address, (uint32_t)(v >> 32));
+    put_be32(address + 4, (uint32_t)v);
+}
+
+/* ---- the doorbell -------------------------------------------------------------------- */
+
+#ifndef W3D_HOST
+/* i386 system calls through int 0x80, as the emulator makes them */
+static long sys3(long number, long a, long b, long c)
+{
+    long result;
+
+    __asm__ volatile("int $0x80" : "=a"(result) : "a"(number), "b"(a), "c"(b), "d"(c) : "memory");
+    return result;
+}
+#define SYS_OPEN 5
+#define SYS_IOCTL 54
+#define O_RDWR 2
+#define O_CLOEXEC 02000000
+/* _IOW('W', n, size) */
+#define IOW(n, size) ((1u << 30) | ((uint32_t)(size) << 16) | ('W' << 8) | (n))
+static int doorbell = -1;
+
+static int host_set_ring(uint32_t address, uint32_t size)
+{
+    uint32_t ring[2] = {address, size};
+
+    return (int)sys3(SYS_IOCTL, doorbell, IOW(1, 8), (long)ring);
+}
+
+static int host_submit(uint32_t position)
+{
+    return (int)sys3(SYS_IOCTL, doorbell, IOW(2, 4), (long)&position);
+}
+
+static int host_wait(uint32_t position)
+{
+    return (int)sys3(SYS_IOCTL, doorbell, IOW(3, 4), (long)&position);
+}
+#endif
+#define ENOTCONN 107
+#define EAGAIN 11
+#define EINTR 4
+
+static struct {
+    uint32_t ring, size, reply;
+    uint32_t position, done, submitted;
+    int ok;                     /* the ring is set; cleared for good when the renderer is lost */
+    uint32_t current;           /* the context the ring's commands are for now */
+    uint32_t next_context, next_texture;
+    int said_lost;
+} client;
+
+static void lost(const char *why)
+{
+    if (!client.said_lost)
+        write_log("warp3d: %s; no more 3D drawing\n", why);
+    client.said_lost = 1;
+    client.ok = 0;
+}
+
+static void submit(void)
+{
+    int result;
+
+    if (!client.ok || client.submitted == client.position)
+        return;
+    result = host_submit(client.position);
+    if (result == -ENOTCONN) {
+        lost("the renderer is gone");
+        return;
+    }
+    client.submitted = client.position;
+}
+
+/* Until the renderer has done everything up to "position"; 0 then. */
+static int wait_for(uint32_t position)
+{
+    for (int tries = 0; tries < 8; ++tries) {
+        int result;
+
+        if ((int32_t)(client.done - position) >= 0)
+            return 0;
+        submit();
+        if (!client.ok)
+            return -1;
+        result = host_wait(position);
+        if (!result) {
+            client.done = position;
+            return 0;
+        }
+        if (result == -ENOTCONN) {
+            lost("the renderer is gone");
+            return -1;
+        }
+        if (result != -EAGAIN && result != -EINTR) {
+            lost("waiting for the renderer failed");
+            return -1;
+        }
+    }
+    lost("the renderer does not answer");
+    return -1;
+}
+
+static int room(uint32_t bytes)
+{
+    while (client.position + bytes - client.done > client.size)
+        if (wait_for(client.position + bytes - client.size))
+            return -1;
+    return 0;
+}
+
+/* A command of "bytes" (header included) in the ring, its header filled in;
+ * 0 if there is no ring. commit() makes it part of the ring. */
+static struct r3d_header *reserve(uint16_t op, uint32_t bytes)
+{
+    uint32_t offset;
+    struct r3d_header *header;
+
+    bytes = R3D_ALIGN(bytes);
+    if (!client.ok || bytes > client.size / 2)
+        return 0;
+    offset = client.position & (client.size - 1);
+    if (offset + bytes > client.size) {
+        uint32_t rest = client.size - offset;
+
+        if (room(rest))
+            return 0;
+        header = AMIGA(client.ring + offset);
+        header->op = R3D_WRAP;
+        header->flags = 0;
+        header->bytes = rest;
+        client.position += rest;
+        offset = 0;
+    }
+    if (room(bytes))
+        return 0;
+    header = AMIGA(client.ring + offset);
+    header->op = op;
+    header->flags = 0;
+    header->bytes = bytes;
+    return header;
+}
+
+static void commit(struct r3d_header *header)
+{
+    client.position += header->bytes;
+    if (client.position - client.submitted >= 32768)
+        submit();
+}
+
+static int send(uint16_t op, const void *body, uint32_t bytes)
+{
+    struct r3d_header *h = reserve(op, sizeof(*h) + bytes);
+
+    if (!h)
+        return -1;
+    memcpy(h + 1, body, bytes);
+    commit(h);
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_version(void)
+{
+    return W3DN_VERSION;
+}
+
+ELFFUN uint32_t w3dn_init(uint32_t block, uint32_t size)
+{
+    int result;
+
+#ifndef W3D_HOST
+    if (doorbell < 0) {
+        doorbell = (int)sys3(SYS_OPEN, (long)"/dev/amithlon_3d", O_RDWR | O_CLOEXEC, 0);
+        if (doorbell < 0) {
+            write_log("warp3d: /dev/amithlon_3d cannot be opened (%d): no 3D\n", doorbell);
+            return (uint32_t)doorbell;
+        }
+    }
+#endif
+    if (size & (size - 1) || size < 65536)
+        return (uint32_t)-22;
+    memset(&client, 0, sizeof(client));
+    client.ring = block;
+    client.size = size;
+    client.reply = block + size;
+    client.next_context = client.next_texture = 1;
+    result = host_set_ring(block, size);
+    if (result) {
+        write_log("warp3d: the doorbell refuses the ring (%d)\n", result);
+        return (uint32_t)result;
+    }
+    client.ok = 1;
+    write_log("warp3d: ring of %u KiB at 0x%08x\n", size >> 10, block);
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_available(void)
+{
+    if (!client.ok)
+        return 0;
+    /* a SUBMIT of what is already submitted: refused without a renderer */
+    if (host_submit(client.position) == -ENOTCONN)
+        return 0;
+    client.submitted = client.position;
+    client.said_lost = 0;
+    return 1;
+}
+
+ELFFUN uint32_t w3dn_idle(void)
+{
+    submit();
+    if (!client.ok)
+        return 1;
+    return host_wait(client.position) == 0;
+}
+
+/* ---- contexts ---------------------------------------------------------------------------- */
+
+/* The native part of a context, in the memory the library allocated. */
+struct native_context {
+    uint32_t magic;
+    uint32_t id;
+    uint32_t enable;            /* every W3D state bit, also those of the library */
+    struct r3d_state state;     /* as last sent, but for enable and the texture's part */
+    struct r3d_target target;
+    int state_dirty, target_dirty, buffers_dirty;
+    int depth, stencil;
+    uint32_t env;               /* the global texture environment */
+    float env_color[4];
+    uint32_t sent_enable, sent_env, sent_chroma_mode, sent_chroma_low, sent_chroma_high;
+    float sent_env_color[4];
+};
+_Static_assert(sizeof(struct native_context) <= W3DN_CONTEXT_BYTES, "W3DN_CONTEXT_BYTES is too small");
+
+struct native_texture {
+    uint32_t magic;
+    uint32_t id;
+    uint32_t format, width, height, image, palette;
+    uint32_t env;
+    float env_color[4];
+    uint32_t chroma_mode, chroma_low, chroma_high;
+    struct r3d_texture_params params;
+    int params_dirty, mipmaps;
+};
+_Static_assert(sizeof(struct native_texture) <= W3DN_TEXTURE_BYTES, "W3DN_TEXTURE_BYTES is too small");
+
+#define CONTEXT_MAGIC 0x57334443u   /* W3DC */
+#define TEXTURE_MAGIC 0x57334454u   /* W3DT */
+
+static struct native_context *context_of(uint32_t native)
+{
+    struct native_context *c = native ? AMIGA(native) : 0;
+
+    return c && c->magic == CONTEXT_MAGIC ? c : 0;
+}
+
+static struct native_texture *texture_of(uint32_t native)
+{
+    struct native_texture *t = native ? AMIGA(native) : 0;
+
+    return t && t->magic == TEXTURE_MAGIC ? t : 0;
+}
+
+/* The native part of the W3D_Texture at this address. */
+static struct native_texture *texture_at(uint32_t texture)
+{
+    return texture ? texture_of(be32(texture + W3D_TEXTURE_DRIVER)) : 0;
+}
+
+ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
+{
+    struct native_context *c = AMIGA(native);
+
+    (void)flags;
+    memset(c, 0, sizeof(*c));
+    c->magic = CONTEXT_MAGIC;
+    c->id = client.next_context++;
+    c->enable = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE;
+    c->state.blend_source = W3D_SRC_ALPHA;
+    c->state.blend_destination = W3D_ONE_MINUS_SRC_ALPHA;
+    c->state.alpha_function = W3D_A_ALWAYS;
+    c->state.depth_function = W3D_Z_LESS;
+    c->state.stencil_function = W3D_ST_ALWAYS;
+    c->state.stencil_mask = 0xff;
+    c->state.stencil_fail = c->state.stencil_depth_fail = c->state.stencil_pass = W3D_ST_KEEP;
+    c->state.stencil_write_mask = 0xff;
+    c->state.color_mask = 15;
+    c->state.fog_mode = W3D_FOG_LINEAR;
+    c->state.fog_end = 1.0f;
+    c->state.scissor_width = c->state.scissor_height = 0x7fff;
+    c->state.chroma_mode = W3D_CHROMATEST_NONE;
+    c->state.logic_op = W3D_LO_COPY;
+    c->env = W3D_MODULATE;
+    c->state_dirty = c->target_dirty = c->buffers_dirty = 1;
+    return 0;
+}
+
+/* The ring's commands from here on are for this context. */
+static int select_context(struct native_context *c)
+{
+    if (client.current != c->id) {
+        struct r3d_context k = {c->id, 0};
+
+        if (send(R3D_CONTEXT, &k, sizeof(k)))
+            return -1;
+        client.current = c->id;
+        c->state_dirty = c->target_dirty = c->buffers_dirty = 1;
+    }
+    if (c->target_dirty) {
+        if (!c->target.address || send(R3D_TARGET, &c->target, sizeof(c->target)))
+            return -1;
+        c->target_dirty = 0;
+    }
+    if (c->buffers_dirty) {
+        struct r3d_buffers b = {(uint32_t)c->depth, (uint32_t)c->stencil};
+
+        if (send(R3D_BUFFERS, &b, sizeof(b)))
+            return -1;
+        c->buffers_dirty = 0;
+    }
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_context_free(uint32_t native)
+{
+    struct native_context *c = context_of(native);
+    struct r3d_context k;
+
+    if (!c)
+        return 0;
+    k.id = c->id;
+    k.destroy = 1;
+    send(R3D_CONTEXT, &k, sizeof(k));
+    if (client.current == c->id)
+        client.current = 0;
+    submit();
+    c->magic = 0;
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_set_target(uint32_t native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    struct r3d_target t = {be32(args), be32(args + 4), be32(args + 8), be32(args + 12), be32(args + 16), 0};
+
+    if (!c)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (!(t.format & W3D_FMT_DRAWABLE) || (t.format & (t.format - 1)) || !t.width || !t.height)
+        return (uint32_t)W3D_UNSUPPORTEDFMT;
+    if (t.address != c->target.address || t.bytes_per_row != c->target.bytes_per_row ||
+        t.width != c->target.width || t.height != c->target.height || t.format != c->target.format) {
+        c->target = t;
+        c->target_dirty = 1;
+        if (c->state.scissor_width == 0x7fff) {
+            c->state.scissor_width = (int32_t)t.width;
+            c->state.scissor_height = (int32_t)t.height;
+        }
+    }
+    return W3D_SUCCESS;
+}
+
+/* states the library keeps, the renderer does not need, or both */
+#define LIBRARY_STATES (W3D_AUTOTEXMANAGEMENT | W3D_SYNCHRON | W3D_INDIRECT | W3D_GLOBALTEXENV | \
+                        W3D_DOUBLEHEIGHT | W3D_FAST | W3D_AUTOCLIP | W3D_DITHERING)
+#define DRAWN_STATES (W3D_TEXMAPPING | W3D_PERSPECTIVE | W3D_GOURAUD | W3D_ZBUFFER | W3D_ZBUFFERUPDATE | \
+                      W3D_BLENDING | W3D_FOGGING | W3D_LOGICOP | W3D_STENCILBUFFER | W3D_ALPHATEST | \
+                      W3D_SPECULAR | W3D_SCISSOR | W3D_CHROMATEST)
+/* can be enabled but are not drawn: antialiasing (ignored, as a hint) */
+#define IGNORED_STATES (W3D_ANTI_POINT | W3D_ANTI_LINE | W3D_ANTI_POLYGON | W3D_ANTI_FULLSCREEN)
+
+ELFFUN uint32_t w3dn_set_state(uint32_t native, uint32_t bit, uint32_t action)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || (action != W3D_ENABLE && action != W3D_DISABLE))
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (bit & ~(LIBRARY_STATES | DRAWN_STATES | IGNORED_STATES))
+        return (uint32_t)W3D_UNSUPPORTEDSTATE;
+    if (action == W3D_ENABLE)
+        c->enable |= bit;
+    else
+        c->enable &= ~bit;
+    if (bit & DRAWN_STATES)
+        c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_get_state(uint32_t native, uint32_t bit)
+{
+    struct native_context *c = context_of(native);
+
+    return c && (c->enable & bit) == bit ? W3D_ENABLED : W3D_DISABLED;
+}
+
+ELFFUN uint32_t w3dn_alpha_mode(uint32_t native, uint32_t mode, uint32_t reference)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || mode < W3D_A_NEVER || mode > W3D_A_ALWAYS)
+        return (uint32_t)W3D_UNSUPPORTEDATEST;
+    c->state.alpha_function = mode;
+    if (reference)
+        c->state.alpha_reference = bef(reference);
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_blend_mode(uint32_t native, uint32_t source, uint32_t destination)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || source < W3D_ZERO || source > W3D_ONE_MINUS_CONSTANT_ALPHA || destination < W3D_ZERO ||
+        destination > W3D_ONE_MINUS_CONSTANT_ALPHA || destination == W3D_SRC_ALPHA_SATURATE)
+        return (uint32_t)W3D_UNSUPPORTEDBLEND;
+    c->state.blend_source = source;
+    c->state.blend_destination = destination;
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_zcompare(uint32_t native, uint32_t mode)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || mode < W3D_Z_NEVER || mode > W3D_Z_ALWAYS)
+        return (uint32_t)W3D_UNSUPPORTEDZCMP;
+    c->state.depth_function = mode;
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_fog(uint32_t native, uint32_t fog, uint32_t mode)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || mode < W3D_FOG_LINEAR || mode > W3D_FOG_INTERPOLATED)
+        return (uint32_t)W3D_UNSUPPORTEDFOG;
+    c->state.fog_mode = mode;
+    if (fog) {
+        c->state.fog_start = bef(fog);
+        c->state.fog_end = bef(fog + 4);
+        c->state.fog_density = bef(fog + 8);
+        c->state.fog_color[0] = bef(fog + 12);
+        c->state.fog_color[1] = bef(fog + 16);
+        c->state.fog_color[2] = bef(fog + 20);
+    }
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_color_mask(uint32_t native, uint32_t mask)
+{
+    struct native_context *c = context_of(native);
+
+    if (c) {
+        c->state.color_mask = mask & 15;
+        c->state_dirty = 1;
+    }
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_stencil_func(uint32_t native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    uint32_t function = be32(args);
+
+    if (!c || function < W3D_ST_NEVER || function > W3D_ST_NOTEQUAL)
+        return (uint32_t)W3D_UNSUPPORTEDSTTEST;
+    c->state.stencil_function = function;
+    c->state.stencil_reference = be32(args + 4) & 0xff;
+    c->state.stencil_mask = be32(args + 8) & 0xff;
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_stencil_op(uint32_t native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    uint32_t ops[3] = {be32(args), be32(args + 4), be32(args + 8)};
+
+    if (!c)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    for (int i = 0; i < 3; ++i)
+        if (ops[i] < W3D_ST_KEEP || ops[i] > W3D_ST_INVERT)
+            return (uint32_t)W3D_UNSUPPORTEDSTTEST;
+    c->state.stencil_fail = ops[0];
+    c->state.stencil_depth_fail = ops[1];
+    c->state.stencil_pass = ops[2];
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_write_mask(uint32_t native, uint32_t mask)
+{
+    struct native_context *c = context_of(native);
+
+    if (c) {
+        c->state.stencil_write_mask = mask & 0xff;
+        c->state_dirty = 1;
+    }
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_scissor(uint32_t native, uint32_t scissor)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (scissor) {
+        c->state.scissor_x = (int32_t)be32(scissor);
+        c->state.scissor_y = (int32_t)be32(scissor + 4);
+        c->state.scissor_width = (int32_t)be32(scissor + 8);
+        c->state.scissor_height = (int32_t)be32(scissor + 12);
+    } else {
+        c->state.scissor_x = c->state.scissor_y = 0;
+        c->state.scissor_width = (int32_t)c->target.width;
+        c->state.scissor_height = (int32_t)c->target.height;
+    }
+    c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_logic_op(uint32_t native, uint32_t operation)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || operation < W3D_LO_CLEAR || operation > W3D_LO_SET)
+        return (uint32_t)W3D_UNSUPPORTEDLOGICOP;
+    /* OpenGL ES draws no logic operations: only COPY, the normal case */
+    if (operation != W3D_LO_COPY)
+        return (uint32_t)W3D_UNSUPPORTEDLOGICOP;
+    c->state.logic_op = operation;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_tex_env(uint32_t native, uint32_t texture_native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    struct native_texture *t = texture_of(texture_native);
+    uint32_t mode = be32(args), color = be32(args + 4);
+    float *rgba;
+
+    if (!c || mode < W3D_REPLACE || mode > W3D_BLEND)
+        return (uint32_t)W3D_UNSUPPORTEDTEXENV;
+    /* with W3D_GLOBALTEXENV (or without a texture) the context's */
+    if ((c->enable & W3D_GLOBALTEXENV) || !t) {
+        c->env = mode;
+        rgba = c->env_color;
+    } else {
+        t->env = mode;
+        rgba = t->env_color;
+    }
+    if (color)
+        for (int i = 0; i < 4; ++i)
+            rgba[i] = bef(color + 4 * (uint32_t)i);
+    return W3D_SUCCESS;
+}
+
+/* ---- textures ---------------------------------------------------------------------------- */
+
+static const unsigned int texel_bytes[W3D_TEXFORMATS] = {0, 1, 2, 2, 3, 2, 4, 1, 1, 2, 1, 4};
+
+static int send_image(struct native_texture *t, uint32_t image, uint32_t level, uint32_t x, uint32_t y,
+                      uint32_t width, uint32_t height, uint32_t bytes_per_row)
+{
+    struct r3d_texture k = {0};
+    uint32_t w = t->width >> level, h = t->height >> level;
+
+    k.id = t->id;
+    k.format = t->format;
+    k.width = w ? w : 1;
+    k.height = h ? h : 1;
+    k.level = level;
+    k.address = image;
+    k.bytes_per_row = bytes_per_row;
+    k.palette = t->palette;
+    k.x = x, k.y = y, k.part_width = width, k.part_height = height;
+    k.mipmaps = !level && t->mipmaps;
+    return send(R3D_TEXTURE, &k, sizeof(k));
+}
+
+ELFFUN uint32_t w3dn_texture_new(uint32_t texture_native, uint32_t args)
+{
+    struct native_texture *t = AMIGA(texture_native);
+    uint32_t format = be32(args), width = be32(args + 4), height = be32(args + 8), image = be32(args + 12),
+             palette = be32(args + 16), mipmap_mask = be32(args + 20), mipmaps = be32(args + 24);
+
+    if (format < W3D_CHUNKY || format >= W3D_TEXFORMATS)
+        return (uint32_t)W3D_UNSUPPORTEDTEXFMT;
+    if (!width || !height || width > 2048 || height > 2048)
+        return (uint32_t)W3D_UNSUPPORTEDTEXSIZE;
+    if (!image)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (format == W3D_CHUNKY && !palette)
+        return (uint32_t)W3D_NOPALETTE;
+    memset(t, 0, sizeof(*t));
+    t->magic = TEXTURE_MAGIC;
+    t->id = client.next_texture++;
+    t->format = format;
+    t->width = width;
+    t->height = height;
+    t->image = image;
+    t->palette = palette;
+    t->env = W3D_MODULATE;
+    t->chroma_mode = W3D_CHROMATEST_NONE;
+    t->params.id = t->id;
+    t->params.min_filter = t->params.mag_filter = W3D_NEAREST;
+    t->params.wrap_s = t->params.wrap_t = W3D_REPEAT;
+    t->params_dirty = 1;
+    /* user mipmaps, or levels made from the first (mask bits: levels the
+     * program does not give) */
+    t->mipmaps = !mipmaps;
+    (void)mipmap_mask;
+    if (send_image(t, image, 0, 0, 0, 0, 0, 0))
+        return (uint32_t)W3D_QUEUEFAILED;
+    if (mipmaps) {
+        for (uint32_t level = 1; level < 16 && ((t->width >> level) || (t->height >> level)); ++level) {
+            uint32_t m = be32(mipmaps + 4 * (level - 1));
+
+            if (!m)
+                break;
+            send_image(t, m, level, 0, 0, 0, 0, 0);
+        }
+    }
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_texture_free(uint32_t texture_native)
+{
+    struct native_texture *t = texture_of(texture_native);
+    struct r3d_id k;
+
+    if (!t)
+        return 0;
+    k.id = t->id;
+    k.reserved = 0;
+    send(R3D_TEXTURE_FREE, &k, sizeof(k));
+    t->magic = 0;
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_texture_image(uint32_t texture_native, uint32_t args)
+{
+    struct native_texture *t = texture_of(texture_native);
+    uint32_t image = be32(args), level = be32(args + 4), palette = be32(args + 8), scissor = be32(args + 12),
+             source_bpr = be32(args + 16);
+
+    if (!t || !image || level > 15)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (palette)
+        t->palette = palette;
+    if (t->format == W3D_CHUNKY && !t->palette)
+        return (uint32_t)W3D_NOPALETTE;
+    if (!level)
+        t->image = image;
+    if (scissor) {
+        /* W3D_UpdateTexSubImage: the image holds the rectangle only, rows
+         * of source_bpr bytes (0: the rectangle's width) */
+        uint32_t x = be32(scissor), y = be32(scissor + 4), w = be32(scissor + 8), h = be32(scissor + 12);
+        uint32_t bpr = source_bpr ? source_bpr : w * texel_bytes[t->format];
+
+        if (!w || !h || x + w > (t->width >> level ? t->width >> level : 1) ||
+            y + h > (t->height >> level ? t->height >> level : 1))
+            return (uint32_t)W3D_ILLEGALINPUT;
+        /* the renderer reads the part at (x, y) of an image: point its
+         * start back by (x, y) so that the rectangle lands on the data */
+        return send_image(t, image - y * bpr - x * texel_bytes[t->format], level, x, y, w, h, bpr)
+                   ? (uint32_t)W3D_QUEUEFAILED : W3D_SUCCESS;
+    }
+    return send_image(t, image, level, 0, 0, 0, 0, 0) ? (uint32_t)W3D_QUEUEFAILED : W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_texture_filter(uint32_t texture_native, uint32_t min, uint32_t mag)
+{
+    struct native_texture *t = texture_of(texture_native);
+
+    if (!t || min < W3D_NEAREST || min > W3D_LINEAR_MIP_LINEAR || mag < W3D_NEAREST || mag > W3D_LINEAR)
+        return (uint32_t)W3D_UNSUPPORTEDFILTER;
+    t->params.min_filter = min;
+    t->params.mag_filter = mag;
+    t->params_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_texture_wrap(uint32_t texture_native, uint32_t s, uint32_t t_mode)
+{
+    struct native_texture *t = texture_of(texture_native);
+
+    if (!t || s < W3D_REPEAT || s > W3D_CLAMP || t_mode < W3D_REPEAT || t_mode > W3D_CLAMP)
+        return (uint32_t)W3D_UNSUPPORTEDWRAPMODE;
+    t->params.wrap_s = s;
+    t->params.wrap_t = t_mode;
+    t->params_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_chroma(uint32_t texture_native, uint32_t args)
+{
+    struct native_texture *t = texture_of(texture_native);
+    uint32_t mode = be32(args + 8);
+
+    if (!t || mode < W3D_CHROMATEST_NONE || mode > W3D_CHROMATEST_EXCLUSIVE)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    t->chroma_low = be32(args);
+    t->chroma_high = be32(args + 4);
+    t->chroma_mode = mode;
+    return W3D_SUCCESS;
+}
+
+/* ---- drawing ----------------------------------------------------------------------------- */
+
+/* The state for drawing with this texture, sent if it changed. */
+static int send_state(struct native_context *c, struct native_texture *t)
+{
+    uint32_t enable = c->enable & DRAWN_STATES, env = c->env, chroma_mode = W3D_CHROMATEST_NONE;
+    uint32_t chroma_low = 0, chroma_high = 0;
+    const float *env_color = c->env_color;
+
+    if (!t)
+        enable &= ~W3D_TEXMAPPING;
+    if (t && !(c->enable & W3D_GLOBALTEXENV)) {
+        env = t->env;
+        env_color = t->env_color;
+    }
+    if (t) {
+        chroma_mode = t->chroma_mode;
+        chroma_low = t->chroma_low;
+        chroma_high = t->chroma_high;
+    }
+    if (enable != c->sent_enable || env != c->sent_env || chroma_mode != c->sent_chroma_mode ||
+        chroma_low != c->sent_chroma_low || chroma_high != c->sent_chroma_high ||
+        env_color[0] != c->sent_env_color[0] || env_color[1] != c->sent_env_color[1] ||
+        env_color[2] != c->sent_env_color[2] || env_color[3] != c->sent_env_color[3])
+        c->state_dirty = 1;
+    if (c->state_dirty) {
+        struct r3d_state s = c->state;
+
+        s.enable = enable;
+        s.texture_env = env;
+        for (int i = 0; i < 4; ++i)
+            s.env_color[i] = c->sent_env_color[i] = env_color[i];
+        s.chroma_mode = chroma_mode;
+        s.chroma_low = chroma_low;
+        s.chroma_high = chroma_high;
+        if (send(R3D_STATE, &s, sizeof(s)))
+            return -1;
+        c->sent_enable = enable;
+        c->sent_env = env;
+        c->sent_chroma_mode = chroma_mode;
+        c->sent_chroma_low = chroma_low;
+        c->sent_chroma_high = chroma_high;
+        c->state_dirty = 0;
+    }
+    if (t && t->params_dirty) {
+        if (send(R3D_TEXTURE_PARAMS, &t->params, sizeof(t->params)))
+            return -1;
+        t->params_dirty = 0;
+    }
+    return 0;
+}
+
+static void vertex(struct r3d_vertex *v, uint32_t at)
+{
+    v->x = bef(at + W3D_VERTEX_X);
+    v->y = bef(at + W3D_VERTEX_Y);
+    v->z = (float)bed(at + W3D_VERTEX_Z);
+    v->w = bef(at + W3D_VERTEX_W);
+    v->u = bef(at + W3D_VERTEX_U);
+    v->v = bef(at + W3D_VERTEX_V);
+    v->r = bef(at + W3D_VERTEX_COLOR);
+    v->g = bef(at + W3D_VERTEX_COLOR + 4);
+    v->b = bef(at + W3D_VERTEX_COLOR + 8);
+    v->a = bef(at + W3D_VERTEX_COLOR + 12);
+    v->specular[0] = bef(at + W3D_VERTEX_SPEC);
+    v->specular[1] = bef(at + W3D_VERTEX_SPEC + 4);
+    v->specular[2] = bef(at + W3D_VERTEX_SPEC + 8);
+    v->reserved = 0;
+}
+
+/* Vertex i of what is being drawn: the vertex itself, or its pointer. */
+struct source {
+    uint32_t array;
+    int pointers;
+};
+
+static uint32_t vertex_address(const struct source *s, uint32_t i)
+{
+    return s->pointers ? be32(s->array + 4 * i) : s->array + W3D_VERTEX_SIZE * i;
+}
+
+#define CHUNK 1024              /* vertices per command */
+
+static int draw_command(uint32_t primitive, uint32_t texture, float size, const struct source *s,
+                        const uint32_t *indices, uint32_t count)
+{
+    struct r3d_header *h = reserve(R3D_DRAW, sizeof(*h) + sizeof(struct r3d_draw) + count * sizeof(struct r3d_vertex));
+    struct r3d_draw *d;
+    struct r3d_vertex *v;
+
+    if (!h)
+        return -1;
+    d = (struct r3d_draw *)(h + 1);
+    d->primitive = primitive;
+    d->texture = texture;
+    d->size = size;
+    d->count = count;
+    v = (struct r3d_vertex *)(d + 1);
+    for (uint32_t i = 0; i < count; ++i)
+        vertex(&v[i], vertex_address(s, indices[i]));
+    commit(h);
+    return 0;
+}
+
+/* Draws vertices 0 .. count-1 of the source as the primitive, in commands
+ * of CHUNK vertices at most. */
+static int draw_vertices(uint32_t primitive, uint32_t texture, float size, const struct source *s, uint32_t count)
+{
+    uint32_t indices[CHUNK + 1];
+    uint32_t first = 0;
+
+    if (count > 0x100000)
+        return -1;
+    while (first < count) {
+        uint32_t n = 0, step;
+
+        switch (primitive) {
+        case R3D_TRIANGLE_FAN:
+            /* every command starts with the fan's centre */
+            if (first == 0)
+                first = 1;
+            if (count - first < 2)
+                return 0;
+            indices[n++] = 0;
+            for (uint32_t i = first; i < count && n < CHUNK; ++i)
+                indices[n++] = i;
+            /* the next command goes on from the last vertex of this one */
+            step = first + n - 1 >= count ? n : n - 2;
+            break;
+        case R3D_TRIANGLE_STRIP:
+        case R3D_LINE_STRIP:
+            for (uint32_t i = first; i < count && n < CHUNK; ++i)
+                indices[n++] = i;
+            /* the next command repeats the last two (one) vertices; an even
+             * step keeps the strip's triangles in turn */
+            step = primitive == R3D_LINE_STRIP ? n - 1 : (n - 2) & ~1u;
+            if (n + first >= count)
+                step = n;
+            break;
+        case R3D_LINE_LOOP:
+            if (count <= CHUNK) {
+                for (uint32_t i = 0; i < count; ++i)
+                    indices[n++] = i;
+                step = n;
+                break;
+            }
+            /* too long for one: a strip, closed at the end */
+            for (uint32_t i = first; i < count && n < CHUNK; ++i)
+                indices[n++] = i;
+            if (n + first >= count) {
+                indices[n++] = 0;
+                step = n;
+            } else {
+                step = n - 1;
+            }
+            if (draw_command(R3D_LINE_STRIP, texture, size, s, indices, n))
+                return -1;
+            first += step;
+            continue;
+        default:
+            /* lists: whole primitives per command */
+            for (uint32_t i = first; i < count && n < CHUNK - 2; ++i)
+                indices[n++] = i;
+            if (primitive == R3D_TRIANGLES)
+                n -= n % 3;
+            else if (primitive == R3D_LINES)
+                n &= ~1u;
+            if (!n)
+                return 0;
+            step = n;
+        }
+        if (!step)
+            return 0;
+        if (draw_command(primitive, texture, size, s, indices, n))
+            return -1;
+        first += step;
+    }
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_draw(uint32_t native, uint32_t kind, uint32_t p)
+{
+    struct native_context *c = context_of(native);
+    struct native_texture *t = 0;
+    struct source s = {p, 0};
+    uint32_t primitive, count, texture_field;
+    float size = 1.0f;
+
+    if (!c || !p)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    switch (kind) {
+    case W3DN_TRIANGLE:
+        primitive = R3D_TRIANGLES, count = 3, texture_field = W3D_TRIANGLE_TEX;
+        break;
+    case W3DN_TRIANGLEV:
+        primitive = R3D_TRIANGLES, count = 3, texture_field = W3D_TRIANGLEV_TEX, s.pointers = 1;
+        break;
+    case W3DN_TRIFAN: case W3DN_TRIFANV: case W3DN_TRISTRIP: case W3DN_TRISTRIPV:
+        primitive = kind <= W3DN_TRIFANV ? R3D_TRIANGLE_FAN : R3D_TRIANGLE_STRIP;
+        count = be32(p + W3D_TRIANGLES_COUNT);
+        s.array = be32(p + W3D_TRIANGLES_V);
+        s.pointers = kind == W3DN_TRIFANV || kind == W3DN_TRISTRIPV;
+        texture_field = W3D_TRIANGLES_TEX;
+        if (count < 3 || !s.array)
+            return (uint32_t)W3D_ILLEGALINPUT;
+        break;
+    case W3DN_LINE:
+        primitive = R3D_LINES, count = 2, texture_field = W3D_LINE_TEX;
+        size = bef(p + W3D_LINE_WIDTH);
+        break;
+    case W3DN_LINESTRIP: case W3DN_LINELOOP:
+        primitive = kind == W3DN_LINESTRIP ? R3D_LINE_STRIP : R3D_LINE_LOOP;
+        count = be32(p + W3D_LINES_COUNT);
+        s.array = be32(p + W3D_LINES_V);
+        texture_field = W3D_LINES_TEX;
+        size = bef(p + W3D_LINES_WIDTH);
+        if (count < 2 || !s.array)
+            return (uint32_t)W3D_ILLEGALINPUT;
+        break;
+    case W3DN_POINT:
+        primitive = R3D_POINTS, count = 1, texture_field = W3D_POINT_TEX;
+        size = bef(p + W3D_POINT_SIZE);
+        break;
+    default:
+        return (uint32_t)W3D_ILLEGALINPUT;
+    }
+    if ((c->enable & W3D_TEXMAPPING)) {
+        uint32_t texture = be32(p + texture_field);
+
+        t = texture_at(texture);
+        if (texture && !t)
+            return (uint32_t)W3D_NOTEXTURE;
+    }
+    if (!(size > 0.0f && size < 1024.0f))
+        size = 1.0f;
+    if (!client.ok)
+        return (uint32_t)W3D_NOTVISIBLE;
+    if (select_context(c) || send_state(c, t) || draw_vertices(primitive, t ? t->id : 0, size, &s, count))
+        return (uint32_t)W3D_QUEUEFAILED;
+    if (c->enable & W3D_SYNCHRON)
+        wait_for(client.position);
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_clear(uint32_t native, uint32_t buffers, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    struct r3d_clear k;
+    uint32_t depth = be32(args + 4);
+
+    if (!c)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    k.buffers = buffers;
+    k.color = be32(args);
+    k.depth = depth ? (float)bed(depth) : 1.0f;
+    k.stencil = be32(args + 8);
+    /* a scissored clear needs the state that has the scissor */
+    if (select_context(c) || send_state(c, 0) || send(R3D_CLEAR, &k, sizeof(k)))
+        return (uint32_t)W3D_QUEUEFAILED;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_buffers(uint32_t native, uint32_t depth, uint32_t stencil)
+{
+    struct native_context *c = context_of(native);
+
+    if (c) {
+        c->depth = depth != 0;
+        c->stencil = stencil != 0;
+        c->buffers_dirty = 1;
+        c->state_dirty = 1;
+    }
+    return 0;
+}
+
+ELFFUN uint32_t w3dn_span_read(uint32_t native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    struct r3d_span s = {0};
+    uint32_t destination = be32(args + 16);
+    uint32_t done;
+
+    if (!c)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    s.buffer = be32(args);
+    s.x = (int32_t)be32(args + 4);
+    s.y = (int32_t)be32(args + 8);
+    s.count = be32(args + 12);
+    s.reply = client.reply;
+    if (!s.count || s.count * 4 > W3DN_REPLY_BYTES || !destination)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (s.buffer == R3D_SPAN_DEPTH ? !c->depth : !c->stencil)
+        return (uint32_t)(s.buffer == R3D_SPAN_DEPTH ? W3D_NOZBUFFER : W3D_NOSTENCILBUFFER);
+    if (select_context(c) || send(R3D_READ, &s, sizeof(s)))
+        return (uint32_t)W3D_QUEUEFAILED;
+    done = client.position;
+    if (wait_for(done))
+        return (uint32_t)W3D_NOTVISIBLE;
+    for (uint32_t i = 0; i < s.count; ++i) {
+        if (s.buffer == R3D_SPAN_DEPTH) {
+            float d;
+
+            memcpy(&d, (uint8_t *)AMIGA(client.reply) + 4 * i, 4);
+            put_bed(destination + 8 * i, (double)d);
+        } else {
+            put_be32(destination + 4 * i, ((uint8_t *)AMIGA(client.reply))[i]);
+        }
+    }
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_span_write(uint32_t native, uint32_t args)
+{
+    struct native_context *c = context_of(native);
+    uint32_t buffer = be32(args), count = be32(args + 12), values = be32(args + 16), mask = be32(args + 20);
+    uint32_t value_bytes, bytes;
+    struct r3d_header *h;
+    struct r3d_span *s;
+    uint8_t *data;
+
+    if (!c || !count || count > 4096)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (buffer == R3D_SPAN_DEPTH ? !c->depth : !c->stencil)
+        return (uint32_t)(buffer == R3D_SPAN_DEPTH ? W3D_NOZBUFFER : W3D_NOSTENCILBUFFER);
+    value_bytes = buffer == R3D_SPAN_DEPTH ? count * 4 : (count + 3) & ~3u;
+    bytes = sizeof(*h) + sizeof(*s) + value_bytes + (mask ? count : 0);
+    if (select_context(c))
+        return (uint32_t)W3D_QUEUEFAILED;
+    h = reserve(R3D_WRITE, bytes);
+    if (!h)
+        return (uint32_t)W3D_QUEUEFAILED;
+    s = (struct r3d_span *)(h + 1);
+    memset(s, 0, sizeof(*s));
+    s->buffer = buffer;
+    s->x = (int32_t)be32(args + 4);
+    s->y = (int32_t)be32(args + 8);
+    s->count = count;
+    s->has_mask = mask != 0;
+    s->stencil_write_mask = c->state.stencil_write_mask;
+    data = (uint8_t *)(s + 1);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (buffer == R3D_SPAN_DEPTH) {
+            /* values 0: one value, the double that "single" points at */
+            float d = (float)bed(values ? values + 8 * i : be32(args + 24));
+
+            memcpy(data + 4 * i, &d, 4);
+        } else {
+            data[i] = (uint8_t)(values ? be32(values + 4 * i) : be32(args + 24));
+        }
+    }
+    if (mask)
+        for (uint32_t i = 0; i < count; ++i)
+            data[value_bytes + i] = ((uint8_t *)AMIGA(mask))[i];
+    commit(h);
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_flush(uint32_t native, uint32_t wait)
+{
+    struct native_context *c = context_of(native);
+
+    if (c && client.current == c->id && client.ok) {
+        struct r3d_header *h = reserve(R3D_FLUSH, sizeof(*h));
+
+        if (h)
+            commit(h);
+    }
+    submit();
+    if (wait && client.ok && wait_for(client.position))
+        return (uint32_t)W3D_NOTVISIBLE;
+    return W3D_SUCCESS;
+}

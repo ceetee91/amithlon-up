@@ -277,7 +277,8 @@ int main(void)
 	CHECK("a client cannot take the work", ioctl(client, AMITHLON_3D_GET_WORK, &work) == -1 && errno == EPERM);
 	CHECK("the ring reaches the server", ioctl(client, AMITHLON_3D_SET_RING, &ring) == 0 &&
 	      ioctl(server, AMITHLON_3D_GET_WORK, &work) == 0 && work.address == ring.address &&
-	      work.size == ring.size && work.generation == 1 && poll(&ready, 1, 0) == 0);
+	      work.size == ring.size && work.generation == 1 && work.pid == (uint32_t)getpid() &&
+	      poll(&ready, 1, 0) == 0);
 	seq = 5;
 	CHECK("SUBMIT wakes the server", ioctl(client, AMITHLON_3D_SUBMIT, &seq) == 0 && poll(&ready, 1, 0) == 1 &&
 	      ioctl(server, AMITHLON_3D_GET_WORK, &work) == 0 && work.submitted == 5);

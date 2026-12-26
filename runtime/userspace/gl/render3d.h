@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* The 3D renderer: executes the commands of include/amithlon_3d_ring.h with
+ * OpenGL ES 3 (Mesa), on a context of its own.
+ *
+ * render3d.c knows nothing of where the commands and the Amiga's memory
+ * come from: render3d_serve.c gives it the ring of the doorbell and the
+ * emulator's memory, the host test (tests/w3d_host) a ring and memory of
+ * its own. */
+#ifndef RENDER3D_H
+#define RENDER3D_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <EGL/egl.h>
+
+/* Amiga memory: 0 on success. A write into video memory must reach it in a
+ * way that the module sees (so that it is shown). */
+struct r3d_memory {
+    int (*read)(void *self, uint32_t address, void *to, size_t bytes);
+    int (*write)(void *self, uint32_t address, const void *from, size_t bytes);
+    void *self;
+};
+
+struct render3d;
+
+/* Makes a context on this display and makes it current in the calling
+ * thread, which is the one that executes commands from then on. NULL, with
+ * the reason in "why", if that cannot be done. */
+struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size);
+
+/* A new ring: every context and texture goes away. */
+void render3d_reset(struct render3d *renderer);
+
+/* Executes the commands in [commands, commands + bytes), which are whole
+ * commands. Returns 0, or -1 if they are malformed (the rest is skipped;
+ * the reason is logged). */
+int render3d_execute(struct render3d *renderer, const struct r3d_memory *memory, const void *commands,
+                     size_t bytes);
+
+/* What it did, for the log once a minute; the counters restart. */
+struct render3d_stats {
+    uint64_t commands, draws, vertices, flushes, loads, textures;
+};
+void render3d_take_stats(struct render3d *renderer, struct render3d_stats *stats);
+
+/* Given by the program: one line for its log. */
+void render3d_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
+/* Serving the doorbell (render3d_serve.c): starts a thread that serves
+ * /dev/amithlon_3d with a renderer on this display. 0 if it started. */
+int render3d_serve_start(EGLDisplay display);
+
+#endif

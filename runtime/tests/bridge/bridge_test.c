@@ -5,7 +5,7 @@
  * Prints "bridge: PASS" or "bridge: FAIL ..."; the x86 side logs through
  * the emulator (serial.log). */
 #include <stdio.h>
-#include "amithlon_elf.h"
+#include "../../amiga/include/amithlon_elf.h"
 
 int main(void)
 {

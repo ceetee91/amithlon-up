@@ -159,6 +159,8 @@ struct amithlon_3d_work {
 	__u32 submitted;	/* the client filled it up to this */
 	__u32 done;		/* the server finished up to this */
 	__u32 generation;	/* counts SET_RING calls: a new ring, read from its start */
+	__u32 pid;		/* the process that set the ring: the ring and every address
+				 * in it are in its memory (/proc/<pid>/mem) */
 };
 #define AMITHLON_3D_IOCTL 'W'
 /* client */
