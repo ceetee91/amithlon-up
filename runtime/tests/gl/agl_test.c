@@ -1,15 +1,25 @@
 /* SPDX-License-Identifier: MIT */
-/* agl.library in Amithlon: a context on a Workbench window, a picture,
- * answers read back, and the picture shown. Prints "agl_test: N of M
- * checks passed"; the window stays two seconds for a screenshot.
+/* agl.library in Amithlon: contexts on a window of the Workbench (pens, on
+ * a colour-mapped Workbench) and on a window of a 16-bit screen (a
+ * Picasso96 bitmap), answers read back, and an animated, textured scene
+ * shown on each for a while, for screenshots. Prints "agl_test: N of M
+ * checks passed".
+ *
+ *     agl_test [seconds of each scene, default 40]
  */
 #include <exec/types.h>
+#include <graphics/displayinfo.h>
+#include <graphics/modeid.h>
 #include <intuition/intuition.h>
+#include <intuition/screens.h>
 #include <utility/tagitem.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/graphics.h>
 #include <proto/intuition.h>
+#include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 struct Library *aglBase;
@@ -23,158 +33,249 @@ static void check(const char *what, int ok)
     printf("agl_test: %s %s\n", ok ? "ok  " : "FAIL", what);
 }
 
-/* calls by LVO, registers as agl.lvo has them */
-#define CALL_A0(lvo, a)                                                                                            \
-    ({                                                                                                             \
-        register ULONG _d0 __asm("d0");                                                                            \
-        register ULONG _a0 __asm("a0") = (ULONG)(a);                                                               \
-        register struct Library *_a6 __asm("a6") = aglBase;                                                        \
-        __asm volatile("jsr -" #lvo "(%%a6)" : "=r"(_d0), "+r"(_a0) : "r"(_a6) : "d1", "a1", "fp0", "fp1", "cc", "memory"); \
-        _d0;                                                                                                       \
-    })
+/* ---- any entry, by LVO, with the registers agl.lvo gives it ---- */
 
-static void *AmigaMesaCreateContext(struct TagItem *tags) { return (void *)CALL_A0(36, tags); }
-static void AmigaMesaDestroyContext(void *c) { CALL_A0(42, c); }
-static void AmigaMesaSwapBuffers(void *c) { CALL_A0(66, c); }
+struct regs {
+    ULONG d[8];         /* 0 */
+    ULONG a[2];         /* 32 */
+    double fp[6];       /* 40 */
+};
 
-static void AmigaMesaMakeCurrent(void *c, void *b)
+static ULONG call(int lvo, struct regs *r)
 {
-    register ULONG a0 __asm("a0") = (ULONG)c;
-    register ULONG a1 __asm("a1") = (ULONG)b;
+    register struct regs *a2 __asm("a2") = r;
+    register ULONG a3 __asm("a3") = (ULONG)aglBase - (ULONG)lvo;
     register struct Library *a6 __asm("a6") = aglBase;
+    register ULONG d0 __asm("d0");
 
-    __asm volatile("jsr -60(%%a6)" : "+r"(a0), "+r"(a1) : "r"(a6) : "d0", "d1", "fp0", "fp1", "cc", "memory");
+    __asm volatile("fmove.d 40(%%a2),%%fp0\n\t"
+                   "fmove.d 48(%%a2),%%fp1\n\t"
+                   "fmove.d 56(%%a2),%%fp2\n\t"
+                   "fmove.d 64(%%a2),%%fp3\n\t"
+                   "fmove.d 72(%%a2),%%fp4\n\t"
+                   "fmove.d 80(%%a2),%%fp5\n\t"
+                   "movem.l (%%a2),%%d0-%%d7/%%a0-%%a1\n\t"
+                   "jsr (%%a3)"
+                   : "=r"(d0)
+                   : "r"(a2), "r"(a3), "r"(a6)
+                   : "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "fp0", "fp1", "fp2", "fp3", "fp4",
+                     "fp5", "cc", "memory");
+    return d0;
 }
 
-static ULONG gl_d(int lvo_index, ULONG d0)
+/* regs: as in agl.lvo, e.g. "d0/a0" or "fp0/fp1"; integers and pointers
+ * as ULONG, fp registers as double */
+static ULONG gl(int lvo, const char *regs, ...)
 {
-    register ULONG r0 __asm("d0") = d0;
-    register struct Library *a6 __asm("a6") = aglBase;
+    struct regs r;
+    va_list list;
+    const char *p = regs;
 
-    switch (lvo_index) {
-    case 192: __asm volatile("jsr -192(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
-    case 408: __asm volatile("jsr -408(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
-    case 414: __asm volatile("jsr -414(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
-    case 420: __asm volatile("jsr -420(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
-    case 624: __asm volatile("jsr -624(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
-    case 630: __asm volatile("jsr -630(%%a6)" : "+r"(r0) : "r"(a6) : "d1", "a0", "a1", "fp0", "fp1", "cc", "memory"); break;
+    memset(&r, 0, sizeof(r));
+    va_start(list, regs);
+    while (*p && *p != '-') {
+        if (p[0] == 'f')
+            r.fp[p[2] - '0'] = va_arg(list, double), p += 3;
+        else if (p[0] == 'a')
+            r.a[p[1] - '0'] = va_arg(list, ULONG), p += 2;
+        else
+            r.d[p[1] - '0'] = va_arg(list, ULONG), p += 2;
+        if (*p == '/')
+            p++;
     }
-    return r0;
+    va_end(list);
+    return call(lvo, &r);
 }
 
-#define glClear(m) gl_d(192, m)
-#define glGetError() gl_d(408, 0)
-#define glGetString(n) ((const char *)gl_d(414, n))
-#define glFinish() gl_d(420, 0)
-#define glBegin(m) gl_d(624, m)
-#define glEnd() gl_d(630, 0)
+#define AmigaMesaCreateContext(t) ((void *)gl(36, "a0", (ULONG)(t)))
+#define AmigaMesaDestroyContext(c) gl(42, "a0", (ULONG)(c))
+#define AmigaMesaMakeCurrent(c, b) gl(60, "a0/a1", (ULONG)(c), (ULONG)(b))
+#define AmigaMesaSwapBuffers(c) gl(66, "a0", (ULONG)(c))
+#define glClearColor(r, g, b, a) gl(186, "fp0/fp1/fp2/fp3", (double)(r), (double)(g), (double)(b), (double)(a))
+#define glClear(m) gl(192, "d0", (ULONG)(m))
+#define glEnable(c) gl(324, "d0", (ULONG)(c))
+#define glDisable(c) gl(330, "d0", (ULONG)(c))
+#define glGetError() gl(408, "-")
+#define glGetString(n) ((const char *)gl(414, "d0", (ULONG)(n)))
+#define glMatrixMode(m) gl(474, "d0", (ULONG)(m))
+#define glOrtho(l, r, b, t, n, f) \
+    gl(480, "fp0/fp1/fp2/fp3/fp4/fp5", (double)(l), (double)(r), (double)(b), (double)(t), (double)(n), (double)(f))
+#define glLoadIdentity() gl(510, "-")
+#define glRotatef(a, x, y, z) gl(546, "fp0/fp1/fp2/fp3", (double)(a), (double)(x), (double)(y), (double)(z))
+#define glBegin(m) gl(624, "d0", (ULONG)(m))
+#define glEnd() gl(630, "-")
+#define glVertex2f(x, y) gl(642, "fp0/fp1", (double)(x), (double)(y))
+#define glColor3f(r, g, b) gl(912, "fp0/fp1/fp2", (double)(r), (double)(g), (double)(b))
+#define glTexCoord2f(s, t) gl(1122, "fp0/fp1", (double)(s), (double)(t))
+#define glReadPixels(x, y, w, h, f, t, p)                                                                     \
+    gl(1722, "d0/d1/d2/d3/d4/d5/a0", (ULONG)(x), (ULONG)(y), (ULONG)(w), (ULONG)(h), (ULONG)(f), (ULONG)(t), \
+       (ULONG)(p))
+#define glTexParameteri(t, n, v) gl(1860, "d0/d1/d2", (ULONG)(t), (ULONG)(n), (ULONG)(v))
+#define glTexImage2D(t, l, i, w, h, b, f, ty, p)                                                                   \
+    gl(1908, "d0/d1/d2/d3/d4/d5/d6/d7/a0", (ULONG)(t), (ULONG)(l), (ULONG)(i), (ULONG)(w), (ULONG)(h), (ULONG)(b), \
+       (ULONG)(f), (ULONG)(ty), (ULONG)(p))
+#define glGenTextures(n, p) gl(1920, "d0/a0", (ULONG)(n), (ULONG)(p))
+#define glBindTexture(t, n) gl(1932, "d0/d1", (ULONG)(t), (ULONG)(n))
 
-static void glClearColor(double r, double g, double b, double a)
-{
-    register double f0 __asm("fp0") = r;
-    register double f1 __asm("fp1") = g;
-    register double f2 __asm("fp2") = b;
-    register double f3 __asm("fp3") = a;
-    register struct Library *a6 __asm("a6") = aglBase;
-
-    __asm volatile("jsr -186(%%a6)" : "+f"(f0), "+f"(f1), "+f"(f2), "+f"(f3) : "r"(a6) : "d0", "d1", "a0", "a1", "cc", "memory");
-}
-
-static void glColor3f(double r, double g, double b)
-{
-    register double f0 __asm("fp0") = r;
-    register double f1 __asm("fp1") = g;
-    register double f2 __asm("fp2") = b;
-    register struct Library *a6 __asm("a6") = aglBase;
-
-    __asm volatile("jsr -912(%%a6)" : "+f"(f0), "+f"(f1), "+f"(f2) : "r"(a6) : "d0", "d1", "a0", "a1", "cc", "memory");
-}
-
-static void glVertex2f(double x, double y)
-{
-    register double f0 __asm("fp0") = x;
-    register double f1 __asm("fp1") = y;
-    register struct Library *a6 __asm("a6") = aglBase;
-
-    __asm volatile("jsr -642(%%a6)" : "+f"(f0), "+f"(f1) : "r"(a6) : "d0", "d1", "a0", "a1", "cc", "memory");
-}
-
-static void glReadPixels(ULONG x, ULONG y, ULONG w, ULONG h, ULONG format, ULONG type, void *to)
-{
-    register ULONG d0 __asm("d0") = x;
-    register ULONG d1 __asm("d1") = y;
-    register ULONG d2 __asm("d2") = w;
-    register ULONG d3 __asm("d3") = h;
-    register ULONG d4 __asm("d4") = format;
-    register ULONG d5 __asm("d5") = type;
-    register void *a0 __asm("a0") = to;
-    register struct Library *a6 __asm("a6") = aglBase;
-
-    __asm volatile("jsr -1722(%%a6)" : "+r"(d0), "+r"(d1), "+r"(d2), "+r"(d3), "+r"(d4), "+r"(d5), "+r"(a0)
-                   : "r"(a6) : "a1", "fp0", "fp1", "cc", "memory");
-}
+#define GL_TRIANGLES 4
+#define GL_QUADS 7
+#define GL_COLOR_BUFFER_BIT 0x4000
+#define GL_DEPTH_BUFFER_BIT 0x0100
+#define GL_TEXTURE_2D 0x0DE1
+#define GL_RGB 0x1907
+#define GL_RGBA 0x1908
+#define GL_UNSIGNED_BYTE 0x1401
+#define GL_NEAREST 0x2600
+#define GL_TEXTURE_MIN_FILTER 0x2801
+#define GL_TEXTURE_MAG_FILTER 0x2800
+#define GL_PROJECTION 0x1701
+#define GL_MODELVIEW 0x1700
+#define GL_RENDERER 0x1F01
 
 #define AMA_Dummy (TAG_USER + 32)
 #define AMA_Window (AMA_Dummy + 0x0007)
 #define AMA_DoubleBuf (AMA_Dummy + 0x0030)
 #define AMA_RGBMode (AMA_Dummy + 0x0031)
 
-int main(void)
+/* 64x64 RGB: 8x8 squares of red and yellow */
+static UBYTE texels[64 * 64 * 3];
+
+static void scene(double angle)
 {
-    struct Window *w;
+    glClearColor(0.1, 0.2, 0.4, 1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    /* the texture, on the left half */
+    glEnable(GL_TEXTURE_2D);
+    glColor3f(1.0, 1.0, 1.0);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0.0, 0.0);
+    glVertex2f(-0.9, -0.8);
+    glTexCoord2f(1.0, 0.0);
+    glVertex2f(-0.1, -0.8);
+    glTexCoord2f(1.0, 1.0);
+    glVertex2f(-0.1, 0.8);
+    glTexCoord2f(0.0, 1.0);
+    glVertex2f(-0.9, 0.8);
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+    /* a shaded triangle turning on the right half */
+    glRotatef(angle, 0.0, 0.0, 1.0);
+    glBegin(GL_TRIANGLES);
+    glColor3f(1.0, 0.0, 0.0);
+    glVertex2f(0.15, -0.5);
+    glColor3f(0.0, 1.0, 0.0);
+    glVertex2f(0.85, -0.5);
+    glColor3f(0.0, 0.0, 1.0);
+    glVertex2f(0.5, 0.6);
+    glEnd();
+}
+
+/* One window: a context, checks, and the scene for some seconds */
+static void run(const char *where, struct Window *w, int seconds)
+{
     struct TagItem tags[4];
     void *c;
-    UBYTE px[16];
-    const char *s;
+    UBYTE px[8];
+    ULONG name = 0, frames = 0;
+    struct DateStamp start, now;
+    char what[120];
 
-    aglBase = OpenLibrary("agl.library", 0);
-    check("agl.library opens", aglBase != 0);
-    if (!aglBase)
-        return 20;
-    w = OpenWindowTags(0, WA_Left, 40, WA_Top, 40, WA_InnerWidth, 200, WA_InnerHeight, 150, WA_Title,
-                       (ULONG) "agl_test", WA_DragBar, TRUE, WA_Activate, TRUE, TAG_DONE);
-    check("a window", w != 0);
-    if (!w)
-        goto out;
     tags[0].ti_Tag = AMA_Window, tags[0].ti_Data = (ULONG)w;
     tags[1].ti_Tag = AMA_DoubleBuf, tags[1].ti_Data = TRUE;
     tags[2].ti_Tag = AMA_RGBMode, tags[2].ti_Data = TRUE;
     tags[3].ti_Tag = TAG_DONE;
     c = AmigaMesaCreateContext(tags);
-    check("AmigaMesaCreateContext", c != 0);
-    if (!c)
-        printf("agl_test: agl.library says why: %u; the screen has depth %u\n", ((ULONG *)aglBase)[11],
+    sprintf(what, "%s: AmigaMesaCreateContext", where);
+    check(what, c != 0);
+    if (!c) {
+        printf("agl_test: agl.library says why: %u; the screen has depth %u\n", (unsigned)((ULONG *)aglBase)[11],
                (unsigned)w->WScreen->RastPort.BitMap->Depth);
-    if (c) {
-        AmigaMesaMakeCurrent(c, ((void **)c)[2]);
-        s = glGetString(0x1F01);
-        printf("agl_test: renderer %s\n", s ? s : "(none)");
-        check("glGetString(GL_RENDERER)", s != 0);
-        glClearColor(0.0, 0.0, 0.5, 1.0);
-        glClear(0x4000);
-        glBegin(4);
-        glColor3f(1.0, 0.0, 0.0);
-        glVertex2f(-0.8, -0.8);
-        glColor3f(0.0, 1.0, 0.0);
-        glVertex2f(0.8, -0.8);
-        glColor3f(0.0, 0.0, 1.0);
-        glVertex2f(0.0, 0.8);
-        glEnd();
-        memset(px, 0x55, sizeof(px));
-        glReadPixels(2, 2, 1, 1, 0x1908, 0x1401, px);
-        printf("agl_test: corner %d %d %d %d\n", px[0], px[1], px[2], px[3]);
-        check("glReadPixels: the clear colour", px[0] == 0 && px[1] == 0 && px[2] >= 125 && px[2] <= 130);
-        glReadPixels(100, 50, 1, 1, 0x1908, 0x1401, px);
-        printf("agl_test: middle %d %d %d\n", px[0], px[1], px[2]);
-        check("glReadPixels: the triangle", px[0] + px[1] + px[2] > 200);
-        check("glGetError", glGetError() == 0);
-        AmigaMesaSwapBuffers(c);
-        glFinish();
-        Delay(50 * 60);     /* a minute, for screenshots */
-        AmigaMesaDestroyContext(c);
+        return;
     }
-    CloseWindow(w);
-out:
+    AmigaMesaMakeCurrent(c, ((void **)c)[2]);
+    glGenTextures(1, (ULONG)&name);
+    glBindTexture(GL_TEXTURE_2D, name);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 64, 64, 0, GL_RGB, GL_UNSIGNED_BYTE, texels);
+    scene(0.0);
+    /* the drawing area is 300x200: the texture covers x 15..135, y 20..180 from the bottom, 2.5 rows a texel */
+    glReadPixels(20, 25, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    sprintf(what, "%s: texel at the texture's bottom left is red: %d %d %d", where, px[0], px[1], px[2]);
+    check(what, px[0] > 240 && px[1] < 16 && px[2] < 16);
+    glReadPixels(20, 25 + 20, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    sprintf(what, "%s: a square up it is yellow: %d %d %d", where, px[0], px[1], px[2]);
+    check(what, px[0] > 240 && px[1] > 240 && px[2] < 16);
+    glReadPixels(290, 190, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    sprintf(what, "%s: the clear colour in the corner: %d %d %d", where, px[0], px[1], px[2]);
+    check(what, px[0] >= 24 && px[0] <= 28 && px[1] >= 49 && px[1] <= 53 && px[2] >= 100 && px[2] <= 104);
+    sprintf(what, "%s: glGetError", where);
+    check(what, glGetError() == 0);
+    DateStamp(&start);
+    do {
+        scene(frames * 10.0);
+        AmigaMesaSwapBuffers(c);
+        frames++;
+        DateStamp(&now);
+    } while ((now.ds_Days - start.ds_Days) * 86400 + (now.ds_Minute - start.ds_Minute) * 60 +
+                 (now.ds_Tick - start.ds_Tick) / TICKS_PER_SECOND < seconds);
+    printf("agl_test: %s: %lu frames in %d seconds\n", where, (unsigned long)frames, seconds);
+    AmigaMesaDestroyContext(c);
+}
+
+int main(int argc, char **argv)
+{
+    int seconds = argc > 1 ? atoi(argv[1]) : 40;
+    struct Window *w;
+    struct Screen *s;
+    ULONG mode;
+    const char *r;
+
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            UBYTE *t = texels + (y * 64 + x) * 3;
+
+            t[0] = 255;
+            t[1] = ((x / 8 + y / 8) & 1) ? 255 : 0;
+            t[2] = 0;
+        }
+    aglBase = OpenLibrary("agl.library", 0);
+    check("agl.library opens", aglBase != 0);
+    if (!aglBase)
+        return 20;
+    r = glGetString(GL_RENDERER);
+    printf("agl_test: renderer %s\n", r ? r : "(none)");
+    check("glGetString(GL_RENDERER)", r != 0);
+
+    w = OpenWindowTags(0, WA_Left, 40, WA_Top, 40, WA_InnerWidth, 300, WA_InnerHeight, 200, WA_Title,
+                       (ULONG) "agl_test: Workbench", WA_DragBar, TRUE, WA_Activate, TRUE, TAG_DONE);
+    check("a window on the Workbench", w != 0);
+    if (w) {
+        run("Workbench", w, seconds);
+        CloseWindow(w);
+    }
+
+    mode = BestModeID(BIDTAG_NominalWidth, 640, BIDTAG_NominalHeight, 480, BIDTAG_Depth, 16, TAG_DONE);
+    s = mode != INVALID_ID ? OpenScreenTags(0, SA_DisplayID, mode, SA_Width, 640, SA_Height, 480, SA_Depth, 16,
+                                            SA_Title, (ULONG) "agl_test: 16 bits", SA_Type, CUSTOMSCREEN, TAG_DONE)
+                           : 0;
+    check("a 16-bit screen", s != 0);
+    if (s) {
+        w = OpenWindowTags(0, WA_CustomScreen, (ULONG)s, WA_Left, 100, WA_Top, 60, WA_InnerWidth, 300,
+                           WA_InnerHeight, 200, WA_Title, (ULONG) "agl_test: 16 bits", WA_DragBar, TRUE,
+                           WA_Activate, TRUE, TAG_DONE);
+        check("a window on it", w != 0);
+        if (w) {
+            run("16 bits", w, seconds);
+            CloseWindow(w);
+        }
+        CloseScreen(s);
+    }
     CloseLibrary(aglBase);
     printf("agl_test: %d of %d checks passed\n", checks - failures, checks);
     return failures ? 10 : 0;

@@ -1134,11 +1134,19 @@ ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
         if (w3dn_ring_finish())
             return 0;
         for (uint32_t y = 0; y < height; ++y) {
+            /* ordered dithering (4x4 Bayer) against the steps of 3-3-2 */
+            static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
             const uint8_t *from = AMIGA(k.address + y * width * 4);
             uint8_t *to = AMIGA(chunky + y * modulo);
 
-            for (uint32_t x = 0; x < width; ++x, from += 4)     /* A, R, G, B */
-                to[x] = pens[(from[1] & 0xe0) | (from[2] & 0xe0) >> 3 | from[3] >> 6];
+            for (uint32_t x = 0; x < width; ++x, from += 4) {   /* A, R, G, B */
+                unsigned int t = bayer[y & 3][x & 3], r = from[1] + t * 2, g = from[2] + t * 2, b = from[3] + t * 4;
+
+                r = r > 255 ? 255 : r;
+                g = g > 255 ? 255 : g;
+                b = b > 255 ? 255 : b;
+                to[x] = pens[(r & 0xe0) | (g & 0xe0) >> 3 | b >> 6];
+            }
         }
         return 1;
     }
