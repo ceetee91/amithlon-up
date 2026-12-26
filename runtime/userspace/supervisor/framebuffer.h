@@ -120,7 +120,9 @@ static const struct {
     {6, {320, 256, 166888, 20, 12, 20, 7, 48, 2, {0, 0}, 0, 6}},
     {7, {320, 240, 166888, 20, 12, 20, 7, 48, 2, {0, 0}, 0, 7}},
 };
-/* What is put there; xres is 0 where the entry is left alone. */
+/* What is put there; xres is 0 where the entry is left alone. A 320-wide
+ * entry no fraction of the screen needs is put back with its flag "tried by
+ * default" set. */
 static struct emulator_mode extra_modes[EXTRA_MODES];
 static int extra_modes_refused;
 
@@ -142,8 +144,19 @@ static void extra_modes_choose(__u32 width, __u32 height)
             known |= standard[s][0] == xres && standard[s][1] == yres;
         if (known || width % (i + 1) || height % (i + 1) ||
             xres > DISPLAY_MAX_WIDTH || yres > DISPLAY_MAX_HEIGHT ||
-            xres < (i ? 640U : 320U) || yres < (i ? 400U : 200U))
+            xres < (i ? 640U : 320U) || yres < (i ? 400U : 200U)) {
+            /* An entry of 320 pixels' width that no fraction of the screen
+             * takes is offered as it is: the emulator skips it by default
+             * (vesa_defaults), and PPC demos of 1999 open 320x240 or
+             * 320x256 CyberGraphX screens. The presenter enlarges it. */
+            if (spare_modes[i].original.xres == 320) {
+                *mode = spare_modes[i].original;
+                mode->standard = 1;
+                used += format(text + used, (unsigned int)sizeof(text) - used, "%s%ux%u", used ? ", " : "",
+                               mode->xres, mode->yres);
+            }
             continue;
+        }
         /* Timings as a monitor of that size would have at 60 Hz. Nothing
          * uses them: AmigaOS shows the rates they give. */
         *mode = spare_modes[i].original;
