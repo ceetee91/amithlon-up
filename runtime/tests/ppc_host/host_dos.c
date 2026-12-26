@@ -928,7 +928,8 @@ static uint32_t ExNext(struct regs *r, struct trap *t)
     if (!o)
         return fail(ERROR_OBJECT_WRONG_TYPE);
     for (; (int)n < o->entry_count; ++n) {
-        snprintf(path, sizeof(path), "%s/%s", o->path, o->entries[n]);
+        if (snprintf(path, sizeof(path), "%s/%s", o->path, o->entries[n]) >= (int)sizeof(path))
+            continue;
         if (fill_fib(path, r->d[2], 0)) {
             wr32(r->d[2] + FIB_DISKKEY, n + 1);
             return DOSTRUE;

@@ -55,4 +55,13 @@ void render3d_log(const char *format, ...) __attribute__((format(printf, 1, 2)))
  * /dev/amithlon_3d with a renderer on this display. 0 if it started. */
 int render3d_serve_start(EGLDisplay display);
 
+/* Held by the serving thread while it writes into the emulator's memory,
+ * and by the presenter while it collects the written pages. Such a write
+ * (through /proc/<pid>/mem) pins the page, faulting it writable once, and
+ * then copies through the kernel's own mapping of it: had the presenter
+ * collected the page and made it read-only in between, the rest of the
+ * copy would never fault again and never be shown. */
+void render3d_memory_lock(void);
+void render3d_memory_unlock(void);
+
 #endif

@@ -48,20 +48,37 @@ static int memory_read(void *self, uint32_t address, void *to, size_t bytes)
     return 0;
 }
 
+static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void render3d_memory_lock(void)
+{
+    pthread_mutex_lock(&memory_lock);
+}
+
+void render3d_memory_unlock(void)
+{
+    pthread_mutex_unlock(&memory_lock);
+}
+
 static int memory_write(void *self, uint32_t address, const void *from, size_t bytes)
 {
     struct server *s = self;
+    int result = 0;
 
+    render3d_memory_lock();
     while (bytes) {
         ssize_t put = pwrite(s->memory, from, bytes, (off_t)address);
 
-        if (put <= 0)
-            return -1;
+        if (put <= 0) {
+            result = -1;
+            break;
+        }
         from = (const uint8_t *)from + put;
         address += (uint32_t)put;
         bytes -= (size_t)put;
     }
-    return 0;
+    render3d_memory_unlock();
+    return result;
 }
 
 static uint64_t seconds(void)

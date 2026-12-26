@@ -478,8 +478,12 @@ static int written_rows(struct picture *p, const struct screen_mode *mode, uint3
 
     p->changes.pages = (uint64_t)(uintptr_t)p->tracked;
     p->changes.page_bits = sizeof(p->tracked) * 8;     /* in: the room there is */
-    if (ioctl(control, AMITHLON_FB_GET_CHANGES, &p->changes))
+    render3d_memory_lock();
+    if (ioctl(control, AMITHLON_FB_GET_CHANGES, &p->changes)) {
+        render3d_memory_unlock();
         return -1;
+    }
+    render3d_memory_unlock();
     if (p->changes.lost)
         any = 1, *first = 0, *last = mode->yres - 1;
     for (uint32_t word = 0; word < sizeof(p->tracked) / 8 && !(any && *first == 0 && *last == mode->yres - 1);
