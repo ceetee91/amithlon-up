@@ -13,7 +13,7 @@
 #ifndef WARP3D_NATIVE_H
 #define WARP3D_NATIVE_H
 
-#define W3DN_VERSION 1
+#define W3DN_VERSION 2      /* 2: V4 vertex arrays, culling */
 
 #define W3DN_CONTEXT_BYTES 512
 #define W3DN_TEXTURE_BYTES 128
@@ -67,6 +67,8 @@ enum w3dn_draw_kind {
     X(w3dn_span_write)       /* (native, args: R3D_SPAN_*, x, y, n, values, mask, single value) -> W3D result */ \
     X(w3dn_flush)            /* (native, wait) -> W3D result */ \
     X(w3dn_idle)             /* () -> 1 when the renderer has done everything submitted */ \
+    X(w3dn_draw_array)       /* (native, args: W3DN_ARRAY_*) -> W3D result */ \
+    X(w3dn_front_face)       /* (native, W3D_CW or W3D_CCW) -> W3D result */ \
     X(gln_control)           /* the GL client (amiga/gl): include/amithlon_gl_lib.h */ \
     X(gln_agl) \
     X(gln_es)

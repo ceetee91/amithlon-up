@@ -152,6 +152,7 @@
 #define W3D_TEXMAPPING3D (1u << 24)
 #define W3D_SCISSOR (1u << 25)
 #define W3D_CHROMATEST (1u << 26)
+#define W3D_CULLFACE (1u << 27)          /* V4 */
 
 #define W3D_ENABLE 1
 #define W3D_ENABLED 1
@@ -230,6 +231,55 @@
 #define W3D_Q_STENCIL_WRMASK 147
 #define W3D_Q_DRAW_POINT_TEX 160
 #define W3D_Q_DRAW_LINE_TEX 161
+#define W3D_Q_CULLFACE 162
+
+/* V4: vertex arrays (W3D_VertexPointer, W3D_TexCoordPointer,
+ * W3D_ColorPointer, W3D_DrawArray, W3D_DrawElements) and the front face */
+#define W3D_VERTEX_F_F_F 0
+#define W3D_VERTEX_F_F_D 1
+#define W3D_VERTEX_D_D_D 2
+#define W3D_COLOR_FLOAT (0x01u << 30)
+#define W3D_COLOR_UBYTE (0x02u << 30)
+#define W3D_CMODE_RGB 0x01
+#define W3D_CMODE_BGR 0x02
+#define W3D_CMODE_RGBA 0x04
+#define W3D_CMODE_ARGB 0x08
+#define W3D_CMODE_BGRA 0x10
+#define W3D_PRIMITIVE_TRIANGLES 0
+#define W3D_PRIMITIVE_TRIFAN 1
+#define W3D_PRIMITIVE_TRISTRIP 2
+#define W3D_PRIMITIVE_POINTS 3
+#define W3D_PRIMITIVE_LINES 4
+#define W3D_PRIMITIVE_LINELOOP 5
+#define W3D_PRIMITIVE_LINESTRIP 6
+#define W3D_INDEX_UBYTE 0
+#define W3D_INDEX_UWORD 1
+#define W3D_INDEX_ULONG 2
+#define W3D_TEXCOORD_NORMALIZED (1u << 0)
+#define W3D_CW 0
+#define W3D_CCW 1
+
+/* w3dn_draw_array's block of longwords */
+#define W3DN_ARRAY_PRIMITIVE 0      /* W3D_PRIMITIVE_* */
+#define W3DN_ARRAY_BASE 4           /* the first vertex (W3D_DrawArray) */
+#define W3DN_ARRAY_COUNT 8
+#define W3DN_ARRAY_INDEX_TYPE 12    /* W3D_INDEX_*, or 0xffffffff: no indices (W3D_DrawArray) */
+#define W3DN_ARRAY_INDICES 16
+#define W3DN_ARRAY_VERTICES 20      /* W3D_VertexPointer's pointer, stride, mode */
+#define W3DN_ARRAY_VSTRIDE 24
+#define W3DN_ARRAY_VMODE 28
+#define W3DN_ARRAY_TEXCOORDS 32     /* unit 0's W3D_TexCoordPointer: pointer, stride, off_v, off_w, flags */
+#define W3DN_ARRAY_TSTRIDE 36
+#define W3DN_ARRAY_TOFF_V 40
+#define W3DN_ARRAY_TOFF_W 44
+#define W3DN_ARRAY_TFLAGS 48
+#define W3DN_ARRAY_COLORS 52        /* W3D_ColorPointer's pointer, stride, format, mode */
+#define W3DN_ARRAY_CSTRIDE 56
+#define W3DN_ARRAY_CFORMAT 60
+#define W3DN_ARRAY_CMODE 64
+#define W3DN_ARRAY_TEXTURE 68       /* unit 0's W3D_BindTexture */
+#define W3DN_ARRAY_COLOR 72         /* without colours: W3D_SetCurrentColor's, 4 floats */
+#define W3DN_ARRAY_BYTES 88
 
 /* ---- blending, filters, fog, environment, wrapping ------------------------------- */
 #define W3D_ZERO 1

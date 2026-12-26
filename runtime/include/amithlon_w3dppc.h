@@ -7,7 +7,7 @@
 #define AMITHLON_W3DPPC_H
 
 #define AMITHLON_W3DPPC_NATIVE 0x2000      /* native call of function 0 */
-#define AMITHLON_W3DPPC_COUNT 77
+#define AMITHLON_W3DPPC_COUNT 84
 #define AMITHLON_W3DPPC_MAGIC 0x57334450u  /* "W3DP", before the stubs */
 
 #ifndef __m68k__
@@ -89,6 +89,13 @@ static const unsigned char amithlon_w3dppc_regs[AMITHLON_W3DPPC_COUNT][8] = {
     {255}, /* W3D_GetScreenmodeList */
     {8, 255}, /* W3D_FreeScreenmodeList */
     {8, 255}, /* W3D_BestModeID */
+    {8, 9, 0, 1, 2, 255}, /* W3D_VertexPointer */
+    {8, 9, 0, 1, 2, 3, 4, 255}, /* W3D_TexCoordPointer */
+    {8, 9, 0, 1, 2, 3, 255}, /* W3D_ColorPointer */
+    {8, 0, 9, 255}, /* W3D_BindTexture */
+    {8, 0, 1, 2, 255}, /* W3D_DrawArray */
+    {8, 0, 1, 2, 9, 255}, /* W3D_DrawElements */
+    {8, 0, 255}, /* W3D_SetFrontFace */
 };
 
 static const char *const amithlon_w3dppc_names[AMITHLON_W3DPPC_COUNT] = {
@@ -111,7 +118,8 @@ static const char *const amithlon_w3dppc_names[AMITHLON_W3DPPC_COUNT] = {
     "W3D_GetDriverTexFmtInfo", "W3D_RequestMode", "W3D_SetScissor", "W3D_FlushFrame",
     "W3D_TestMode", "W3D_SetChromaTestBounds", "W3D_ClearDrawRegion", "W3D_DrawTriangleV",
     "W3D_DrawTriFanV", "W3D_DrawTriStripV", "W3D_GetScreenmodeList", "W3D_FreeScreenmodeList",
-    "W3D_BestModeID",
+    "W3D_BestModeID", "W3D_VertexPointer", "W3D_TexCoordPointer", "W3D_ColorPointer",
+    "W3D_BindTexture", "W3D_DrawArray", "W3D_DrawElements", "W3D_SetFrontFace",
 };
 #endif
 

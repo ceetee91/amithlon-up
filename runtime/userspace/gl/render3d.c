@@ -770,6 +770,16 @@ static void apply(struct render3d *r, struct context *c)
         render3d_log("3D: logic operation %u is not drawn (OpenGL ES has none)\n", s->logic_op);
         r->said_logic_op = 1;
     }
+    if (c->have_state && s->cull != R3D_CULL_NONE) {
+        /* the target's y goes down and becomes OpenGL's y going up
+         * unchanged: an order clockwise on the target is counter-clockwise
+         * to OpenGL */
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        glFrontFace(s->cull == R3D_CULL_FRONT_CW ? GL_CCW : GL_CW);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
     scissor(c);
     r->applied = c;
 }

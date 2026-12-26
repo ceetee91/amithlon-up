@@ -86,8 +86,14 @@ struct r3d_state {
     uint32_t chroma_mode;       /* W3D_CHROMATEST_*, used if W3D_CHROMATEST */
     uint32_t chroma_low, chroma_high;   /* 0xAARRGGBB */
     uint32_t logic_op;          /* W3D_LO_*; only W3D_LO_COPY is drawn */
-    uint32_t reserved;
+    uint32_t cull;              /* R3D_CULL_*: backface culling (W3D_CULLFACE) */
 };
+
+/* r3d_state's cull: which triangles are the front ones, by their corners'
+ * order on the target (y going down); the others are not drawn */
+#define R3D_CULL_NONE 0
+#define R3D_CULL_FRONT_CW 1
+#define R3D_CULL_FRONT_CCW 2
 
 /* Fills the whole target, or the scissor rectangle when W3D_SCISSOR is
  * enabled (then the state must have been sent). */

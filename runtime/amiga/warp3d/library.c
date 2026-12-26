@@ -35,7 +35,7 @@
 #include "../../include/amithlon_gl_lib.h"
 #include "warp3d_types.h"
 
-#define VERSION 3
+#define VERSION 4
 #define REVISION 0
 #define R(reg) __asm(#reg)
 
@@ -45,7 +45,7 @@ int start(void)
 }
 
 static const char name[] = "Warp3D.library";
-static const char id[] = "Warp3D.library 3.0 (26.12.2026) Amithlon, OpenGL ES through Mesa\r\n";
+static const char id[] = "Warp3D.library 4.0 (27.12.2026) Amithlon, OpenGL ES through Mesa\r\n";
 
 struct ExecBase *SysBase;
 struct GfxBase *GfxBase;
@@ -313,7 +313,8 @@ static W3D_Context *W3D_CreateContext(ULONG *error R(a0), struct TagItem *tags R
     c->envsupmask = 1 << W3D_REPLACE | 1 << W3D_DECAL | 1 << W3D_MODULATE | 1 << W3D_BLEND;
     c->globaltexenvmode = W3D_MODULATE;
     c->DriverBase = &base->library;
-    c->EnableMask = c->DisableMask = 0x07fffffeu & ~(W3D_TEXMAPPING3D);
+    c->EnableMask = c->DisableMask = 0x0ffffffeu & ~(W3D_TEXMAPPING3D);
+    c->FrontFaceOrder = W3D_CCW;
     c->CurrentChip = W3D_CHIP_UNKNOWN;
     c->DriverVersion = VERSION;
     if (!bitmap) {
@@ -483,6 +484,8 @@ static ULONG query(ULONG what, ULONG destination)
         return W3D_NOT_SUPPORTED;
     case W3D_Q_INTERPOLATED:
         return W3D_PARTIALLY_SUPPORTED;
+    case W3D_Q_CULLFACE:
+        return W3D_FULLY_SUPPORTED;
     default:
         return what >= W3D_Q_DRAW_POINT && what <= W3D_Q_DRAW_LINE_TEX ? W3D_FULLY_SUPPORTED : W3D_NOT_SUPPORTED;
     }
@@ -1116,6 +1119,111 @@ static W3D_ScreenMode *W3D_GetScreenmodeList(void)
     return first;
 }
 
+/* ---- V4: vertex arrays ---------------------------------------------------------------- */
+
+static ULONG W3D_VertexPointer(W3D_Context *c R(a0), void *pointer R(a1), int stride R(d0), ULONG mode R(d1),
+                               ULONG flags R(d2))
+{
+    if (!c || mode > W3D_VERTEX_D_D_D)
+        return (ULONG)W3D_ILLEGALINPUT;
+    c->VertexPointer = pointer;
+    c->VPStride = stride;
+    c->VPMode = mode;
+    c->VPFlags = flags;
+    return W3D_SUCCESS;
+}
+
+static ULONG W3D_TexCoordPointer(W3D_Context *c R(a0), void *pointer R(a1), int stride R(d0), int unit R(d1),
+                                 int off_v R(d2), int off_w R(d3), ULONG flags R(d4))
+{
+    if (!c || unit < 0 || unit >= W3D_MAX_TMU)
+        return (ULONG)W3D_ILLEGALINPUT;
+    c->TexCoordPointer[unit] = pointer;
+    c->TPStride[unit] = stride;
+    c->TPVOffs[unit] = off_v;
+    c->TPWOffs[unit] = off_w;
+    c->TPFlags[unit] = (int)flags;
+    return W3D_SUCCESS;
+}
+
+static ULONG W3D_ColorPointer(W3D_Context *c R(a0), void *pointer R(a1), int stride R(d0), ULONG format R(d1),
+                              ULONG mode R(d2), ULONG flags R(d3))
+{
+    if (!c || (pointer && format != W3D_COLOR_FLOAT && format != W3D_COLOR_UBYTE))
+        return (ULONG)W3D_ILLEGALINPUT;
+    if (pointer && mode != W3D_CMODE_RGB && mode != W3D_CMODE_BGR && mode != W3D_CMODE_RGBA &&
+        mode != W3D_CMODE_ARGB && mode != W3D_CMODE_BGRA)
+        return (ULONG)W3D_ILLEGALINPUT;
+    c->ColorPointer = pointer;
+    c->CPStride = stride;
+    c->CPMode = format | mode;
+    c->CPFlags = flags;
+    return W3D_SUCCESS;
+}
+
+static ULONG W3D_BindTexture(W3D_Context *c R(a0), ULONG tmu R(d0), W3D_Texture *t R(a1))
+{
+    if (!c || tmu >= W3D_MAX_TMU)
+        return (ULONG)W3D_ILLEGALINPUT;
+    c->CurrentTex[tmu] = t;
+    return W3D_SUCCESS;
+}
+
+/* the arrays as w3dn_draw_array has them; only unit 0's texture is drawn */
+static ULONG draw_array(W3D_Context *c, ULONG primitive, ULONG base_vertex, ULONG count, ULONG type, void *indices)
+{
+    ULONG a[W3DN_ARRAY_BYTES / 4], result;
+
+    if (!c || !c->VertexPointer)
+        return (ULONG)W3D_ILLEGALINPUT;
+    a[W3DN_ARRAY_PRIMITIVE / 4] = primitive;
+    a[W3DN_ARRAY_BASE / 4] = base_vertex;
+    a[W3DN_ARRAY_COUNT / 4] = count;
+    a[W3DN_ARRAY_INDEX_TYPE / 4] = type;
+    a[W3DN_ARRAY_INDICES / 4] = (ULONG)indices;
+    a[W3DN_ARRAY_VERTICES / 4] = (ULONG)c->VertexPointer;
+    a[W3DN_ARRAY_VSTRIDE / 4] = (ULONG)c->VPStride;
+    a[W3DN_ARRAY_VMODE / 4] = c->VPMode;
+    a[W3DN_ARRAY_TEXCOORDS / 4] = (ULONG)c->TexCoordPointer[0];
+    a[W3DN_ARRAY_TSTRIDE / 4] = (ULONG)c->TPStride[0];
+    a[W3DN_ARRAY_TOFF_V / 4] = (ULONG)c->TPVOffs[0];
+    a[W3DN_ARRAY_TOFF_W / 4] = (ULONG)c->TPWOffs[0];
+    a[W3DN_ARRAY_TFLAGS / 4] = (ULONG)c->TPFlags[0];
+    a[W3DN_ARRAY_COLORS / 4] = (ULONG)c->ColorPointer;
+    a[W3DN_ARRAY_CSTRIDE / 4] = (ULONG)c->CPStride;
+    a[W3DN_ARRAY_CFORMAT / 4] = c->CPMode & (W3D_COLOR_FLOAT | W3D_COLOR_UBYTE);
+    a[W3DN_ARRAY_CMODE / 4] = c->CPMode & ~(W3D_COLOR_FLOAT | W3D_COLOR_UBYTE);
+    a[W3DN_ARRAY_TEXTURE / 4] = (ULONG)c->CurrentTex[0];
+    CopyMem(&private_of(c)->current, &a[W3DN_ARRAY_COLOR / 4], sizeof(W3D_Color));
+    ObtainSemaphore(&lock);
+    result = N(w3dn_draw_array, native_of(c), (ULONG)a, 0);
+    ReleaseSemaphore(&lock);
+    return result;
+}
+
+static ULONG W3D_DrawArray(W3D_Context *c R(a0), ULONG primitive R(d0), ULONG base_vertex R(d1), ULONG count R(d2))
+{
+    return draw_array(c, primitive, base_vertex, count, 0xffffffffu, 0);
+}
+
+static ULONG W3D_DrawElements(W3D_Context *c R(a0), ULONG primitive R(d0), ULONG type R(d1), ULONG count R(d2),
+                              void *indices R(a1))
+{
+    if (type > W3D_INDEX_ULONG || !indices)
+        return (ULONG)W3D_ILLEGALINPUT;
+    return draw_array(c, primitive, 0, count, type, indices);
+}
+
+static void W3D_SetFrontFace(W3D_Context *c R(a0), ULONG direction R(d0))
+{
+    if (!c)
+        return;
+    ObtainSemaphore(&lock);
+    if (N(w3dn_front_face, native_of(c), direction, 0) == W3D_SUCCESS)
+        c->FrontFaceOrder = direction;
+    ReleaseSemaphore(&lock);
+}
+
 static void W3D_FreeScreenmodeList(W3D_ScreenMode *list R(a0))
 {
     while (list) {
@@ -1270,6 +1378,13 @@ static const APTR functions[] = {
     W3D_GetScreenmodeList,      /* -474 */
     W3D_FreeScreenmodeList,     /* -480 */
     W3D_BestModeID,             /* -486 */
+    W3D_VertexPointer,          /* -492, V4 */
+    W3D_TexCoordPointer,        /* -498 */
+    W3D_ColorPointer,           /* -504 */
+    W3D_BindTexture,            /* -510 */
+    W3D_DrawArray,              /* -516 */
+    W3D_DrawElements,           /* -522 */
+    W3D_SetFrontFace,           /* -528 */
     (APTR)-1,
 };
 
@@ -1288,7 +1403,8 @@ const char lvo_names[] =
     "W3D_FreeAllTexObj W3D_GetDestFmt W3D_DrawLineStrip W3D_DrawLineLoop W3D_GetDrivers W3D_QueryDriver "
     "W3D_GetDriverTexFmtInfo W3D_RequestMode W3D_SetScissor W3D_FlushFrame W3D_TestMode "
     "W3D_SetChromaTestBounds W3D_ClearDrawRegion W3D_DrawTriangleV W3D_DrawTriFanV W3D_DrawTriStripV "
-    "W3D_GetScreenmodeList W3D_FreeScreenmodeList W3D_BestModeID";
+    "W3D_GetScreenmodeList W3D_FreeScreenmodeList W3D_BestModeID W3D_VertexPointer W3D_TexCoordPointer "
+    "W3D_ColorPointer W3D_BindTexture W3D_DrawArray W3D_DrawElements W3D_SetFrontFace";
 
 static struct Library *LibInit(struct W3DBase *b R(d0), BPTR segments R(a0), struct ExecBase *exec R(a6))
 {

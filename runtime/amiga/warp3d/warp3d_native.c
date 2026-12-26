@@ -358,6 +358,7 @@ struct native_context {
     float env_color[4];
     uint32_t sent_enable, sent_env, sent_chroma_mode, sent_chroma_low, sent_chroma_high;
     float sent_env_color[4];
+    uint32_t front_face;        /* W3D_CW, W3D_CCW (W3D_SetFrontFace) */
 };
 _Static_assert(sizeof(struct native_context) <= W3DN_CONTEXT_BYTES, "W3DN_CONTEXT_BYTES is too small");
 
@@ -405,6 +406,7 @@ ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
     c->magic = CONTEXT_MAGIC;
     c->id = client.next_context++;
     c->enable = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE;
+    c->front_face = W3D_CCW;
     c->state.blend_source = W3D_SRC_ALPHA;
     c->state.blend_destination = W3D_ONE_MINUS_SRC_ALPHA;
     c->state.alpha_function = W3D_A_ALWAYS;
@@ -493,7 +495,7 @@ ELFFUN uint32_t w3dn_set_target(uint32_t native, uint32_t args)
                         W3D_DOUBLEHEIGHT | W3D_FAST | W3D_AUTOCLIP | W3D_DITHERING)
 #define DRAWN_STATES (W3D_TEXMAPPING | W3D_PERSPECTIVE | W3D_GOURAUD | W3D_ZBUFFER | W3D_ZBUFFERUPDATE | \
                       W3D_BLENDING | W3D_FOGGING | W3D_LOGICOP | W3D_STENCILBUFFER | W3D_ALPHATEST | \
-                      W3D_SPECULAR | W3D_SCISSOR | W3D_CHROMATEST)
+                      W3D_SPECULAR | W3D_SCISSOR | W3D_CHROMATEST | W3D_CULLFACE)
 /* can be enabled but are not drawn: antialiasing (ignored, as a hint) */
 #define IGNORED_STATES (W3D_ANTI_POINT | W3D_ANTI_LINE | W3D_ANTI_POLYGON | W3D_ANTI_FULLSCREEN)
 
@@ -872,6 +874,8 @@ static int send_state(struct native_context *c, struct native_texture *t)
         s.chroma_mode = chroma_mode;
         s.chroma_low = chroma_low;
         s.chroma_high = chroma_high;
+        s.cull = !(enable & W3D_CULLFACE) ? R3D_CULL_NONE
+                 : c->front_face == W3D_CW ? R3D_CULL_FRONT_CW : R3D_CULL_FRONT_CCW;
         if (send(R3D_STATE, &s, sizeof(s)))
             return -1;
         c->sent_enable = enable;
@@ -907,11 +911,92 @@ static void vertex(struct r3d_vertex *v, uint32_t at)
     v->reserved = 0;
 }
 
-/* Vertex i of what is being drawn: the vertex itself, or its pointer. */
+/* V4: vertices out of the program's arrays (w3dn_draw_array) */
+struct arrays {
+    uint32_t base, index_type, indices;
+    uint32_t vertices, vstride, vmode;
+    uint32_t texcoords, tstride, toff_v, toff_w, tflags;
+    float tscale_u, tscale_v;   /* normalized coordinates into texels */
+    uint32_t colors, cstride, cformat, cmode;
+    float color[4];
+};
+
+/* Vertex i of what is being drawn: the vertex itself, or its pointer; or
+ * out of the arrays. */
 struct source {
     uint32_t array;
     int pointers;
+    const struct arrays *arrays;
 };
+
+static uint32_t array_index(const struct arrays *a, uint32_t i)
+{
+    switch (a->index_type) {
+    case W3D_INDEX_UBYTE: return *(const uint8_t *)AMIGA(a->indices + i);
+    case W3D_INDEX_UWORD: {
+        const uint8_t *p = AMIGA(a->indices + 2 * i);
+
+        return (uint32_t)p[0] << 8 | p[1];
+    }
+    case W3D_INDEX_ULONG: return be32(a->indices + 4 * i);
+    default: return a->base + i;
+    }
+}
+
+static float color_part(const struct arrays *a, uint32_t at, uint32_t k)
+{
+    if (a->cformat == W3D_COLOR_UBYTE)
+        return (float)*(const uint8_t *)AMIGA(at + k) / 255.0f;
+    return bef(at + 4 * k);
+}
+
+static void array_vertex(struct r3d_vertex *v, const struct arrays *a, uint32_t i)
+{
+    uint32_t n = array_index(a, i), at = a->vertices + n * a->vstride;
+
+    v->x = a->vmode == W3D_VERTEX_D_D_D ? (float)bed(at) : bef(at);
+    v->y = a->vmode == W3D_VERTEX_D_D_D ? (float)bed(at + 8) : bef(at + 4);
+    v->z = a->vmode == W3D_VERTEX_F_F_F ? bef(at + 8) : a->vmode == W3D_VERTEX_F_F_D ? (float)bed(at + 8)
+                                                                                     : (float)bed(at + 16);
+    if (a->texcoords) {
+        uint32_t t = a->texcoords + n * a->tstride;
+
+        v->u = bef(t) * a->tscale_u;
+        v->v = bef(t + a->toff_v) * a->tscale_v;
+        v->w = bef(t + a->toff_w);
+    } else {
+        v->u = v->v = 0.0f;
+        v->w = 1.0f;
+    }
+    if (a->colors) {
+        uint32_t c = a->colors + n * a->cstride;
+
+        switch (a->cmode) {
+        case W3D_CMODE_RGB:
+            v->r = color_part(a, c, 0), v->g = color_part(a, c, 1), v->b = color_part(a, c, 2), v->a = 1.0f;
+            break;
+        case W3D_CMODE_BGR:
+            v->b = color_part(a, c, 0), v->g = color_part(a, c, 1), v->r = color_part(a, c, 2), v->a = 1.0f;
+            break;
+        case W3D_CMODE_ARGB:
+            v->a = color_part(a, c, 0), v->r = color_part(a, c, 1), v->g = color_part(a, c, 2);
+            v->b = color_part(a, c, 3);
+            break;
+        case W3D_CMODE_BGRA:
+            v->b = color_part(a, c, 0), v->g = color_part(a, c, 1), v->r = color_part(a, c, 2);
+            v->a = color_part(a, c, 3);
+            break;
+        default:    /* W3D_CMODE_RGBA */
+            v->r = color_part(a, c, 0), v->g = color_part(a, c, 1), v->b = color_part(a, c, 2);
+            v->a = color_part(a, c, 3);
+            break;
+        }
+    } else {
+        v->r = a->color[0], v->g = a->color[1], v->b = a->color[2], v->a = a->color[3];
+    }
+    v->specular[0] = v->specular[1] = v->specular[2] = 0.0f;
+    v->reserved = 0;
+}
 
 static uint32_t vertex_address(const struct source *s, uint32_t i)
 {
@@ -935,8 +1020,12 @@ static int draw_command(uint32_t primitive, uint32_t texture, float size, const 
     d->size = size;
     d->count = count;
     v = (struct r3d_vertex *)(d + 1);
-    for (uint32_t i = 0; i < count; ++i)
-        vertex(&v[i], vertex_address(s, indices[i]));
+    for (uint32_t i = 0; i < count; ++i) {
+        if (s->arrays)
+            array_vertex(&v[i], s->arrays, indices[i]);
+        else
+            vertex(&v[i], vertex_address(s, indices[i]));
+    }
     commit(h);
     return 0;
 }
@@ -1021,7 +1110,7 @@ ELFFUN uint32_t w3dn_draw(uint32_t native, uint32_t kind, uint32_t p)
 {
     struct native_context *c = context_of(native);
     struct native_texture *t = 0;
-    struct source s = {p, 0};
+    struct source s = {p, 0, 0};
     uint32_t primitive, count, texture_field;
     float size = 1.0f;
 
@@ -1078,6 +1167,77 @@ ELFFUN uint32_t w3dn_draw(uint32_t native, uint32_t kind, uint32_t p)
         return (uint32_t)W3D_QUEUEFAILED;
     if (c->enable & W3D_SYNCHRON)
         wait_for(client.position);
+    return W3D_SUCCESS;
+}
+
+/* V4's W3D_DrawArray and W3D_DrawElements */
+ELFFUN uint32_t w3dn_draw_array(uint32_t native, uint32_t p)
+{
+    static const uint32_t primitives[7] = {R3D_TRIANGLES, R3D_TRIANGLE_FAN, R3D_TRIANGLE_STRIP, R3D_POINTS,
+                                           R3D_LINES, R3D_LINE_LOOP, R3D_LINE_STRIP};
+    struct native_context *c = context_of(native);
+    struct native_texture *t = 0;
+    struct arrays a;
+    struct source s = {0, 0, &a};
+    uint32_t primitive, count;
+
+    if (!c || !p)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    primitive = be32(p + W3DN_ARRAY_PRIMITIVE);
+    count = be32(p + W3DN_ARRAY_COUNT);
+    a.base = be32(p + W3DN_ARRAY_BASE);
+    a.index_type = be32(p + W3DN_ARRAY_INDEX_TYPE);
+    a.indices = be32(p + W3DN_ARRAY_INDICES);
+    a.vertices = be32(p + W3DN_ARRAY_VERTICES);
+    a.vstride = be32(p + W3DN_ARRAY_VSTRIDE);
+    a.vmode = be32(p + W3DN_ARRAY_VMODE);
+    a.texcoords = be32(p + W3DN_ARRAY_TEXCOORDS);
+    a.tstride = be32(p + W3DN_ARRAY_TSTRIDE);
+    a.toff_v = be32(p + W3DN_ARRAY_TOFF_V);
+    a.toff_w = be32(p + W3DN_ARRAY_TOFF_W);
+    a.tflags = be32(p + W3DN_ARRAY_TFLAGS);
+    a.colors = be32(p + W3DN_ARRAY_COLORS);
+    a.cstride = be32(p + W3DN_ARRAY_CSTRIDE);
+    a.cformat = be32(p + W3DN_ARRAY_CFORMAT);
+    a.cmode = be32(p + W3DN_ARRAY_CMODE);
+    for (int i = 0; i < 4; ++i)
+        a.color[i] = bef(p + W3DN_ARRAY_COLOR + 4 * (uint32_t)i);
+    if (primitive > W3D_PRIMITIVE_LINESTRIP || !a.vertices || a.vmode > W3D_VERTEX_D_D_D ||
+        (a.index_type != 0xffffffffu && (a.index_type > W3D_INDEX_ULONG || !a.indices)))
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (!count)
+        return W3D_SUCCESS;
+    if ((c->enable & W3D_TEXMAPPING)) {
+        uint32_t texture = be32(p + W3DN_ARRAY_TEXTURE);
+
+        t = texture_at(texture);
+        if (texture && !t)
+            return (uint32_t)W3D_NOTEXTURE;
+    }
+    a.tscale_u = a.tscale_v = 1.0f;
+    if (t && (a.tflags & W3D_TEXCOORD_NORMALIZED)) {
+        a.tscale_u = (float)t->width;
+        a.tscale_v = (float)t->height;
+    }
+    if (!client.ok)
+        return (uint32_t)W3D_NOTVISIBLE;
+    if (select_context(c) || send_state(c, t) || draw_vertices(primitives[primitive], t ? t->id : 0, 1.0f, &s, count))
+        return (uint32_t)W3D_QUEUEFAILED;
+    if (c->enable & W3D_SYNCHRON)
+        wait_for(client.position);
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_front_face(uint32_t native, uint32_t direction)
+{
+    struct native_context *c = context_of(native);
+
+    if (!c || (direction != W3D_CW && direction != W3D_CCW))
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (c->front_face != direction) {
+        c->front_face = direction;
+        c->state_dirty = 1;
+    }
     return W3D_SUCCESS;
 }
 

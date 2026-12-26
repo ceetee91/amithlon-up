@@ -466,7 +466,83 @@ int main(void)
                                                   pixel16(bitmap, bpr, 32, 32 - 25) == 0xffe0);
     }
 
-    /* the scissor: a clear limited to a rectangle */
+    /* V4: vertex arrays, elements, culling */
+    {
+        uint32_t pos = amiga_alloc(4 * 12), dpos = amiga_alloc(3 * 24), col = amiga_alloc(16), fcol = amiga_alloc(36);
+        uint32_t block = amiga_alloc(W3DN_ARRAY_BYTES), words = amiga_alloc(8), longs = amiga_alloc(12);
+        static const float quad[4][2] = {{0, 0}, {64, 0}, {0, 64}, {64, 64}};
+
+        for (uint32_t i = 0; i < 4; ++i) {
+            putf(pos + 12 * i, quad[i][0]);
+            putf(pos + 12 * i + 4, quad[i][1]);
+            putf(pos + 12 * i + 8, 0.5f);
+            host_amiga[col + 4 * i] = 0, host_amiga[col + 4 * i + 1] = 255;     /* RGBA bytes: green */
+            host_amiga[col + 4 * i + 2] = 0, host_amiga[col + 4 * i + 3] = 255;
+        }
+        memset(host_amiga + block, 0, W3DN_ARRAY_BYTES);
+        put32(block + W3DN_ARRAY_PRIMITIVE, W3D_PRIMITIVE_TRISTRIP);
+        put32(block + W3DN_ARRAY_COUNT, 4);
+        put32(block + W3DN_ARRAY_INDEX_TYPE, 0xffffffffu);
+        put32(block + W3DN_ARRAY_VERTICES, pos);
+        put32(block + W3DN_ARRAY_VSTRIDE, 12);
+        put32(block + W3DN_ARRAY_VMODE, W3D_VERTEX_F_F_F);
+        put32(block + W3DN_ARRAY_COLORS, col);
+        put32(block + W3DN_ARRAY_CSTRIDE, 4);
+        put32(block + W3DN_ARRAY_CFORMAT, W3D_COLOR_UBYTE);
+        put32(block + W3DN_ARRAY_CMODE, W3D_CMODE_RGBA);
+        CHECK("V4: an array drawn", w3dn_draw_array(native, block) == W3D_SUCCESS);
+        w3dn_flush(native, 1);
+        CHECK("V4: a strip of byte colours, all green", pixel16(bitmap, bpr, 10, 10) == 0x07e0 &&
+                                                            pixel16(bitmap, bpr, 54, 54) == 0x07e0);
+
+        /* elements (words) of doubles, float BGR colours: the top left half red */
+        for (uint32_t i = 0; i < 3; ++i) {
+            putd(dpos + 24 * i, quad[i][0]);
+            putd(dpos + 24 * i + 8, quad[i][1]);
+            putd(dpos + 24 * i + 16, 0.5);
+            putf(fcol + 12 * i, 0.0f), putf(fcol + 12 * i + 4, 0.0f), putf(fcol + 12 * i + 8, 1.0f);
+        }
+        host_amiga[words] = 0, host_amiga[words + 1] = 2;       /* 2, 1, 0 */
+        host_amiga[words + 2] = 0, host_amiga[words + 3] = 1;
+        host_amiga[words + 4] = 0, host_amiga[words + 5] = 0;
+        put32(block + W3DN_ARRAY_PRIMITIVE, W3D_PRIMITIVE_TRIANGLES);
+        put32(block + W3DN_ARRAY_COUNT, 3);
+        put32(block + W3DN_ARRAY_INDEX_TYPE, W3D_INDEX_UWORD);
+        put32(block + W3DN_ARRAY_INDICES, words);
+        put32(block + W3DN_ARRAY_VERTICES, dpos);
+        put32(block + W3DN_ARRAY_VSTRIDE, 24);
+        put32(block + W3DN_ARRAY_VMODE, W3D_VERTEX_D_D_D);
+        put32(block + W3DN_ARRAY_COLORS, fcol);
+        put32(block + W3DN_ARRAY_CSTRIDE, 12);
+        put32(block + W3DN_ARRAY_CFORMAT, W3D_COLOR_FLOAT);
+        put32(block + W3DN_ARRAY_CMODE, W3D_CMODE_BGR);
+        CHECK("V4: elements drawn", w3dn_draw_array(native, block) == W3D_SUCCESS);
+        w3dn_flush(native, 1);
+        CHECK("V4: elements of doubles, BGR floats: red", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+        CHECK("V4: the other half still green", pixel16(bitmap, bpr, 54, 54) == 0x07e0);
+
+        /* no colours: the current one; longword elements 0, 1, 2 are clockwise on
+         * the screen, culled while the front faces are counter-clockwise */
+        put32(longs, 0), put32(longs + 4, 1), put32(longs + 8, 2);
+        put32(block + W3DN_ARRAY_INDEX_TYPE, W3D_INDEX_ULONG);
+        put32(block + W3DN_ARRAY_INDICES, longs);
+        put32(block + W3DN_ARRAY_COLORS, 0);
+        putf(block + W3DN_ARRAY_COLOR, 1.0f), putf(block + W3DN_ARRAY_COLOR + 4, 1.0f);
+        putf(block + W3DN_ARRAY_COLOR + 8, 0.0f), putf(block + W3DN_ARRAY_COLOR + 12, 1.0f);
+        CHECK("V4: culling on", w3dn_set_state(native, W3D_CULLFACE, W3D_ENABLE) == W3D_SUCCESS);
+        w3dn_draw_array(native, block);
+        w3dn_flush(native, 1);
+        CHECK("V4: a clockwise triangle culled (front: counter-clockwise)", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+        CHECK("V4: front faces clockwise", w3dn_front_face(native, W3D_CW) == W3D_SUCCESS);
+        w3dn_draw_array(native, block);
+        w3dn_flush(native, 1);
+        CHECK("V4: now drawn, in the current colour (yellow)", pixel16(bitmap, bpr, 10, 10) == 0xffe0);
+        w3dn_set_state(native, W3D_CULLFACE, W3D_DISABLE);
+        w3dn_front_face(native, W3D_CCW);
+        CHECK("V4: a bad primitive refused", (put32(block + W3DN_ARRAY_PRIMITIVE, 7),
+                                              w3dn_draw_array(native, block)) == (uint32_t)W3D_ILLEGALINPUT);
+    }
+
     {
         uint32_t scissor = args(4, 8u, 8u, 8u, 8u);
 

@@ -50,5 +50,13 @@ extern struct Library *Warp3DBase;
 #define W3D_GetScreenmodeList() LP0(474, W3D_ScreenMode *, W3D_GetScreenmodeList, , Warp3DBase)
 #define W3D_FreeScreenmodeList(l) LP1NR(480, W3D_FreeScreenmodeList, W3D_ScreenMode *, l, a0, , Warp3DBase)
 #define W3D_BestModeID(t) LP1(486, ULONG, W3D_BestModeID, struct TagItem *, t, a0, , Warp3DBase)
+/* V4 */
+#define W3D_VertexPointer(c, p, s, m, f) LP5(492, ULONG, W3D_VertexPointer, W3D_Context *, c, a0, void *, p, a1, int, s, d0, ULONG, m, d1, ULONG, f, d2, , Warp3DBase)
+#define W3D_TexCoordPointer(c, p, s, u, v, w, f) LP7(498, ULONG, W3D_TexCoordPointer, W3D_Context *, c, a0, void *, p, a1, int, s, d0, int, u, d1, int, v, d2, int, w, d3, ULONG, f, d4, , Warp3DBase)
+#define W3D_ColorPointer(c, p, s, f, m, fl) LP6(504, ULONG, W3D_ColorPointer, W3D_Context *, c, a0, void *, p, a1, int, s, d0, ULONG, f, d1, ULONG, m, d2, ULONG, fl, d3, , Warp3DBase)
+#define W3D_BindTexture(c, u, t) LP3(510, ULONG, W3D_BindTexture, W3D_Context *, c, a0, ULONG, u, d0, W3D_Texture *, t, a1, , Warp3DBase)
+#define W3D_DrawArray(c, p, b, n) LP4(516, ULONG, W3D_DrawArray, W3D_Context *, c, a0, ULONG, p, d0, ULONG, b, d1, ULONG, n, d2, , Warp3DBase)
+#define W3D_DrawElements(c, p, t, n, i) LP5(522, ULONG, W3D_DrawElements, W3D_Context *, c, a0, ULONG, p, d0, ULONG, t, d1, ULONG, n, d2, void *, i, a1, , Warp3DBase)
+#define W3D_SetFrontFace(c, d) LP2NR(528, W3D_SetFrontFace, W3D_Context *, c, a0, ULONG, d, d0, , Warp3DBase)
 
 #endif

@@ -22,7 +22,7 @@
 
 #include "../../include/amithlon_w3dppc.h"
 
-#define VERSION 3
+#define VERSION 4
 #define REVISION 0
 #define R(reg) __asm(#reg)
 
@@ -50,15 +50,15 @@ struct W3DPPCBase {
 static ULONG ppc_code[2 + 2 * AMITHLON_W3DPPC_COUNT] __attribute__((aligned(4))) = {
     AMITHLON_W3DPPC_MAGIC, 0,
     STUBS7(0), STUBS7(7), STUBS7(14), STUBS7(21), STUBS7(28), STUBS7(35), STUBS7(42), STUBS7(49),
-    STUBS7(56), STUBS7(63), STUBS7(70),
+    STUBS7(56), STUBS7(63), STUBS7(70), STUBS7(77),
 };
-_Static_assert(AMITHLON_W3DPPC_COUNT == 77, "11 times 7 stubs");
+_Static_assert(AMITHLON_W3DPPC_COUNT == 84, "12 times 7 stubs");
 #define warp3d_base ppc_code[1]
 
 static struct Library *LibOpen(struct W3DPPCBase *b R(a6))
 {
     if (!warp3d_base) {
-        struct Library *w = OpenLibrary("Warp3D.library", 3);
+        struct Library *w = OpenLibrary("Warp3D.library", 4);
 
         if (!w)
             return 0;
@@ -106,7 +106,7 @@ static ULONG LibNull(void)
 #define P7(n) P(n), P(n + 1), P(n + 2), P(n + 3), P(n + 4), P(n + 5), P(n + 6)
 static const APTR functions[] = {
     LibOpen, LibClose, LibExpunge, LibNull,
-    P7(0), P7(7), P7(14), P7(21), P7(28), P7(35), P7(42), P7(49), P7(56), P7(63), P7(70),
+    P7(0), P7(7), P7(14), P7(21), P7(28), P7(35), P7(42), P7(49), P7(56), P7(63), P7(70), P7(77),
     (APTR)-1,
 };
 _Static_assert(sizeof(functions) / sizeof(functions[0]) == 4 + AMITHLON_W3DPPC_COUNT + 1, "the jump table");

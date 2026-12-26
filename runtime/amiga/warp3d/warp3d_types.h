@@ -17,6 +17,7 @@
 #include "warp3d_native.h"
 
 typedef short W3D_Bool;
+#define W3D_MAX_TMU 16
 typedef float W3D_Float;
 typedef double W3D_Double;
 
@@ -125,6 +126,19 @@ typedef struct {
     W3D_Float globaltexenvcolor[4];
     struct Library *DriverBase;
     ULONG EnableMask, DisableMask, CurrentChip, DriverVersion;
+    /* V4: the vertex arrays */
+    void *VertexPointer;
+    int VPStride;
+    ULONG VPMode, VPFlags;
+    void *TexCoordPointer[W3D_MAX_TMU];
+    int TPStride[W3D_MAX_TMU];
+    W3D_Texture *CurrentTex[W3D_MAX_TMU];
+    int TPVOffs[W3D_MAX_TMU], TPWOffs[W3D_MAX_TMU], TPFlags[W3D_MAX_TMU];
+    void *ColorPointer;
+    int CPStride;
+    ULONG CPMode, CPFlags;
+    ULONG FrontFaceOrder;
+    void *specialbuffer;
 } W3D_Context;
 
 typedef struct {

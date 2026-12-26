@@ -213,6 +213,40 @@ int main(int argc, char **argv)
             W3D_FreeTexObj(c, t);
         }
     }
+    /* V4: vertex arrays on the bottom left quarter: magenta, then a yellow
+     * triangle by elements that is culled until the front faces are clockwise */
+    if (Warp3DBase->lib_Version >= 4) {
+        static float pos[4][3] = {{0, 240, 0.5f}, {320, 240, 0.5f}, {0, 480, 0.5f}, {320, 480, 0.5f}};
+        static UBYTE colors[4][4] = {{255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255, 255}};
+        static float yellow[4][4] = {{1, 1, 0, 1}, {1, 1, 0, 1}, {1, 1, 0, 1}, {1, 1, 0, 1}};
+        static UWORD elements[3] = {0, 1, 2};
+
+        check("V4: W3D_Query: culling", W3D_Query(c, W3D_Q_CULLFACE, 0) == W3D_FULLY_SUPPORTED);
+        check("V4: W3D_VertexPointer", W3D_VertexPointer(c, pos, 12, W3D_VERTEX_F_F_F, 0) == W3D_SUCCESS);
+        check("V4: W3D_ColorPointer",
+              W3D_ColorPointer(c, colors, 4, W3D_COLOR_UBYTE, W3D_CMODE_RGBA, 0) == W3D_SUCCESS);
+        W3D_LockHardware(c);
+        check("V4: W3D_DrawArray", W3D_DrawArray(c, W3D_PRIMITIVE_TRISTRIP, 0, 4) == W3D_SUCCESS);
+        W3D_UnLockHardware(c);
+        sprintf(line, "V4: magenta at (20, 300) and (300, 460): %06x %06x", pixel(c, 20, 300), pixel(c, 300, 460));
+        check(line, near(pixel(c, 20, 300), 0xff00ff) && near(pixel(c, 300, 460), 0xff00ff));
+        W3D_ColorPointer(c, yellow, 16, W3D_COLOR_FLOAT, W3D_CMODE_RGBA, 0);
+        W3D_SetState(c, W3D_CULLFACE, W3D_ENABLE);
+        W3D_LockHardware(c);
+        W3D_DrawElements(c, W3D_PRIMITIVE_TRIANGLES, W3D_INDEX_UWORD, 3, elements);
+        W3D_UnLockHardware(c);
+        sprintf(line, "V4: clockwise culled while the front is counter-clockwise: %06x", pixel(c, 20, 260));
+        check(line, near(pixel(c, 20, 260), 0xff00ff));
+        W3D_SetFrontFace(c, W3D_CW);
+        check("V4: front face in the context", c->FrontFaceOrder == W3D_CW);
+        W3D_LockHardware(c);
+        check("V4: W3D_DrawElements",
+              W3D_DrawElements(c, W3D_PRIMITIVE_TRIANGLES, W3D_INDEX_UWORD, 3, elements) == W3D_SUCCESS);
+        W3D_UnLockHardware(c);
+        sprintf(line, "V4: now drawn, yellow: %06x", pixel(c, 20, 260));
+        check(line, near(pixel(c, 20, 260), 0xffff00));
+        W3D_SetState(c, W3D_CULLFACE, W3D_DISABLE);
+    }
     if (hold)
         Delay(hold * 50);
 end:
