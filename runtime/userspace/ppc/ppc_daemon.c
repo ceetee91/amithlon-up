@@ -162,6 +162,32 @@ static struct range {
 } ranges[MAX_RANGES];
 static unsigned int range_count;
 
+#ifdef PPC_HOST
+/* tests/ppc_host: the harness is the emulator. Its 68k memory is "amiga"
+ * already, from 0x1000 to ppc_host_memory_end; its Signal ring is drained
+ * by ppc_host_kick's caller. */
+extern uint32_t ppc_host_memory_end;
+void ppc_host_kick(void);
+
+static void kick_emulator(void)
+{
+    ppc_host_kick();
+}
+
+static int map_emulator(int fresh)
+{
+    (void)fresh;
+    ranges[0].start = 0x1000;
+    ranges[0].end = ppc_host_memory_end - 1;
+    range_count = 1;
+    return amiga ? 0 : -1;
+}
+#else
+static void kick_emulator(void)
+{
+    kill(emulator, EMULATOR_SIGNAL);
+}
+
 static int map_emulator(int fresh)
 {
     char path[64], line[512];
@@ -224,6 +250,7 @@ static int map_emulator(int fresh)
             (unsigned long long)(bytes >> 20));
     return count ? 0 : -1;
 }
+#endif
 
 /* A fault in the Amiga's range: the instruction fails (ppc_run returns
  * PPC_FAULT), and the caller looks for new mappings once. */
@@ -336,7 +363,7 @@ void signal_68k(uint32_t task, uint32_t mask)
     pthread_mutex_lock(&ring_lock);
     head = c->ring_head;
     while (head - __atomic_load_n(&c->ring_tail, __ATOMIC_ACQUIRE) >= AMITHLON_PPC_RING) {
-        kill(emulator, EMULATOR_SIGNAL);
+        kick_emulator();
         usleep(1000);
         if (!control_address) {
             pthread_mutex_unlock(&ring_lock);
@@ -347,7 +374,92 @@ void signal_68k(uint32_t task, uint32_t mask)
     c->ring[head % AMITHLON_PPC_RING].mask = mask;
     __atomic_store_n(&c->ring_head, head + 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&ring_lock);
-    kill(emulator, EMULATOR_SIGNAL);
+    kick_emulator();
+}
+
+/* The emulator can miss a signal 63 that comes while it is running the
+ * hook (it seems to clear its flag after the hook): an entry then waits in
+ * the ring for the next signal, and a 68k task that waits for it hangs.
+ * This thread sends the signal again when the ring has not moved for
+ * 20 ms. */
+static void *ring_watch(void *unused)
+{
+    uint32_t last_tail = 0;
+    int stuck = 0;
+    unsigned int ticks = 0;
+
+    (void)unused;
+    for (;;) {
+        usleep(20000);
+        if (tracing && ++ticks % 1500 == 0 && __atomic_load_n(&control_address, __ATOMIC_ACQUIRE)) {
+            /* every 30 s: what the 68k tasks we mirror are doing (exec's
+             * struct Task: tc_State 15, tc_SigWait 22, tc_SigRecvd 26,
+             * tc_SPReg 54) */
+            lock();
+            for (struct task *t = tasks; t; t = t->next)
+                if (t->mirror) {
+                    uint32_t m = t->mirror, sp = rd32(m + 54);
+
+                    say("watch: 68k task %08x (%s) state %u wait %08x got %08x sp %08x\n", m,
+                        amiga_string(rd32(m + 10)) ? amiga_string(rd32(m + 10)) : "?", rd8(m + 15), rd32(m + 22),
+                        rd32(m + 26), sp);
+                    for (uint32_t i = 0; sp > 0x1000 && sp < 0xfffff000u && i < 128; i += 32)
+                        say("watch:   %08x %08x %08x %08x %08x %08x %08x %08x\n", rd32(sp + i), rd32(sp + i + 4),
+                            rd32(sp + i + 8), rd32(sp + i + 12), rd32(sp + i + 16), rd32(sp + i + 20),
+                            rd32(sp + i + 24), rd32(sp + i + 28));
+                }
+            {
+                /* every waiting task: what it waits for, and for a process
+                 * the messages waiting at its pr_MsgPort (offset 92) */
+                uint32_t sysbase = rd32(__atomic_load_n(&control_address, __ATOMIC_ACQUIRE) +
+                                        offsetof(struct amithlon_ppc_control, sysbase));
+                uint32_t n = rd32(sysbase + 0x1a4);     /* ExecBase TaskWait */
+
+                for (int k = 0; n && rd32(n) && k < 64; n = rd32(n), ++k) {
+                    uint32_t queued = 0;
+
+                    if (rd8(n + 8) == 13)                /* NT_PROCESS */
+                        for (uint32_t msg = rd32(n + 92 + 20); msg && rd32(msg) && queued < 99; msg = rd32(msg))
+                            ++queued;
+                    say("watch: waiting: %08x %-24s pri %d wait %08x got %08x queued %u\n", n,
+                        amiga_string(rd32(n + 10)) ? amiga_string(rd32(n + 10)) : "?", (int8_t)rd8(n + 9),
+                        rd32(n + 22), rd32(n + 26), queued);
+                    if (rd8(n + 8) == 13 && rd32(n + 22) == 0x100 && !queued) {
+                        /* a packet it waits for: a StandardPacket on its stack,
+                         * whose dp_Link (at +20) points at its message */
+                        uint32_t sp = rd32(n + 54);
+
+                        for (uint32_t at = sp; sp > 0x1000 && at < sp + 4096; at += 2)
+                            if (rd32(at) == at - 20) {
+                                uint32_t msg = at - 20;
+
+                                say("watch:   packet at %08x: reply port %08x type %d res1 %08x args %08x %08x %08x\n",
+                                    msg, rd32(at + 4), (int32_t)rd32(at + 8), rd32(at + 12), rd32(at + 20),
+                                    rd32(at + 24), rd32(at + 28));
+                            }
+                    }
+                }
+            }
+            unlock();
+        }
+        uint32_t area = __atomic_load_n(&control_address, __ATOMIC_ACQUIRE);
+
+        if (area && emulator) {
+            struct amithlon_ppc_control *c = (struct amithlon_ppc_control *)(void *)(amiga + area);
+            uint32_t tail = __atomic_load_n(&c->ring_tail, __ATOMIC_ACQUIRE);
+            uint32_t head = __atomic_load_n(&c->ring_head, __ATOMIC_ACQUIRE);
+
+            if (head != tail && tail == last_tail) {
+                if (++stuck == 1 && tracing)
+                    say("the ring waits (%u entries): signal 63 again\n", head - tail);
+                kick_emulator();
+            } else {
+                stuck = 0;
+            }
+            last_tail = tail;
+        }
+    }
+    return 0;
 }
 
 static void enqueue(struct task *t, uint32_t type, uint32_t block)
@@ -415,7 +527,7 @@ static const char *text_at(uint32_t a, char *out, size_t size)
     for (i = 0; buffer[i] && i < 40; ++i)
         if ((unsigned char)buffer[i] < 32 || (unsigned char)buffer[i] > 126)
             return out;
-    if (i < 2 || buffer[i])
+    if (i < 1 || buffer[i])
         return out;
     snprintf(out, size, " \"%s\"", buffer);
     return out;
@@ -431,8 +543,9 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
         uint32_t d1 = rd32(args + PPC_ARGS_REGS + 4), a0 = rd32(args + PPC_ARGS_REGS + 32),
                  a1 = rd32(args + PPC_ARGS_REGS + 36);
 
-        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s a0 %08x%s a1 %08x%s\n", t->id, rd32(args + PPC_ARGS_CODE),
-            (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), d1, text_at(d1, s1, sizeof(s1)),
+        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s d2 %08x a0 %08x%s a1 %08x%s\n", t->id,
+            rd32(args + PPC_ARGS_CODE), (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), d1,
+            text_at(d1, s1, sizeof(s1)), rd32(args + PPC_ARGS_REGS + 8),
             a0, text_at(a0, s2, sizeof(s2)), a1, text_at(a1, s3, sizeof(s3)));
     }
 
@@ -490,6 +603,15 @@ static int native(struct ppc_cpu *cpu, uint32_t number)
         return powerup_call(cpu, number - AMITHLON_POWERUP_NATIVE);
     if (number >= AMITHLON_W3DPPC_NATIVE && number < AMITHLON_W3DPPC_NATIVE + 0x1000)
         return w3dppc_call(cpu, number - AMITHLON_W3DPPC_NATIVE);
+    if (tracing) {
+        struct task *t = cpu->user;
+        uint32_t r3 = cpu->gpr[3];
+        int r = warpos_call(cpu, number);
+
+        say("task %u: WarpOS LVO %d (r3 %08x r4 %08x r5 %08x) = %08x\n", t->id, -300 - 6 * (int)number, r3,
+            cpu->gpr[4], cpu->gpr[5], cpu->gpr[3]);
+        return r;
+    }
     return warpos_call(cpu, number);
 }
 
@@ -627,12 +749,15 @@ static void serve_run(struct task *t, uint32_t block)
     t->cpu.gpr[0] = 0x57415250;     /* "WARP", as WarpOS passes it */
     t->cpu.lr = stubs;
     t->cpu.pc = offset ? rd32(code + offset + 2) : code;
-    if (verbose)
-        say("task %u: RunPPC 0x%08x, r3 %08x r4 %08x\n", t->id, t->cpu.pc, t->cpu.gpr[3], t->cpu.gpr[4]);
+    if (verbose || tracing)
+        say("task %u: RunPPC 0x%08x, flags %x, r3 %08x r4 %08x\n", t->id, t->cpu.pc, flags, t->cpu.gpr[3],
+            t->cpu.gpr[4]);
 
     if (run_until(t, STOP_RETURN))
         status = PPERR_MISCERR;
     memcpy(t->startup, old_startup, sizeof(old_startup));
+    if (tracing)
+        say("task %u: RunPPC returns r3 %08x (status %u)\n", t->id, t->cpu.gpr[3], status);
     for (int i = 0; i < 15; ++i)
         if (map[i] >= 0)
             wr32(args + PPC_ARGS_REGS + 4 * (uint32_t)i, t->cpu.gpr[map[i]]);
@@ -928,6 +1053,7 @@ static void hello(uint32_t area, pid_t pid)
     wr32(stubs + 4, 0x4e800020);
     wr32(stubs + 8, PPC_NATIVE_CALL(NATIVE_EXIT));
     wr32(stubs + 12, 0x4e800020);
+    wr32(area + offsetof(struct amithlon_ppc_control, trace), tracing ? 1 : 0);
     control_address = area;
     say("powerpc.library at 0x%08x, pool of %u KiB at 0x%08x\n", library_base, pool_size >> 10, pool);
 }
@@ -998,6 +1124,15 @@ static void message(const struct amithlon_ppc_message *m)
     unlock();
 }
 
+#ifdef PPC_HOST
+/* tests/ppc_host: the messages come from the harness through "fifo" (a pipe) */
+int ppc_daemon_main(int fifo, int trace, int jit)
+{
+    struct sigaction action;
+
+    tracing = trace;
+    use_jit = jit;
+#else
 int main(int argc, char **argv)
 {
     struct sigaction action;
@@ -1020,7 +1155,14 @@ int main(int argc, char **argv)
         /* amithlon.ppc_nojit: interpreted only */
         use_jit = !strstr(line, "amithlon.ppc_nojit");
     }
+#endif
     setvbuf(stderr, 0, _IOLBF, 0);
+    {
+        pthread_t watch;
+
+        if (pthread_create(&watch, 0, ring_watch, 0) == 0)
+            pthread_detach(watch);
+    }
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = segv;
     action.sa_flags = SA_SIGINFO | SA_NODEFER;
@@ -1028,6 +1170,7 @@ int main(int argc, char **argv)
     sigaction(SIGBUS, &action, 0);
     signal(SIGPIPE, SIG_IGN);
 
+#ifndef PPC_HOST
     mkdir("/run", 0755);
     unlink(AMITHLON_PPC_FIFO);
     if (mkfifo(AMITHLON_PPC_FIFO, 0600)) {
@@ -1041,6 +1184,7 @@ int main(int argc, char **argv)
         return 1;
     }
     say("a PowerPC 604e for the Amiga, waiting at %s\n", AMITHLON_PPC_FIFO);
+#endif
     for (;;) {
         struct amithlon_ppc_message m;
         ssize_t n = read(fifo, &m, sizeof(m));

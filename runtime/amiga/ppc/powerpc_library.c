@@ -195,15 +195,22 @@ static void serve(call_block *c)
     send(AMITHLON_PPC_REPLY, c);
 }
 
-/* Until the PPC has finished: one signal for every change of state. */
+static void trace(const char *format, ULONG a, ULONG b, ULONG c);
+
+/* Until the PPC has finished: one signal for every change of state. The
+ * state is looked at before each Wait: the program may have cleared or
+ * taken the signal between an asynchronous RunPPC and WaitForPPC (with
+ * SetSignal or a Wait of its own), and the PPC may have finished then. */
 static ULONG finish(call_block *c)
 {
     for (;;) {
-        Wait(c->mask);
         if (c->state == AMITHLON_PPC_DONE)
             return c->status;
-        if (c->state == AMITHLON_PPC_CALL68K)
+        if (c->state == AMITHLON_PPC_CALL68K) {
             serve(c);
+            continue;
+        }
+        Wait(c->mask);
     }
 }
 
@@ -355,8 +362,10 @@ static ULONG RunPPC(struct PPCArgs *args R(a0), struct PPCBase *b R(a6))
         send(AMITHLON_PPC_RUN, c);
         return PPERR_SUCCESS;
     }
+    trace("ppc68k: RunPPC by %lx, args %lx, signal %ld\n", (ULONG)me, (ULONG)args, (ULONG)s);
     send(AMITHLON_PPC_RUN, c);
     status = finish(c);
+    trace("ppc68k: RunPPC back in %lx, status %ld, r3 %lx\n", (ULONG)me, status, args->PP_Regs[0]);
     FreeVec((APTR)c);
     FreeSignal(s);
     Forbid();
@@ -381,7 +390,9 @@ static ULONG WaitForPPC(struct PPCArgs *args R(a0), struct PPCBase *b R(a6))
     }
     Remove((struct Node *)p);
     ReleaseSemaphore(&lock);
+    trace("ppc68k: WaitForPPC by %lx, args %lx\n", (ULONG)me, (ULONG)args, 0);
     status = finish(p->c);
+    trace("ppc68k: WaitForPPC back in %lx, status %ld\n", (ULONG)me, status, 0);
     FreeVec((APTR)p->c);
     FreeSignal(p->signal);
     FreeVec(p);
@@ -435,6 +446,19 @@ static void SPrintF68K(const char *format R(a0), APTR values R(a1))
         return;
     RawDoFmt((CONST_STRPTR)format, values, (void (*)(void))put_character, text);
     native.ppcn_log((ULONG)text, 0, 0);
+}
+
+/* With amithlon.ppc_trace: the library's own steps, in the serial log */
+static void trace(const char *format, ULONG a, ULONG b, ULONG c)
+{
+    ULONG values[3];
+
+    if (!control || !control->trace)
+        return;
+    values[0] = a;
+    values[1] = b;
+    values[2] = c;
+    SPrintF68K(format, values);
 }
 
 static struct Message *AllocXMsg(ULONG body R(d0), struct MsgPort *reply R(a0))
@@ -538,6 +562,7 @@ static BPTR expunge(struct PPCBase *b)
 
 static BPTR LibClose(struct PPCBase *b R(a6))
 {
+    trace("ppc68k: CloseLibrary by %lx, %ld left\n", (ULONG)FindTask(0), b->library.lib_OpenCnt - 1, 0);
     if (--b->library.lib_OpenCnt == 0 && (b->library.lib_Flags & LIBF_DELEXP))
         return expunge(b);
     return 0;

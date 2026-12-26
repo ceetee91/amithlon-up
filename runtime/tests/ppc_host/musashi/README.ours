@@ -1,0 +1,4 @@
+Musashi 4.x, Karl Stenerud's 68k emulator (MIT licence: readme.txt), as
+machine68k 0.5.3 (https://github.com/cnvogelg/machine68k) ships it for
+amitools' vamos. Unchanged; my_conf.h is ours. build.sh makes m68kops.c with
+m68kmake.

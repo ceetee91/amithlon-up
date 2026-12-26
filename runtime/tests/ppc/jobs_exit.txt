@@ -1,0 +1,5 @@
+# WarpOS programs that do not come back to the Shell: what makes the difference
+afinch_nilin     build/aminet-test/AFinchWOS : AFinchWOS <NIL: ; Echo after
+afinch_nilout    build/aminet-test/AFinchWOS : AFinchWOS >NIL: ; Echo after
+afinch_run       build/aminet-test/AFinchWOS : Run >NIL: AFinchWOS ; Wait 120 ; Echo after
+crc2_twice       build/aminet-test/crc2 build/aminet-test/words.txt : crc2 words.txt ; Echo after-1 ; crc2 words.txt ; Echo after-2

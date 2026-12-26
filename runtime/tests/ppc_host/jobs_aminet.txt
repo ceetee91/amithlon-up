@@ -1,0 +1,18 @@
+# The Aminet programs of tests/ppc/run_aminet.sh, under ppc_host (the files in build/aminet-test)
+warpos_test     ../../build/ppc/warpos_test : warpos_test
+powerup_test    ../../build/ppc/powerup_test ../../build/ppc/powerup_ppc.elf : powerup_test
+crc2            ../../build/aminet-test/crc2 ../../build/aminet-test/words.txt : crc2 words.txt
+bzip2_k         ../../build/aminet-test/bzip2 ../../build/aminet-test/words.txt : bzip2 -k words.txt ; bzip2 -t words.txt.bz2
+bzip2_c         ../../build/aminet-test/bzip2 ../../build/aminet-test/words.txt : bzip2 -c words.txt >RAM:c.bz2 ; bzip2 -t RAM:c.bz2
+ppcunarj        ../../build/aminet-test/PPCUnArj : PPCUnArj
+afinch          ../../build/aminet-test/AFinchWOS : AFinchWOS
+aflops          ../../build/aminet-test/AFlopsWOS : AFlopsWOS
+# a broken build: 44.1*1000 is folded to 44099 in its code, so it stops on any machine
+mpencode        ../../build/aminet-test/mpencode ../../build/aminet-test/sample.wav : mpencode sample.wav RAM:out.mp2
+# needs graphics and intuition: under ppc_host it stops at its EasyRequest; run it in Amithlon
+# mkd_demo        ../../build/aminet-test/MKD_ProGearSpec.wosexe : MKD_ProGearSpec.wosexe
+lha             ../../build/ppc/runelf ../../build/aminet-test/lha ../../build/aminet-test/small.lha : runelf lha v small.lha
+arc             ENV:TMPDIR=T: ../../build/ppc/runelf ../../build/aminet-test/arc.elf ../../build/aminet-test/words.txt : runelf arc.elf a RAM:t.arc words.txt ; runelf arc.elf l RAM:t.arc
+dhry            ../../build/ppc/runelf ../../build/aminet-test/dhryPPC ../../build/aminet-test/runs.txt : runelf dhryPPC <SYS:runs.txt
+siod            ../../build/ppc/runelf ../../build/aminet-test/siod.elf ../../build/aminet-test/siod.scm : runelf siod.elf
+musicin         ../../build/ppc/runelf ../../build/aminet-test/musicin.elf ../../build/aminet-test/sample.wav : runelf musicin.elf sample.wav RAM:m.mp2

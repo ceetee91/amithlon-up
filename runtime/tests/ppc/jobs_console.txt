@@ -1,0 +1,7 @@
+# the console and the exit of AFinchWOS: tests/run_parallel.py
+star_new_close   build/ppc/openstar : openstar 1006 close ; Echo after
+star_old_close   build/ppc/openstar : openstar 1005 close ; Echo after
+star_new_keep    build/ppc/openstar : openstar 1006 keep ; Echo after
+star_twice       build/ppc/openstar : openstar 1006 close ; Echo after-1 ; openstar 1006 close ; Echo after-2
+console_close    build/ppc/openstar : openstar 1006 close CONSOLE: ; Echo after
+afinch_wos       build/aminet-test/AFinchWOS : AFinchWOS ; Echo after

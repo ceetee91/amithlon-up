@@ -701,11 +701,19 @@ class Headless:
     def command(self, name, **arguments):
         return qmp(self.sock, self.reader, name, **arguments)
 
-    def wait_until(self, second):
+    def wait_until(self, second, marker=None):
+        """True as soon as a line of the serial log has `marker`."""
+        log, seen = os.path.join(self.out, 'serial.log'), 0
         while time.time() - self.start < second:
             if self.proc.poll() is not None:
                 sys.exit('QEMU exited early with status %s' % self.proc.returncode)
-            time.sleep(0.1)
+            if marker and os.path.exists(log) and os.path.getsize(log) != seen:
+                seen = os.path.getsize(log)
+                with open(log, 'rb') as f:
+                    if marker.encode() in f.read():
+                        return True
+            time.sleep(0.5)
+        return False
 
     def screenshot(self, name, quiet=False):
         path = os.path.join(self.out, name + '.png')
@@ -757,6 +765,8 @@ def main():
     p.add_argument('--display', default='sdl',
                    help='QEMU window backend. sdl captures the mouse correctly on Wayland; gtk does not')
     p.add_argument('--shots', help='headless: comma-separated seconds at which to save a screenshot')
+    p.add_argument('--until', metavar='TEXT',
+                   help='headless: stop as soon as the serial log has a line with TEXT (after a last screenshot)')
     a = p.parse_args()
     if a.disk is None:
         a.disk = INSTALLED_DISK if os.path.exists(INSTALLED_DISK) and not a.live else LIVE_DISK
@@ -768,7 +778,10 @@ def main():
         return status
     with Headless(a) as machine:
         for at in sorted(int(s) for s in a.shots.split(',')):
-            machine.wait_until(at)
+            if machine.wait_until(at, a.until):
+                machine.screenshot('screen-done')
+                print('boot: "%s" in the serial log after %d seconds' % (a.until, time.time() - machine.start))
+                break
             machine.screenshot('screen-%03d' % at)
     return 0
 

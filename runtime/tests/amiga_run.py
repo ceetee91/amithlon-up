@@ -45,7 +45,10 @@ def main():
                         'e.g. LIBS/Warp3D.library, and replaces a file that is there')
     p.add_argument('--run', action='append', default=[], metavar='LINE',
                    help='a command line to run in SYS:Test at boot')
-    p.add_argument('--seconds', type=int, default=900, help='how long the machine runs (default 900)')
+    p.add_argument('--seconds', type=int, default=900,
+                   help='how long the machine may run (default 900); with --done it stops when the commands end')
+    p.add_argument('--done', metavar='RUNDONE',
+                   help='the rundone tool (needs powerpc.library): the machine stops as soon as the commands end')
     p.add_argument('--disk', default=PRISTINE_DISK, help='the boot disk to copy (default: the original)')
     p.add_argument('boot', nargs='*', help='options for boot.py, after --')
     a = p.parse_args()
@@ -71,15 +74,22 @@ def main():
     for line in a.run:
         lines += ['Echo >>SYS:Test/out.txt "amiga_run: %s"' % line.replace('"', "'"),
                   '%s >>SYS:Test/out.txt' % line]
-    lines += ['Echo >>SYS:Test/out.txt "amiga_run: end"', 'CD SYS:', '']
+    lines += ['Echo >>SYS:Test/out.txt "amiga_run: end"', 'CD SYS:']
+    if a.done:
+        # rundone: the disk synced, then a line in the serial log that ends the run
+        lines += ['Wait 2', 'SYS:Test/rundone >>SYS:Test/out.txt']   # Wait: the file system's own delayed writes first
+    lines += ['']
     startup = os.path.join(a.out, 'User-Startup')
     with open(startup, 'w', newline='\n') as f:
         f.write('\n'.join(lines))
     xdftool(disk, 'write', startup, 'S/User-Startup')
 
+    if a.done:
+        xdftool(disk, 'write', a.done, 'Test/rundone')
+        xdftool(disk, 'protect', 'Test/rundone', 'rwed')
     shots = '%d' % a.seconds
     command = [sys.executable, os.path.join(RUNTIME, 'boot.py'), '--disk', disk, '--no-image', '--cd', 'none',
-               '--out', a.out, '--shots', shots] + a.boot
+               '--out', a.out, '--shots', shots] + (['--until', 'amithlon_run: synced'] if a.done else []) + a.boot
     print('amiga_run: ' + ' '.join(command), flush=True)
     subprocess.run(command, stdout=open(os.path.join(a.out, 'boot.log'), 'w'), stderr=subprocess.STDOUT)
 

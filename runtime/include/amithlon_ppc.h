@@ -56,7 +56,8 @@ struct amithlon_ppc_control {
     amithlon_ppc_u32 pool, pool_size;   /* memory for the daemon's own use */
     amithlon_ppc_u32 server;            /* the call block of the library's 68k process */
     amithlon_ppc_u32 cpu_mhz;           /* for GetInfo, 0 = the daemon's choice */
-    amithlon_ppc_u32 reserved[8];
+    amithlon_ppc_u32 trace;             /* written by the daemon: the library logs its own steps */
+    amithlon_ppc_u32 reserved[7];
     /* host order: Signal(task, mask) requests, daemon to ppc.elf */
     amithlon_ppc_u32 ring_head;         /* the daemon's next entry */
     amithlon_ppc_u32 ring_tail;         /* ppc.elf's next entry */

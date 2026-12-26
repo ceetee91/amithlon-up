@@ -159,8 +159,23 @@ uint32_t ppcn_send(uint32_t type, uint32_t a, uint32_t b)
 /* SPrintF68K's text, to the emulator's log. */
 uint32_t ppcn_log(uint32_t text, uint32_t b, uint32_t c)
 {
+    static const char done[] = "amithlon_run: done";
+    const char *t = (const char *)text;
+    unsigned int i;
+
     (void)b, (void)c;
-    write_log("%s", (const char *)text);
+    for (i = 0; done[i] && t[i] == done[i]; ++i)
+        ;
+    if (!done[i]) {
+        /* tests/amiga_run.py's last command: the disk written out before
+         * the run is stopped (sync, 36 on i386) */
+        long r;
+
+        __asm__ volatile("int $0x80" : "=a"(r) : "0"(36L) : "memory");
+        write_log("amithlon_run: synced\n");
+        return 0;
+    }
+    write_log("%s", t);
     return 0;
 }
 
