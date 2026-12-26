@@ -258,6 +258,36 @@ static int send(uint16_t op, const void *body, uint32_t bytes)
     return 0;
 }
 
+/* The ring for the GL client (amiga/gl/gl_client.c), which shares it. */
+void *w3dn_ring_reserve(uint16_t op, uint32_t bytes)
+{
+    return reserve(op, bytes);
+}
+
+void w3dn_ring_commit(void *header)
+{
+    commit(header);
+}
+
+/* Until the renderer has done everything sent so far; 0 then. */
+int w3dn_ring_finish(void)
+{
+    if (!client.ok)
+        return -1;
+    submit();
+    return wait_for(client.position);
+}
+
+uint32_t w3dn_ring_reply(void)
+{
+    return client.reply;
+}
+
+int w3dn_ring_ok(void)
+{
+    return client.ok;
+}
+
 ELFFUN uint32_t w3dn_version(void)
 {
     return W3DN_VERSION;

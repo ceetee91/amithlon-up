@@ -32,6 +32,7 @@
 
 #include "../include/amithlon_elf.h"
 #include "../../include/amithlon_3d_ring.h"
+#include "../../include/amithlon_gl_lib.h"
 #include "warp3d_types.h"
 
 #define VERSION 3
@@ -56,6 +57,7 @@ struct W3DBase {
     struct Library library;
     UWORD pad;
     BPTR segments;
+    struct amithlon_gl_entry gl;    /* at AMITHLON_GL_OFFSET: for the GL libraries */
 };
 static struct W3DBase *base;
 static struct SignalSemaphore lock;
@@ -161,6 +163,10 @@ static int native_ready(void)
         return 0;
     }
     native_state = 1;
+    base->gl.control = (void *)native.gln_control;
+    base->gl.agl = (void *)native.gln_agl;
+    base->gl.version = AMITHLON_GL_VERSION;
+    base->gl.magic = AMITHLON_GL_MAGIC;
     return 1;
 }
 

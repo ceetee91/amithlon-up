@@ -66,6 +66,8 @@ enum w3dn_draw_kind {
     X(w3dn_span_read)        /* (native, args: R3D_SPAN_*, x, y, n, destination) -> W3D result */ \
     X(w3dn_span_write)       /* (native, args: R3D_SPAN_*, x, y, n, values, mask, single value) -> W3D result */ \
     X(w3dn_flush)            /* (native, wait) -> W3D result */ \
-    X(w3dn_idle)             /* () -> 1 when the renderer has done everything submitted */
+    X(w3dn_idle)             /* () -> 1 when the renderer has done everything submitted */ \
+    X(gln_control)           /* the GL client (amiga/gl): include/amithlon_gl_lib.h */ \
+    X(gln_agl)
 
 #endif

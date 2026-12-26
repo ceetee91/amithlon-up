@@ -16,10 +16,19 @@ $M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -W
       -o "$OUT/Warp3D.library" library.c -lgcc
 # No PIC, no stack protector, no CET notes: the emulator's loader of 2001
 # knows plain i386 relocations only.
-$X86 -m32 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fno-pic -fno-pie -fno-stack-protector \
-     -fcf-protection=none -fno-asynchronous-unwind-tables -ffreestanding -fno-builtin -mregparm=3 \
-     -c -o "$OUT/warp3d_native.o" warp3d_native.c
-$X86LD -m elf_i386 -d -r -o "$OUT/warp3d.elf" "$OUT/warp3d_native.o"
+X86FLAGS="-m32 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fno-pic -fno-pie -fno-stack-protector \
+     -fcf-protection=none -fno-asynchronous-unwind-tables -ffreestanding -fno-builtin -mregparm=3"
+$X86 $X86FLAGS -c -o "$OUT/warp3d_native.o" warp3d_native.c
+# the GL client (amiga/gl), which shares warp3d.elf's ring
+GLOBJ=""
+for f in gl_client gl_sizes gl_encode.auto agl_dispatch.auto; do
+    $X86 $X86FLAGS -c -o "$OUT/$f.o" ../gl/$f.c
+    GLOBJ="$GLOBJ $OUT/$f.o"
+done
+$X86LD -m elf_i386 -d -r -T elf.ld -o "$OUT/warp3d.elf" "$OUT/warp3d_native.o" $GLOBJ
+if nm -u "$OUT/warp3d.elf" | grep -v ' write_log$' | grep -q .; then
+    echo "warp3d.elf needs what the emulator does not give:"; nm -u "$OUT/warp3d.elf"; exit 1
+fi
 $X86OBJCOPY --remove-section=.note.gnu.property --remove-section=.comment --remove-section=.note.GNU-stack \
      "$OUT/warp3d.elf"
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3d_test" ../../tests/warp3d/w3d_test.c -lm

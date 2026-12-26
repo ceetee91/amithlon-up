@@ -137,7 +137,8 @@ $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
 # when cross-building; mkgl.py names them).
 GL_CC ?= gcc
 gl: $(O)/gl/amithlon-gl
-GL_SOURCES := userspace/gl/amithlon_gl.c userspace/gl/render3d.c userspace/gl/render3d_serve.c
+GL_SOURCES := userspace/gl/amithlon_gl.c userspace/gl/render3d.c userspace/gl/render3d_serve.c \
+              userspace/gl/glstream.c userspace/gl/gl_decode.auto.c
 $(O)/amithlon-gl: $(GL_SOURCES) userspace/gl/render3d.h include/amithlon_fb_abi.h include/amithlon_display_abi.h \
 		include/amithlon_3d_ring.h include/amithlon_warp3d.h | $(O)
 	$(GL_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -I/usr/include/libdrm -o $@ $(GL_SOURCES) \

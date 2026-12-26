@@ -28,6 +28,8 @@
 #include "../../include/amithlon_3d_ring.h"
 #include "../../include/amithlon_warp3d.h"
 #include "render3d.h"
+#include "glstream.h"
+#include "../../include/amithlon_gl_ring.h"
 
 #define MAX_CONTEXTS 32
 #define MAX_TARGET 4096
@@ -91,6 +93,7 @@ struct render3d {
     size_t pixels_size;
     struct render3d_stats stats;
     int said_stencil_read, said_logic_op;
+    struct glstream *gl;        /* the GL libraries' contexts (glstream.c) */
 };
 
 /* ---- shaders ---------------------------------------------------------------- */
@@ -348,6 +351,9 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glDisable(GL_DITHER);
+    r->gl = glstream_new(display, r->egl);
+    if (!r->gl)
+        render3d_log("3D: no memory for the GL contexts\n");
     return r;
 fail:
     if (r->egl != EGL_NO_CONTEXT && r->egl) {
@@ -391,6 +397,8 @@ static void context_free(struct context *c)
 void render3d_reset(struct render3d *r)
 {
     struct texture *t, *next;
+
+    glstream_reset(r->gl);
 
     for (unsigned int i = 0; i < MAX_CONTEXTS; ++i)
         if (r->contexts[i].used)
@@ -492,6 +500,17 @@ static void pack_row(const struct layout *l, const uint8_t *rgba, uint8_t *to, u
         if (l->alpha >= 0)
             to[l->alpha] = rgba[3];
     }
+}
+
+unsigned int render3d_pack_rgba(uint32_t format, const uint8_t *rgba, uint8_t *to, unsigned int width)
+{
+    const struct layout *l = layout_of(format);
+
+    if (!l)
+        return 0;
+    if (rgba)
+        pack_row(l, rgba, to, width);
+    return l->bytes;
 }
 
 static void attach(struct render3d *r, struct context *c)
@@ -1324,6 +1343,16 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
         /* anything but more drawing ends a batch */
         if (header->op != R3D_DRAW && header->op != R3D_NOP && r->batch.count)
             batch_draw(r);
+        if (header->op >= R3D_GL_FIRST && header->op < R3D_GL_OPS) {
+            /* the GL libraries' commands: a failed one is skipped alone */
+            if (glstream_execute(r->gl, memory, header->op, at + sizeof(*header), header->bytes - sizeof(*header)) &&
+                r->stats.gl_failed++ < 20)
+                render3d_log("GL: command %u not done\n", (unsigned int)header->op);
+            at += header->bytes;
+            continue;
+        }
+        if (header->op != R3D_NOP && header->op != R3D_WRAP)
+            glstream_leave(r->gl);
         switch (header->op) {
         case R3D_NOP:
             break;
