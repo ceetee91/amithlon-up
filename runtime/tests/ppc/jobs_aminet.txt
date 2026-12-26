@@ -1,0 +1,9 @@
+# The Aminet set in Amithlon, with FailAt high so a return code does not end the script.
+# The quick ones are in tests/ppc_host/jobs_aminet.txt (no Amithlon); these are the ones
+# that need the real AmigaOS, or whose earlier runs stopped.
+afinch      build/aminet-test/AFinchWOS : AFinchWOS ; Echo after
+aflops      build/aminet-test/AFlopsWOS : AFlopsWOS ; Echo after
+bzip2_c     build/aminet-test/bzip2 build/aminet-test/words.txt : bzip2 -c words.txt >RAM:c.bz2 ; List RAM:c.bz2 ; bzip2 -t RAM:c.bz2
+bzip2_disk  build/aminet-test/bzip2 build/aminet-test/words.txt : bzip2 -k words.txt ; List words.txt.bz2 ; bzip2 -t words.txt.bz2
+arc         build/ppc/runelf build/aminet-test/arc.elf build/aminet-test/words.txt : SetEnv TMPDIR T: ; runelf arc.elf a T:w.arc words.txt ; runelf arc.elf l T:w.arc
+mkd_demo    build/aminet-test/MKD_ProGearSpec.wosexe : Run >NIL: MKD_ProGearSpec.wosexe ; Wait 60

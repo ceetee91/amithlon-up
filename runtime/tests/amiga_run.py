@@ -69,11 +69,14 @@ def main():
             subprocess.run([tool, disk, 'delete', target], capture_output=True)
         xdftool(disk, 'write', path, target)
         xdftool(disk, 'protect', target, 'rwed')
-    lines = ['; written by tests/amiga_run.py', 'FailAt 21', 'Stack 65536', 'CD SYS:Test',
+    # FailAt: a program's return code must not end the script (AFinchWOS returns 32, whatever
+    # its last printf gave); each one is written down instead
+    lines = ['; written by tests/amiga_run.py', 'FailAt 2000000000', 'Stack 65536', 'CD SYS:Test',
              'Echo >SYS:Test/out.txt "amiga_run: begin"']
     for line in a.run:
         lines += ['Echo >>SYS:Test/out.txt "amiga_run: %s"' % line.replace('"', "'"),
-                  '%s >>SYS:Test/out.txt' % line]
+                  '%s >>SYS:Test/out.txt' % line,
+                  'Echo >>SYS:Test/out.txt "amiga_run: return code $RC"']
     lines += ['Echo >>SYS:Test/out.txt "amiga_run: end"', 'CD SYS:']
     if a.done:
         # rundone: the disk synced, then a line in the serial log that ends the run
