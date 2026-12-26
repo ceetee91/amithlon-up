@@ -494,10 +494,21 @@ static void SetCache68K(ULONG flags R(d0), APTR start R(a0), ULONG length R(d1))
     CacheClearU();
 }
 
+static void AmithlonKernel(volatile struct amithlon_ppc_kernel *k R(a0));
+
+/* CreateTaskPPC's tags, from the 68k: amithlon-ppc starts the task as it does for the
+ * PPC's CreateTaskPPC (with no r2 to inherit); its TaskPPC, or 0. */
 static APTR CreatePPCTask(struct TagItem *tags R(a0))
 {
-    /* not yet: CreateTaskPPC from PPC code works */
-    return 0;
+    struct amithlon_ppc_kernel k;
+    int i;
+
+    k.function = AMITHLON_KERNEL_CREATETASKPPC;
+    k.args[0] = (ULONG)tags;
+    for (i = 1; i < 6; ++i)
+        k.args[i] = 0;
+    AmithlonKernel(&k);
+    return (APTR)k.result;
 }
 
 static void CausePPCInterrupt(void)

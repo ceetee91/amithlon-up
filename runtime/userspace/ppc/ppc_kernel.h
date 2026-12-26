@@ -40,6 +40,7 @@ void free_all(struct task *t, uint32_t owner, uint32_t pool);
 
 /* With the lock held. */
 void signal_task(struct task *t, uint32_t mask);
+uint32_t warpos_create_task(uint32_t tags, uint32_t r2);
 uint32_t wait_signals(struct task *t, uint32_t mask, const struct timespec *deadline);
 int alloc_signal(struct task *t, int32_t number);
 void deadline_after(struct timespec *deadline, uint32_t micros);

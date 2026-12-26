@@ -133,6 +133,12 @@ void child(u32 parent, u32 mask, u32 base)
     CALL2(base, SignalPPC, parent, mask);
 }
 
+/* A task the 68k makes with CreatePPCTask: stores "value" at "address" */
+void store(u32 address, u32 value)
+{
+    *(volatile u32 *)address = value;
+}
+
 /* CreateTaskPPC(child) named "name"; waits for its signal; the signals got */
 u32 tasks(u32 base, u32 child_code, u32 name)
 {

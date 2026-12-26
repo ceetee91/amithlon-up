@@ -35,6 +35,7 @@ struct PPCArgs {
 #define RunPPC(a) LP1(30, ULONG, RunPPC, struct PPCArgs *, a, a0, , PowerPCBase)
 #define WaitForPPC(a) LP1(36, ULONG, WaitForPPC, struct PPCArgs *, a, a0, , PowerPCBase)
 #define GetCPU() LP0(42, ULONG, GetCPU, , PowerPCBase)
+#define CreatePPCTask(t) LP1(102, APTR, CreatePPCTask, ULONG *, t, a0, , PowerPCBase)
 #define AllocVec32(s, f) LP2(54, APTR, AllocVec32, ULONG, s, d0, ULONG, f, d1, , PowerPCBase)
 #define FreeVec32(m) LP1NR(60, FreeVec32, APTR, m, a1, , PowerPCBase)
 
@@ -179,6 +180,21 @@ int main(int argc, char **argv)
     a.PP_Regs[8] = (ULONG)"warpos_test child";
     status = RunPPC(&a);
     check(status == 0 && a.PP_Regs[0] == 1, "CreateTaskPPC: the child signals, WaitPPC sees it");
+
+    {
+        /* from the 68k: a PPC task that stores a value where we look */
+        static volatile ULONG flag;
+        ULONG tags[] = {0x80100000ul, code(PPC_store), 0x80100002ul, (ULONG)"warpos_test 68k child",
+                        0x80100006ul, (ULONG)&flag, 0x80100007ul, 0x600dcafeul, 0};
+        APTR task;
+        int i;
+
+        flag = 0;
+        task = CreatePPCTask(tags);
+        for (i = 0; i < 100 && flag != 0x600dcafeul; ++i)
+            Delay(1);
+        check(task != 0 && flag == 0x600dcafeul, "CreatePPCTask from the 68k: the task runs");
+    }
 
     args_for(&a, PPC_info);
     a.PP_Regs[0] = (ULONG)PowerPCBase;

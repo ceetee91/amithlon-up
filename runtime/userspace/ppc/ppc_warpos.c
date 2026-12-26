@@ -729,6 +729,28 @@ void sys_time(uint32_t tv)
     wr32(tv + 4, (uint32_t)(now.tv_nsec / 1000));
 }
 
+/* CreateTaskPPC's tags (TASKATTR_*): a new independent task, its TaskPPC or 0. "r2" is
+ * the caller's, for TASKATTR_INHERITR2 (0 from the 68k). With the lock held. */
+uint32_t warpos_create_task(uint32_t tags, uint32_t r2)
+{
+    uint32_t code = tag_data(TASKATTR + 0, 0, tags), name = tag_data(TASKATTR + 2, 0, tags);
+    uint32_t r[11] = {0};
+    struct task *created;
+
+    if (!code || !name)
+        return 0;
+    r[2] = tag_find(TASKATTR + 19, tags) ? r2 : tag_data(TASKATTR + 5, 0, tags);
+    for (int i = 3; i <= 10; ++i)
+        r[i] = tag_data(TASKATTR + 3 + (uint32_t)i, 0, tags);
+    created = task_create(amiga_string(name), code, tag_data(TASKATTR + 4, 16384, tags), r,
+                          (int8_t)tag_data(TASKATTR + 3, 0, tags));
+    if (!created)
+        return 0;
+    created->exit_code = tag_data(TASKATTR + 1, 0, tags);
+    created->nice = (int32_t)tag_data(TASKATTR + 18, 0, tags);
+    return created->taskppc;
+}
+
 static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t number)
 {
     switch (number) {
@@ -756,24 +778,12 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
         free_vec(t, R(4));
         return 0;
     case 6: {   /* CreateTaskPPC(tags) */
-        uint32_t tags = R(4), code = tag_data(TASKATTR + 0, 0, tags), name = tag_data(TASKATTR + 2, 0, tags);
-        uint32_t r[11] = {0};
-        struct task *created;
+        uint32_t created;
 
-        if (!code || !name)
-            return 0;
-        r[2] = tag_find(TASKATTR + 19, tags) ? cpu->gpr[2] : tag_data(TASKATTR + 5, 0, tags);
-        for (int i = 3; i <= 10; ++i)
-            r[i] = tag_data(TASKATTR + 3 + (uint32_t)i, 0, tags);
         lock();
-        created = task_create(amiga_string(name), code, tag_data(TASKATTR + 4, 16384, tags), r,
-                              (int8_t)tag_data(TASKATTR + 3, 0, tags));
-        if (created) {
-            created->exit_code = tag_data(TASKATTR + 1, 0, tags);
-            created->nice = (int32_t)tag_data(TASKATTR + 18, 0, tags);
-        }
+        created = warpos_create_task(R(4), cpu->gpr[2]);
         unlock();
-        return created ? created->taskppc : 0;
+        return created;
     }
     case 7: {   /* DeleteTaskPPC(task) */
         struct task *victim;

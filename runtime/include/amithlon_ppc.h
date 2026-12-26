@@ -103,6 +103,10 @@ struct amithlon_ppc_call {
  * POWERUP_* number of amithlon_powerup.h) with the arguments, as if a PPC
  * task owned by the 68k task "task" had called it, writes the results,
  * sets "done" and signals "mask" to "task". Nothing in it waits. */
+/* Functions of struct amithlon_ppc_kernel past PowerUp's own (include/amithlon_powerup.h):
+ * powerpc.library's CreatePPCTask from the 68k, args[0] the tags of CreateTaskPPC */
+#define AMITHLON_KERNEL_CREATETASKPPC 0x1000u
+
 struct amithlon_ppc_kernel {
     amithlon_ppc_u32 function;
     amithlon_ppc_u32 args[6];
