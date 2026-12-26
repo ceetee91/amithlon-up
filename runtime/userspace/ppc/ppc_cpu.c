@@ -548,6 +548,11 @@ static uint64_t time_base(struct ppc_cpu *cpu)
     return (uint64_t)(ns * cpu->tb_hz / 1000000000u) + (uint64_t)cpu->tb_offset;
 }
 
+uint64_t ppc_time_base(struct ppc_cpu *cpu)
+{
+    return time_base(cpu);
+}
+
 uint32_t ppc_time_base_low(struct ppc_cpu *cpu)
 {
     return (uint32_t)time_base(cpu);

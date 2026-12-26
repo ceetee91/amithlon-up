@@ -11,9 +11,11 @@
  * signals, semaphores, lists and memory are those of ppc_warpos.c.
  */
 #define _GNU_SOURCE
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "../../include/amithlon_ppc.h"
 #include "../../include/amithlon_powerup.h"
 #include "ppc_daemon.h"
@@ -379,7 +381,9 @@ static uint32_t pu_delete_port(uint32_t address)
         if ((*p)->address == address) {
             struct powerup_port *gone = *p;
 
-            if (gone->users || !list_empty(address))
+            /* only ports obtained by others stay: messages still in it do not stop it
+             * (ppclibemu so; msgtestPPC deletes its reply port with the reply unread) */
+            if (gone->users)
                 return 0;
             if (gone->owner)
                 gone->owner->allocated &= ~(1u << gone->signal);
@@ -577,6 +581,213 @@ static uint32_t boopsi(struct task *t, uint32_t class_hook, uint32_t object, uin
     return function_68k(t, utility, -102, 0, regs);           /* CallHookPkt(hook a0, object a2, message a1) */
 }
 
+/* --- timer objects ------------------------------------------------------------------------
+ * The tags (ppclib/time.h), as compiled into ppclibemu's tests/timerobj.elf and its library:
+ * TAG_USER + 0x24000 + n. A CPU timer keeps time base values (16.67 MHz, as on a 66 MHz
+ * bus); a 50 Hz timer signals its task every n ticks of 20 ms, or once with AUTOREMOVE. */
+
+#define PPCTIMERTAG_ERROR        0x80024000u
+#define PPCTIMERTAG_CPU          0x80024001u
+#define PPCTIMERTAG_50HZ         0x80024002u
+#define PPCTIMERTAG_SIGNALMASK   0x80024003u
+#define PPCTIMERTAG_AUTOREMOVE   0x80024004u
+#define PPCTIMERTAG_START        0x80024011u
+#define PPCTIMERTAG_STOP         0x80024012u
+#define PPCTIMERTAG_TICKSPERSEC  0x80024013u
+#define PPCTIMERTAG_CURRENTTICKS 0x80024014u
+#define PPCTIMERTAG_DIFFTICKS    0x80024015u
+#define PPCTIMERTAG_DIFFMICRO    0x80024016u
+#define PPCTIMERTAG_DIFFSECS     0x80024017u
+#define PPCTIMERTAG_DIFFMINS     0x80024018u
+#define PPCTIMERTAG_DIFFHOURS    0x80024019u
+#define PPCTIMERTAG_DIFFDAYS     0x8002401au
+
+struct pu_timer {
+    struct pu_timer *next;
+    uint32_t address;           /* what the program holds: a block of Amiga memory */
+    uint64_t start, stop;       /* time base */
+    int fifty;                  /* a 50 Hz timer */
+    int autoremove, armed;
+    uint64_t period_ns;
+    uint32_t mask, taskppc;
+    struct timespec due;        /* CLOCK_REALTIME, as wait_on_until has it */
+};
+
+static struct pu_timer *timers;         /* with the lock */
+static pthread_cond_t timers_changed = PTHREAD_COND_INITIALIZER;
+static int timer_thread_started;
+
+static void timespec_add(struct timespec *t, uint64_t ns)
+{
+    ns += (uint64_t)t->tv_nsec;
+    t->tv_sec += (time_t)(ns / 1000000000u);
+    t->tv_nsec = (long)(ns % 1000000000u);
+}
+
+static int timespec_before(const struct timespec *a, const struct timespec *b)
+{
+    return a->tv_sec < b->tv_sec || (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec);
+}
+
+/* The 50 Hz timers' thread: signals each task when its time comes. */
+static void *pu_timer_thread(void *unused)
+{
+    (void)unused;
+    lock();
+    for (;;) {
+        struct pu_timer *next = 0;
+        struct timespec now;
+
+        clock_gettime(CLOCK_REALTIME, &now);
+        for (struct pu_timer *p = timers; p; p = p->next) {
+            if (!p->armed)
+                continue;
+            if (!timespec_before(&now, &p->due)) {
+                struct task *to = task_of_taskppc(p->taskppc);
+
+                if (to && p->mask)
+                    signal_task(to, p->mask);
+                if (p->autoremove || !to)
+                    p->armed = 0;
+                else
+                    while (!timespec_before(&now, &p->due))
+                        timespec_add(&p->due, p->period_ns);
+            }
+            if (p->armed && (!next || timespec_before(&p->due, &next->due)))
+                next = p;
+        }
+        if (next)
+            wait_on_until(&timers_changed, &next->due);
+        else
+            wait_on(&timers_changed);
+    }
+    return 0;
+}
+
+static struct pu_timer *pu_timer_of(uint32_t address)
+{
+    for (struct pu_timer *p = timers; p; p = p->next)
+        if (p->address == address)
+            return p;
+    return 0;
+}
+
+/* With the lock. */
+static void pu_timer_arm(struct pu_timer *p)
+{
+    clock_gettime(CLOCK_REALTIME, &p->due);
+    timespec_add(&p->due, p->period_ns);
+    p->armed = 1;
+    if (!timer_thread_started) {
+        pthread_t thread;
+
+        timer_thread_started = pthread_create(&thread, 0, pu_timer_thread, 0) == 0;
+        if (timer_thread_started)
+            pthread_detach(thread);
+    }
+    pthread_cond_broadcast(&timers_changed);
+}
+
+static uint32_t pu_timer_create(struct ppc_cpu *cpu, struct task *t, uint32_t tags)
+{
+    uint32_t error = tag_data(PPCTIMERTAG_ERROR, 0, tags), fifty = tag_find(PPCTIMERTAG_50HZ, tags);
+    struct pu_timer *p;
+
+    if (error)
+        wr32(error, 0);
+    if (!fifty && !tag_data(PPCTIMERTAG_CPU, 0, tags))
+        return 0;
+    p = calloc(1, sizeof(*p));
+    if (!p || !(p->address = alloc_vec(t, 16, MEMF_PUBLIC | MEMF_CLEAR, 8, 0))) {
+        free(p);
+        if (error)
+            wr32(error, 1);     /* PPCERR_MEMORY? the only failure there is */
+        return 0;
+    }
+    p->start = p->stop = ppc_time_base(cpu);
+    lock();
+    p->next = timers;
+    timers = p;
+    if (fifty) {
+        p->fifty = 1;
+        p->period_ns = (uint64_t)rd32(fifty + 4) * 20000000u;
+        p->mask = tag_data(PPCTIMERTAG_SIGNALMASK, 0, tags);
+        p->autoremove = tag_data(PPCTIMERTAG_AUTOREMOVE, 0, tags) != 0;
+        p->taskppc = t->taskppc;
+        pu_timer_arm(p);   /* as ppclibemu: it runs from now; START starts it again */
+    }
+    unlock();
+    return p->address;
+}
+
+static void pu_timer_delete(struct task *t, uint32_t address)
+{
+    struct pu_timer **link, *p = 0;
+
+    lock();
+    for (link = &timers; *link; link = &(*link)->next)
+        if ((*link)->address == address) {
+            p = *link;
+            *link = p->next;
+            break;
+        }
+    unlock();
+    if (p) {
+        free_vec(t, p->address);
+        free(p);
+    }
+}
+
+static void pu_timer_set(struct ppc_cpu *cpu, uint32_t address, uint32_t tag)
+{
+    struct pu_timer *p;
+    uint64_t now = ppc_time_base(cpu);
+
+    lock();
+    p = pu_timer_of(address);
+    if (p && tag == PPCTIMERTAG_START) {
+        p->start = now;
+        if (p->fifty)
+            pu_timer_arm(p);
+    } else if (p && tag == PPCTIMERTAG_STOP) {
+        p->stop = now;
+        if (p->fifty) {
+            p->armed = 0;
+            pthread_cond_broadcast(&timers_changed);
+        }
+    }
+    unlock();
+}
+
+static void pu_timer_get(struct ppc_cpu *cpu, uint32_t address, uint32_t tag, uint32_t out)
+{
+    struct pu_timer *p;
+    uint64_t value = 0, diff, hz = cpu->tb_hz;
+
+    lock();
+    p = pu_timer_of(address);
+    diff = p && p->stop > p->start ? p->stop - p->start : 0;
+    switch (tag) {
+    case PPCTIMERTAG_TICKSPERSEC: value = hz; break;
+    case PPCTIMERTAG_START: value = p ? p->start : 0; break;
+    case PPCTIMERTAG_STOP: value = p ? p->stop : 0; break;
+    case PPCTIMERTAG_CURRENTTICKS: value = ppc_time_base(cpu); break;
+    case PPCTIMERTAG_DIFFTICKS: value = diff; break;
+    case PPCTIMERTAG_DIFFMICRO: value = (uint64_t)((unsigned __int128)diff * 1000000u / hz); break;
+    case PPCTIMERTAG_DIFFSECS: value = diff / hz; break;
+    case PPCTIMERTAG_DIFFMINS: value = diff / hz / 60; break;
+    case PPCTIMERTAG_DIFFHOURS: value = diff / hz / 3600; break;
+    case PPCTIMERTAG_DIFFDAYS: value = diff / hz / 86400; break;
+    default:
+        unlock();
+        say("PPCGetTimerObject: a tag not known, 0x%08x\n", tag);
+        return;
+    }
+    unlock();
+    wr32(out, (uint32_t)(value >> 32));
+    wr32(out + 4, (uint32_t)value);
+}
+
 static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t number)
 {
     switch (number) {
@@ -692,7 +903,26 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         return old;
     }
     case POWERUP_PPCCreateTask:
-        return ppc_library_68k(t, -84, R(3), R(4), 0);
+        /* PPCCreateTask(object, pc, tags): with a pc, a thread of this task's object
+         * there, with its r13 (ppclibemu has it so; vbcc 0.7's threadtest uses it) */
+        if (R(4)) {
+            uint32_t block, result;
+
+            lock();
+            block = pool_alloc(12);
+            unlock();
+            if (!block)
+                return 0;
+            wr32(block, 0x54485244u);
+            wr32(block + 4, R(4));
+            wr32(block + 8, R(13));
+            result = ppc_library_68k(t, -84, R(3), R(5), block);
+            lock();
+            pool_free(block);
+            unlock();
+            return result;
+        }
+        return ppc_library_68k(t, -84, R(3), R(5), 0);
     case POWERUP_PPCDeleteTask:
         if (!R(3) || R(3) == t->taskppc)
             task_exit_self();
@@ -733,6 +963,18 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         case 0x8001f009: return 66666666;          /* CPUBUSCLOCK */
         default: return 0;
         }
+    case POWERUP_PPCCreateTimerObject:
+        return pu_timer_create(cpu, t, R(3));
+    case POWERUP_PPCDeleteTimerObject:
+        pu_timer_delete(t, R(3));
+        return 0;
+    case POWERUP_PPCSetTimerObject:
+        pu_timer_set(cpu, R(3), R(4));
+        return 0;
+    case POWERUP_PPCGetTimerObject:
+        pu_timer_get(cpu, R(3), R(4), R(5));
+        return 0;
+
     case POWERUP_PPCVersion:
         return 46;
     case POWERUP_PPCRevision:

@@ -73,6 +73,7 @@ void ppc_write32(struct ppc_cpu *cpu, uint32_t address, uint32_t value);
 double ppc_fpr(const struct ppc_cpu *cpu, int n);
 void ppc_set_fpr(struct ppc_cpu *cpu, int n, double value);
 uint32_t ppc_time_base_low(struct ppc_cpu *cpu);
+uint64_t ppc_time_base(struct ppc_cpu *cpu);
 
 /* For a SIGSEGV handler installed with SA_NODEFER, on the thread in
  * ppc_run: ends ppc_run with PPC_FAULT, pc at the instruction. Returns 0,

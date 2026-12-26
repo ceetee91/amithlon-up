@@ -110,9 +110,22 @@ uint32_t c_library(const char *name, const char *fd_library, int version, uint32
 /* --- memory --------------------------------------------------------------------- */
 
 static uint32_t AllocMem(struct regs *r, struct trap *t) { return mem_alloc(r->d[0], r->d[1]); }
-static uint32_t FreeMem(struct regs *r, struct trap *t) { mem_free(r->a[1], r->d[0]); return 0; }
+static uint32_t FreeMem(struct regs *r, struct trap *t)
+{
+    if (r->a[1] && r->a[1] < HOST_HEAP_START)
+        host_log("FreeMem(0x%08x, %u) from 0x%08x: memory the harness made, not AllocMem's\n", r->a[1], r->d[0],
+                 rd32(r->a[7]));
+    mem_free(r->a[1], r->d[0]);
+    return 0;
+}
 static uint32_t AllocVec(struct regs *r, struct trap *t) { return mem_alloc_vec(r->d[0], r->d[1]); }
-static uint32_t FreeVec(struct regs *r, struct trap *t) { mem_free_vec(r->a[1]); return 0; }
+static uint32_t FreeVec(struct regs *r, struct trap *t)
+{
+    if (r->a[1] && r->a[1] < HOST_HEAP_START)
+        host_log("FreeVec(0x%08x) from 0x%08x: memory the harness made, not AllocVec's\n", r->a[1], rd32(r->a[7]));
+    mem_free_vec(r->a[1]);
+    return 0;
+}
 static uint32_t AvailMem(struct regs *r, struct trap *t) { return mem_avail(r->d[1]); }
 
 static uint32_t TypeOfMem(struct regs *r, struct trap *t)

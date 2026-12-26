@@ -690,18 +690,23 @@ static void PPCUnLoadObject(struct ElfObject *o R(a0))
 /* --- running -------------------------------------------------------------------------- */
 
 /* The object's entry with r3-r10 and f1-f8; f1 back in *f. */
-static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
+/* Runs code of an object on the PPC: at its entry, or (a thread, from the PPC's
+ * PPCCreateTask with a pc) at "pc" with the small data base "sda". */
+static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
 {
     struct PPCArgs *args = AllocVec32(sizeof(*args), MEMF_PUBLIC | MEMF_CLEAR);
     ULONG result, i;
 
-    if (!args || !o)
+    if (!args || !pc) {
+        if (args)
+            FreeVec32(args);
         return 0;
-    args->PP_Code = (APTR)o->entry;
+    }
+    args->PP_Code = (APTR)pc;
     args->PP_Flags = PPF_LINEAR | AMITHLON_PPF_R13;
     for (i = 0; i < 8; ++i)
         args->PP_Regs[i] = arg ? arg[i] : 0;
-    args->PP_Regs[8] = o->sda_base;
+    args->PP_Regs[8] = sda;
     if (startup) {
         /* the startup message, data, length, ID: see AMITHLON_PPF_STARTUP */
         args->PP_Flags |= AMITHLON_PPF_STARTUP;
@@ -718,6 +723,11 @@ static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, doub
         *f = args->PP_FRegs[0];
     FreeVec32(args);
     return result;
+}
+
+static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
+{
+    return o ? run_at(o->entry, o->sda_base, arg, farg, f, startup) : 0;
 }
 
 static ULONG PPCRunObject(struct ElfObject *o R(a0), APTR message R(a1))
@@ -772,6 +782,14 @@ struct powerup_task {
     volatile UBYTE done;
     LONG priority;
     ULONG stack_size;
+    ULONG pc, sda;              /* where it starts: the object's entry, or a thread's */
+};
+
+/* From amithlon-ppc, in a2 of PPCCreateTask, when the PPC's PPCCreateTask has a
+ * pc: a thread of the calling task's object (as ppclibemu's struct PPCThread) */
+#define THREAD_MAGIC 0x54485244ul      /* 'THRD' */
+struct thread_start {
+    ULONG magic, pc, sda;
 };
 static struct MinList tasks;
 static struct powerup_task *starting;     /* for task_main; under create_lock */
@@ -783,23 +801,30 @@ static void task_main(void)
 
     t = starting;
     Signal(t->parent, 1ul << t->started_signal);
-    t->result = run(t->object, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
+    t->result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
+    /* PowerUp: the startup message goes back to its reply port when the task ends;
+     * that is how its creator learns of the end (ppclibemu's threadtest, msgtest) */
+    if (t->startup[0])
+        kernel(POWERUP_PPCReplyMessage, t->startup[0], 0, 0, 0, 0, 0);
     Forbid();
     t->done = 1;
     t->process = 0;
     Permit();
 }
 
-static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
+static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
+                          const struct thread_start *thread R(a2))
 {
     struct powerup_task *t;
     ULONG *error = (ULONG *)tag_data(PPCTASKTAG_ERROR, 0, tags);
     struct TagItem *list = tags, *tag;
     ULONG i;
 
+    if (thread && thread->magic != THREAD_MAGIC)
+        thread = 0;     /* a 68k caller: a2 is nothing */
     if (!o)
         o = (struct ElfObject *)tag_data(PPCTASKTAG_ELFOBJECT, 0, tags);
-    if (!o) {
+    if (!o && !thread) {
         if (error)
             *error = ERROR_NOPC;
         return 0;
@@ -811,7 +836,10 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
         return 0;
     }
     t->object = o;
-    copy_name(t->name, (const char *)tag_data(PPCTASKTAG_NAME, (ULONG)o->name, tags), sizeof(t->name));
+    t->pc = thread ? thread->pc : o->entry;
+    t->sda = thread ? thread->sda : o->sda_base;
+    copy_name(t->name, (const char *)tag_data(PPCTASKTAG_NAME, o ? (ULONG)o->name : (ULONG)"thread", tags),
+              sizeof(t->name));
     while ((tag = next_tag(&list)))
         if (tag->ti_Tag >= PPCTASKTAG_ARG1 && tag->ti_Tag < PPCTASKTAG_ARG1 + 8)
             t->arg[tag->ti_Tag - PPCTASKTAG_ARG1] = tag->ti_Data;
@@ -829,7 +857,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
         ObtainSemaphore(&lock);
         AddTail((struct List *)&tasks, (struct Node *)t);
         ReleaseSemaphore(&lock);
-        result = run(o, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
+        result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
         ObtainSemaphore(&lock);
         Remove((struct Node *)t);
         ReleaseSemaphore(&lock);

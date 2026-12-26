@@ -108,7 +108,8 @@ void mem_free(uint32_t address, uint32_t size)
     if (!address || !size)
         return;
     if (address < HOST_HEAP_START || address + need > HOST_RAM_END) {
-        host_log("FreeMem(0x%08x, %u): not our memory\n", address, size);
+        host_log("FreeMem(0x%08x, %u): not our memory (68k pc 0x%08x, returning to 0x%08x)\n", address, size,
+                 m68k_get_reg(0, M68K_REG_PPC), rd32(m68k_get_reg(0, M68K_REG_A7)));
         return;
     }
     pthread_mutex_lock(&memory_lock);

@@ -16,3 +16,10 @@ arc             ENV:TMPDIR=T: ../../build/ppc/runelf ../../build/aminet-test/arc
 dhry            ../../build/ppc/runelf ../../build/aminet-test/dhryPPC ../../build/aminet-test/runs.txt : runelf dhryPPC <SYS:runs.txt
 siod            ../../build/ppc/runelf ../../build/aminet-test/siod.elf ../../build/aminet-test/siod.scm : runelf siod.elf
 musicin         ../../build/ppc/runelf ../../build/aminet-test/musicin.elf ../../build/aminet-test/sample.wav : runelf musicin.elf sample.wav RAM:m.mp2
+# ppclibemu's tests (Aminet util/libs/ppclibemu, in build/aminet/ppclibemu/x/tests)
+pue_timer       ../../build/ppc/runelf ../../../../../build/aminet/ppclibemu/x/tests/timerobj.elf : runelf timerobj.elf
+pue_hello       ../../build/ppc/runelf ../../../../../build/aminet/ppclibemu/x/tests/hello_world.elf : runelf hello_world.elf
+pue_thread      ../../build/ppc/runelf ../../../../../build/aminet/ppclibemu/x/tests/threadtest.elf : runelf threadtest.elf
+pue_msg         ../../../../../build/aminet/ppclibemu/x/tests/msgtest ../../../../../build/aminet/ppclibemu/x/tests/msgtest.elf : msgtest
+pue_portlists   ../../../../../build/aminet/ppclibemu/x/tests/portlists ../../../../../build/aminet/ppclibemu/x/tests/portlistsPPC.elf : portlists
+pue_objattr     ../../../../../build/aminet/ppclibemu/x/tests/objattr_demo ../../../../../build/aminet/ppclibemu/x/tests/hello_world.elf : objattr_demo hello_world.elf

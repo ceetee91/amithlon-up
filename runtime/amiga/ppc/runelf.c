@@ -43,6 +43,26 @@ static ULONG call(LONG lvo, APTR a0, APTR a1)
     return r_d0;
 }
 
+/* vbcc 0.6's PowerUp startup (1998) begins with "VBCC 0.6" and takes stdin,
+ * stdout and stderr from its startup data at +4, +8, +12; later ones have no
+ * such mark and take argc, argv and the handles as below. */
+static int old_vbcc(const char *path)
+{
+    static char buffer[4096];
+    BPTR file = Open((STRPTR)path, MODE_OLDFILE);
+    LONG n, i;
+    int found = 0;
+
+    if (!file)
+        return 0;
+    n = Read(file, buffer, sizeof(buffer));
+    for (i = 0; i + 8 <= n && !found; ++i)
+        if (!memcmp(buffer + i, "VBCC 0.", 7) && buffer[i + 7] >= '0' && buffer[i + 7] <= '6')
+            found = 1;
+    Close(file);
+    return found;
+}
+
 int main(int argc, char **argv)
 {
     static char line[1024];
@@ -90,6 +110,11 @@ int main(int argc, char **argv)
         startup[4] = (ULONG)Input();
         startup[5] = (ULONG)Output();
         startup[6] = self->pr_CES ? (ULONG)self->pr_CES : (ULONG)Output();
+        if (old_vbcc(argv[1])) {
+            startup[1] = startup[4];
+            startup[2] = startup[5];
+            startup[3] = startup[6];
+        }
         struct TagItem tags[] = {
             {PPCTASKTAG_NAME, (ULONG)FilePart((STRPTR)argv[1])}, {PPCTASKTAG_ARG1, (ULONG)line},
             {PPCTASKTAG_INPUTHANDLE, (ULONG)Input()}, {PPCTASKTAG_OUTPUTHANDLE, (ULONG)Output()},

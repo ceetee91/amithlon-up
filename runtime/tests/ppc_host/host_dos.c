@@ -457,7 +457,9 @@ static int32_t host_write(struct object *o, uint32_t buffer, uint32_t length)
 
     if (o->kind == K_NIL)
         return (int32_t)length;
-    n = write(o->fd, amiga + buffer, length);
+    /* a console handle reads and writes the same window: what is written to the
+     * console's input goes to its output (vbcc 0.7's startup writes stdout to Input()) */
+    n = write(o->kind == K_CONSOLE && o->fd == stdin_fd ? stdout_fd : o->fd, amiga + buffer, length);
     if (n < 0)
         dos_set_ioerr(ERROR_DISK_FULL);
     return n < 0 ? -1 : (int32_t)n;
