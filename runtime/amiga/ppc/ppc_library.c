@@ -109,6 +109,27 @@ static void SignalPPC(APTR task, ULONG mask)
     __asm volatile("jsr -114(%%a6)" : "+r"(a0), "+r"(d0) : "r"(a6) : "d1", "a1", "fp0", "fp1", "cc", "memory");
 }
 
+/* powerpc.library's private AmithlonKernel at -120: a PowerUp kernel call */
+static void amithlon_kernel(volatile struct amithlon_ppc_kernel *k)
+{
+    register volatile struct amithlon_ppc_kernel *a0 __asm("a0") = k;
+    register struct Library *a6 __asm("a6") = PowerPCBase;
+
+    __asm volatile("jsr -120(%%a6)" : "+r"(a0) : "r"(a6) : "d0", "d1", "a1", "fp0", "fp1", "cc", "memory");
+}
+
+static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG *result2)
+{
+    struct amithlon_ppc_kernel k = {function, {a, b, c, d, e, 0}, 0, 0, 0, 0, 0};
+
+    if (!PowerPCBase)
+        return 0;
+    amithlon_kernel(&k);
+    if (result2)
+        *result2 = k.result2;
+    return k.result;
+}
+
 /* --- tags of the ppclib headers ------------------------------------------------------------ */
 
 #define PPCINFOTAG_CPU 0x8001f001ul
@@ -1145,6 +1166,153 @@ static BPTR LibExpunge(struct PPCLibBase *b R(a6))
     return expunge(b);
 }
 
+/* --- ports and messages, on the 68k side ------------------------------------------------- */
+
+/* The ports are amithlon-ppc's, shared with the PPC side; a port made
+ * here belongs to the calling task, which gets a signal of its own for
+ * it. The structures: include/amithlon_ppc.h (AMITHLON_PU_*). */
+
+static APTR PPCCreatePort(struct TagItem *tags R(a0))
+{
+    BYTE s = AllocSignal(-1);
+    ULONG port;
+
+    if (s < 0) {
+        ULONG *error = (ULONG *)tag_data(0x80024001ul, 0, tags);
+
+        if (error)
+            *error = 2;     /* PPCPORTERROR_SIGNAL */
+        return 0;
+    }
+    port = kernel(POWERUP_PPCCreatePort, (ULONG)tags, (ULONG)s, 0, 0, 0, 0);
+    if (!port)
+        FreeSignal(s);
+    return (APTR)port;
+}
+
+static ULONG PPCDeletePort(APTR port R(a0))
+{
+    ULONG signal, owner;
+
+    if (!port)
+        return 0;
+    owner = *(volatile ULONG *)((UBYTE *)port + AMITHLON_PU_PORT_OWNER68K);
+    signal = *(volatile ULONG *)((UBYTE *)port + AMITHLON_PU_PORT_SIGNAL);
+    if (!kernel(POWERUP_PPCDeletePort, (ULONG)port, 0, 0, 0, 0, 0))
+        return 0;
+    if (owner == (ULONG)FindTask(0))
+        FreeSignal((BYTE)signal);
+    return 1;
+}
+
+static APTR PPCObtainPort(struct TagItem *tags R(a0))
+{
+    return (APTR)kernel(POWERUP_PPCObtainPort, (ULONG)tags, 0, 0, 0, 0, 0);
+}
+
+static ULONG PPCReleasePort(APTR port R(a0))
+{
+    return kernel(POWERUP_PPCReleasePort, (ULONG)port, 0, 0, 0, 0, 0);
+}
+
+static APTR PPCCreateMessage(APTR reply_port R(a0), ULONG length R(d0))
+{
+    return (APTR)kernel(POWERUP_PPCCreateMessage, (ULONG)reply_port, length, 0, 0, 0, 0);
+}
+
+static void PPCDeleteMessage(APTR message R(a0))
+{
+    kernel(POWERUP_PPCDeleteMessage, (ULONG)message, 0, 0, 0, 0, 0);
+}
+
+static ULONG PPCGetMessageAttr(APTR message R(a0), ULONG attribute R(d0))
+{
+    return kernel(POWERUP_PPCGetMessageAttr, (ULONG)message, attribute, 0, 0, 0, 0);
+}
+
+static APTR PPCGetMessage(APTR port R(a0))
+{
+    return (APTR)kernel(POWERUP_PPCGetMessage, (ULONG)port, 0, 0, 0, 0, 0);
+}
+
+static ULONG PPCReplyMessage(APTR message R(a0))
+{
+    return kernel(POWERUP_PPCReplyMessage, (ULONG)message, 0, 0, 0, 0, 0);
+}
+
+static ULONG PPCSendMessage(APTR port R(a0), APTR message R(a1), APTR data R(a2), ULONG length R(d0),
+                            ULONG id R(d1))
+{
+    return kernel(POWERUP_PPCSendMessage, (ULONG)port, (ULONG)message, (ULONG)data, length, id, 0);
+}
+
+static int port_empty(APTR port)
+{
+    struct List *list = port;
+
+    return ((volatile struct Node *)list->lh_Head)->ln_Succ == 0;
+}
+
+/* Until there is a message; it stays in the port. Only the owner waits. */
+static APTR PPCWaitPort(APTR port R(a0))
+{
+    ULONG signal;
+
+    if (!port)
+        return 0;
+    signal = *(volatile ULONG *)((UBYTE *)port + AMITHLON_PU_PORT_SIGNAL);
+    while (port_empty(port))
+        Wait(1ul << signal);
+    return ((struct List *)port)->lh_Head;
+}
+
+static APTR PPCCreatePortList(APTR *ports R(a0), ULONG signals R(d0))
+{
+    return (APTR)kernel(POWERUP_PPCCreatePortList, (ULONG)ports, signals, 0, 0, 0, 0);
+}
+
+static void PPCDeletePortList(APTR list R(a0))
+{
+    kernel(POWERUP_PPCDeletePortList, (ULONG)list, 0, 0, 0, 0, 0);
+}
+
+static ULONG PPCAddPortList(APTR list R(a0), APTR port R(a1))
+{
+    return kernel(POWERUP_PPCAddPortList, (ULONG)list, (ULONG)port, 0, 0, 0, 0);
+}
+
+static void PPCRemPortList(APTR list R(a0), APTR port R(a1))
+{
+    kernel(POWERUP_PPCRemPortList, (ULONG)list, (ULONG)port, 0, 0, 0, 0);
+}
+
+/* A port of the list with a message, or 0 when one of the extended
+ * signals came (PPCGetPortListAttr's RECEIVEDSIGNALS says which). */
+static APTR PPCWaitPortList(ULONG *list R(a0))
+{
+    for (;;) {
+        ULONG mask, port = kernel(POWERUP_PPCWaitPortList, (ULONG)list, 0, 0, 0, 0, &mask), got;
+
+        if (port)
+            return (APTR)port;
+        got = Wait(mask | list[32]);
+        if (got & list[32]) {
+            list[31] = got & list[32];
+            return 0;
+        }
+    }
+}
+
+static ULONG PPCGetPortListAttr(APTR list R(a0), ULONG attribute R(d0))
+{
+    return kernel(POWERUP_PPCGetPortListAttr, (ULONG)list, attribute, 0, 0, 0, 0);
+}
+
+static void PPCSetPortListAttr(APTR list R(a0), ULONG attribute R(d0), ULONG value R(d1))
+{
+    kernel(POWERUP_PPCSetPortListAttr, (ULONG)list, attribute, value, 0, 0, 0);
+}
+
 static const APTR functions[] = {
     LibOpen, LibClose, LibExpunge, LibNull,
     PPCLoadObject,          /*  -30 */
@@ -1187,29 +1355,29 @@ static const APTR functions[] = {
     PPCFreePooled,          /* -252 */
     PPCAllocVecPooled,      /* -258 */
     PPCFreeVecPooled,       /* -264 */
-    LibNull,                /* -270 PPCCreatePort: on the 68k side, not yet */
-    LibNull,                /* -276 PPCDeletePort */
-    LibNull,                /* -282 PPCObtainPort */
-    LibNull,                /* -288 PPCReleasePort */
-    LibNull,                /* -294 PPCCreateMessage */
-    LibNull,                /* -300 PPCDeleteMessage */
-    LibNull,                /* -306 PPCGetMessageAttr */
-    LibNull,                /* -312 PPCGetMessage */
+    PPCCreatePort,          /* -270 */
+    PPCDeletePort,          /* -276 */
+    PPCObtainPort,          /* -282 */
+    PPCReleasePort,         /* -288 */
+    PPCCreateMessage,       /* -294 */
+    PPCDeleteMessage,       /* -300 */
+    PPCGetMessageAttr,      /* -306 */
+    PPCGetMessage,          /* -312 */
     LibNull,                /* -318 private8 */
-    LibNull,                /* -324 PPCReplyMessage */
-    LibNull,                /* -330 PPCSendMessage */
-    LibNull,                /* -336 PPCWaitPort */
+    PPCReplyMessage,        /* -324 */
+    PPCSendMessage,         /* -330 */
+    PPCWaitPort,            /* -336 */
     PPCCacheClearE,         /* -342 */
     PPCCacheClearE,         /* -348 PPCCacheInvalidE */
     LibNull,                /* -354 private9 */
     LibNull,                /* -360 private10 */
-    LibNull,                /* -366 PPCCreatePortList */
-    LibNull,                /* -372 PPCDeletePortList */
-    LibNull,                /* -378 PPCAddPortList */
-    LibNull,                /* -384 PPCRemPortList */
-    LibNull,                /* -390 PPCWaitPortList */
-    LibNull,                /* -396 PPCGetPortListAttr */
-    LibNull,                /* -402 PPCSetPortListAttr */
+    PPCCreatePortList,      /* -366 */
+    PPCDeletePortList,      /* -372 */
+    PPCAddPortList,         /* -378 */
+    PPCRemPortList,         /* -384 */
+    PPCWaitPortList,        /* -390 */
+    PPCGetPortListAttr,     /* -396 */
+    PPCSetPortListAttr,     /* -402 */
     PPCLoadObjectTagList,   /* -408 */
     PPCSetAttrs,            /* -414 */
     LibNull,                /* -420 private11 */

@@ -28,6 +28,16 @@ unsigned long PPCWait(unsigned long signals);
 void PPCSignal(void *task, unsigned long signals);
 unsigned long PPCReadLong(void *address);
 unsigned long PPCGetAttr(unsigned long tag);
+void *PPCObtainPort(void *tags);
+unsigned long PPCReleasePort(void *port);
+void *PPCCreatePort(void *tags);
+unsigned long PPCDeletePort(void *port);
+void *PPCCreateMessage(void *reply_port, unsigned long length);
+void PPCDeleteMessage(void *message);
+unsigned long PPCSendMessage(void *port, void *message, void *data, unsigned long length, unsigned long id);
+void *PPCWaitPort(void *port);
+void *PPCGetMessage(void *port);
+unsigned long PPCGetMessageAttr(void *message, unsigned long attribute);
 unsigned long strlen(const char *s);
 int strcmp(const char *a, const char *b);
 
@@ -35,7 +45,11 @@ int strcmp(const char *a, const char *b);
 #define MEMF_CLEAR 0x10000ul
 #define SIGBREAKF_CTRL_D (1ul << 13)
 #define SIGBREAKF_CTRL_F (1ul << 15)
+#define SIGBREAKF_CTRL_C (1ul << 12)
+#define SIGBREAKF_CTRL_E (1ul << 14)
 #define PPCINFOTAG_CPU 0x8001f001ul
+#define PPCPORTTAG_NAME 0x80024000ul
+#define PPCMSGTAG_MSGTYPE 0x80025003ul
 
 static int counter = 5;
 static char buffer[64];
@@ -112,6 +126,29 @@ unsigned long _start(unsigned long what, unsigned long x, unsigned long y, doubl
     case 7:
         common_thing = (int)x;
         return (unsigned long)common_thing + PPCGetAttr(PPCINFOTAG_CPU);
+    case 8: {
+        /* to the 68k's port named x, and its reply back; then signal y */
+        unsigned long tags[] = {PPCPORTTAG_NAME, x, 0, 0};
+        void *port = PPCObtainPort(tags), *reply, *m, *r;
+        unsigned long ok = 0;
+
+        if (port) {
+            reply = PPCCreatePort(0);
+            m = reply ? PPCCreateMessage(reply, 0) : 0;
+            if (m && PPCSendMessage(port, m, (void *)0xfeedf00dul, 4, 0x1234)) {
+                PPCWaitPort(reply);
+                r = PPCGetMessage(reply);
+                ok = r == m && PPCGetMessageAttr(r, PPCMSGTAG_MSGTYPE) == 1;
+            }
+            if (m)
+                PPCDeleteMessage(m);
+            if (reply)
+                PPCDeletePort(reply);
+            PPCReleasePort(port);
+        }
+        PPCSignal((void *)y, ok ? SIGBREAKF_CTRL_E : SIGBREAKF_CTRL_C);
+        return ok;
+    }
     }
     return 0xdead;
 }

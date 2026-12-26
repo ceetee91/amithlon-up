@@ -488,6 +488,26 @@ static void AmithlonSignalPPC(APTR task R(a0), ULONG mask R(d0))
         native.ppcn_send(AMITHLON_PPC_SIGNAL, (ULONG)task, mask);
 }
 
+/* Private, at -120, for ppc.library: a PowerUp kernel call (its ports)
+ * that amithlon-ppc carries out at once (include/amithlon_ppc.h). */
+static void AmithlonKernel(volatile struct amithlon_ppc_kernel *k R(a0))
+{
+    BYTE s;
+
+    k->result = 0;
+    k->result2 = 0;
+    if (!ready() || (s = AllocSignal(-1)) < 0)
+        return;
+    SetSignal(0, 1ul << s);
+    k->task = (ULONG)FindTask(0);
+    k->mask = 1ul << s;
+    k->done = 0;
+    native.ppcn_send(AMITHLON_PPC_KERNEL, (ULONG)k, 0);
+    while (!k->done)
+        Wait(1ul << s);
+    FreeSignal(s);
+}
+
 /* --- the library ------------------------------------------------------------------------ */
 
 static struct Library *LibOpen(struct PPCBase *b R(a6))
@@ -565,8 +585,9 @@ static const APTR functions[] = {
     CreatePPCTask,      /* -102 */
     CausePPCInterrupt,  /* -108 */
     AmithlonSignalPPC,  /* -114, private */
-    LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull,
-    NULL10, NULL10,     /* -120 to -294 */
+    AmithlonKernel,     /* -120, private */
+    LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull,
+    NULL10, NULL10,     /* -126 to -294 */
     P10(0), P10(10), P10(20), P10(30), P10(40), P10(50), P10(60), P10(70), P10(80),
     P(90), P(91), P(92), P(93), P(94), P(95), P(96), P(97), P(98),     /* -300 to -888 */
     (APTR)-1,

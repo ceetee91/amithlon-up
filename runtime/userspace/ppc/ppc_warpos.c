@@ -949,7 +949,8 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
     case 34:    /* Signal68K(task, signals) */
         signal_68k(R(4), R(5));
         return 0;
-    case 35:    /* SetCache(flags, start, length): one memory, no caches to keep */
+    case 35:    /* SetCache(flags, start, length): one memory, only the JIT's code to forget */
+        ppc_jit_flush();
         return 0;
     case 36: {  /* SetExcHandler(tags): exceptions are not delivered */
         uint32_t lock_handle;

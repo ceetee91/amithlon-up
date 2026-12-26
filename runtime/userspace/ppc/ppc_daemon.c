@@ -35,6 +35,7 @@
 #include <unistd.h>
 #include "../../include/amithlon_ppc.h"
 #include "../../include/amithlon_powerup.h"
+#include "../../include/amithlon_w3dppc.h"
 #include "ppc_daemon.h"
 
 #define SPACE (1ull << 32)
@@ -380,10 +381,18 @@ static void serve_until_reply(struct task *t, uint32_t block)
     }
 }
 
+int tracing;
+static int use_jit = 1;
+
 uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint32_t b)
 {
     uint32_t block, result, before;
     int server = 0;
+
+    if (tracing && kind == AMITHLON_PPC_RUN68K)
+        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x a0 %08x a1 %08x\n", t->id, rd32(args + PPC_ARGS_CODE),
+            (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), rd32(args + PPC_ARGS_REGS + 4),
+            rd32(args + PPC_ARGS_REGS + 32), rd32(args + PPC_ARGS_REGS + 36));
 
     lock();
     if (t->block) {
@@ -415,6 +424,8 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
     serve_until_reply(t, block);
     t->waiting = before;
     result = rd32(block + offsetof(struct amithlon_ppc_call, result));
+    if (tracing && kind == AMITHLON_PPC_RUN68K)
+        say("task %u: 68k returns d0 %08x\n", t->id, rd32(args + PPC_ARGS_REGS));
     if (server) {
         server_busy = 0;
         pthread_cond_broadcast(&server_free);
@@ -435,6 +446,8 @@ static int native(struct ppc_cpu *cpu, uint32_t number)
         return STOP_EXIT;
     if (number >= AMITHLON_POWERUP_NATIVE && number <= AMITHLON_POWERUP_UNKNOWN)
         return powerup_call(cpu, number - AMITHLON_POWERUP_NATIVE);
+    if (number >= AMITHLON_W3DPPC_NATIVE && number < AMITHLON_W3DPPC_NATIVE + 0x1000)
+        return w3dppc_call(cpu, number - AMITHLON_W3DPPC_NATIVE);
     return warpos_call(cpu, number);
 }
 
@@ -712,6 +725,10 @@ static struct task *task_new(const char *name, uint32_t stack_size, int priority
     ppc_reset(&t->cpu, amiga, SPACE);
     t->cpu.native = native;
     t->cpu.user = t;
+#ifdef PPC_JIT
+    if (use_jit && ppc_jit_enable(&t->cpu))
+        say("no JIT for task %u: interpreted\n", t->id);
+#endif
     warpos_init_taskppc(t, name);
     return t;
 }
@@ -889,6 +906,8 @@ static void message(const struct amithlon_ppc_message *m)
                        rd32(m->a + offsetof(struct amithlon_ppc_call, mask)));
             return;
         }
+        /* the 68k may have loaded the code it runs: no old translations */
+        ppc_jit_flush();
         enqueue(t, AMITHLON_PPC_RUN, m->a);
         break;
     case AMITHLON_PPC_REPLY:
@@ -920,6 +939,10 @@ static void message(const struct amithlon_ppc_message *m)
         if (control_address)
             warpos_put_from_68k(m->a, m->b);
         break;
+    case AMITHLON_PPC_KERNEL:
+        if (control_address)
+            powerup_from_68k(m->a);
+        break;
     default:
         say("unknown message %u\n", m->type);
         break;
@@ -935,6 +958,20 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "-v"))
             verbose = 1;
+    {
+        /* amithlon.ppc_trace on the kernel's command line: every 68k call */
+        char line[1024] = "";
+        FILE *cmdline = fopen("/proc/cmdline", "r");
+
+        if (cmdline) {
+            if (!fgets(line, sizeof(line), cmdline))
+                line[0] = 0;
+            fclose(cmdline);
+        }
+        tracing = strstr(line, "amithlon.ppc_trace") != 0;
+        /* amithlon.ppc_nojit: interpreted only */
+        use_jit = !strstr(line, "amithlon.ppc_nojit");
+    }
     setvbuf(stderr, 0, _IOLBF, 0);
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = segv;

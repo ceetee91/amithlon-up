@@ -35,6 +35,7 @@ enum amithlon_ppc_message_type {
     AMITHLON_PPC_BYE = 4,       /* the Amiga resets or the library goes */
     AMITHLON_PPC_SIGNAL = 5,    /* a = TaskPPC, b = signals (from the 68k) */
     AMITHLON_PPC_PUTMSG = 6,    /* a = MsgPortPPC, b = message (PutXMsg) */
+    AMITHLON_PPC_KERNEL = 7,    /* a = struct amithlon_ppc_kernel: a PowerUp call from the 68k */
 };
 
 struct amithlon_ppc_message {
@@ -94,6 +95,30 @@ struct amithlon_ppc_call {
     amithlon_ppc_u32 ppc_task;  /* the TaskPPC that runs it (the daemon's) */
     amithlon_ppc_u32 reserved[5];
 };
+
+/* --- a PowerUp kernel call from the 68k (ppc.library's ports) ------------- */
+
+/* Big-endian, in Amiga memory. The daemon carries out "function" (a
+ * POWERUP_* number of amithlon_powerup.h) with the arguments, as if a PPC
+ * task owned by the 68k task "task" had called it, writes the results,
+ * sets "done" and signals "mask" to "task". Nothing in it waits. */
+struct amithlon_ppc_kernel {
+    amithlon_ppc_u32 function;
+    amithlon_ppc_u32 args[6];
+    amithlon_ppc_u32 result, result2;
+    amithlon_ppc_u32 task, mask;
+    amithlon_ppc_u32 done;
+};
+
+/* A PowerUp port in the pool: a List of messages at 0, the name at 16,
+ * the 68k task that owns it at 80 (0 for a PPC task's) and the number of
+ * the signal it gets at 84. Messages: a Node, then the reply port 16,
+ * data 20, length 24, id 28, type 32 (0 normal, 1 reply). */
+#define AMITHLON_PU_PORT_NAME 16
+#define AMITHLON_PU_PORT_OWNER68K 80
+#define AMITHLON_PU_PORT_SIGNAL 84
+#define AMITHLON_PU_PORT_SIZE 88
+#define AMITHLON_PU_MSG_SIZE 40
 
 /* --- WarpOS's PPCArgs (powerpc/powerpc.h) ---------------------------------- */
 

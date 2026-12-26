@@ -47,10 +47,25 @@ struct ppc_cpu {
     void *user;
 
     uint64_t instructions;      /* executed, in all */
+    void *jit;                  /* the JIT's blocks (ppc_jit_enable), or 0: interpreted */
 };
 
 void ppc_reset(struct ppc_cpu *cpu, uint8_t *base, uint64_t size);
 enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit);
+
+/* The JIT (ppc_jit.c, x86-64 only; PPC_NO_JIT leaves it out). After
+ * ppc_reset: ppc_jit_enable makes ppc_run translate code for this CPU.
+ * ppc_jit_flush drops every CPU's translations: call it when PPC code may
+ * have changed (icbi does). */
+#if defined(__x86_64__) && !defined(PPC_NO_JIT)
+#define PPC_JIT 1
+#endif
+int ppc_jit_enable(struct ppc_cpu *cpu);
+void ppc_jit_flush(void);
+/* For the JIT: one instruction i at pc, as the interpreter does it. */
+int ppc_step(struct ppc_cpu *cpu, uint32_t i, uint32_t pc);
+int ppc_jit_run(struct ppc_cpu *cpu, uint64_t *done, uint64_t limit);
+int ppc_jit_depth(struct ppc_cpu *cpu, int set);
 
 /* For the handlers: the guest's memory, big-endian. */
 uint32_t ppc_read32(struct ppc_cpu *cpu, uint32_t address);

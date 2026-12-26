@@ -2,7 +2,7 @@
 /* runelf: starts a PowerUp program from the Shell, the way SAS/C's runelf
  * and PPCLoad do. It loads the ELF object with ppc.library, runs it as a
  * PPC task that this process waits for, with the rest of the command line
- * in ARG1 (r3), and returns the task's result.
+ * in ARG1 (r3) and in GetArgStr(), and returns the task's result.
  *
  *     runelf PROGRAM [ARGUMENTS...]
  */
@@ -67,7 +67,20 @@ int main(int argc, char **argv)
             {PPCTASKTAG_ERROR, (ULONG)&error}, {PPCTASKTAG_WAITFINISH, TRUE}, {TAG_DONE, 0},
         };
 
+        /* PowerUp C startups read GetArgStr and the program name: the
+         * program's own while it runs, in this process (its mirror) */
+        static char arguments[1026];
+        static char old_name[256];
+        STRPTR old_arguments;
+
+        strncpy(arguments, line, sizeof(arguments) - 2);
+        strcat(arguments, "\n");
+        GetProgramName((STRPTR)old_name, sizeof(old_name));
+        SetProgramName((STRPTR)FilePart((STRPTR)argv[1]));
+        old_arguments = SetArgStr((STRPTR)arguments);
         result = call(-84, object, tags);       /* PPCCreateTask */
+        SetArgStr(old_arguments);
+        SetProgramName((STRPTR)old_name);
     }
     call(-36, object, 0);                       /* PPCUnLoadObject */
     CloseLibrary(PPCLibBase);

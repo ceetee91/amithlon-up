@@ -132,7 +132,13 @@ void warpos_put_from_68k(uint32_t port, uint32_t message);
 
 /* ppc_powerup.c */
 int powerup_call(struct ppc_cpu *cpu, uint32_t number);
+/* A PowerUp call from ppc.library on the 68k (AMITHLON_PPC_KERNEL); lock held */
+void powerup_from_68k(uint32_t request);
+/* Warp3DPPC.library function "index" (ppc_w3dppc.c) */
+int w3dppc_call(struct ppc_cpu *cpu, uint32_t index);
 
+/* amithlon.ppc_trace: say every 68k call */
+extern int tracing;
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 #endif

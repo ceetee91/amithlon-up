@@ -15,6 +15,8 @@
 /* ---- memory ---------------------------------------------------------------------- */
 
 static __thread jmp_buf *fault_exit;
+/* set while JIT code runs: it keeps cpu->pc at the instruction that may fault */
+__thread int in_jit;
 
 static inline uint8_t *at(struct ppc_cpu *cpu, uint32_t address, uint32_t bytes)
 {
@@ -669,569 +671,605 @@ int ppc_fault_now(void)
     longjmp(*fault_exit, 1);
 }
 
+/* One instruction i at pc. Returns 0 with cpu->pc at the next one, or why
+ * it stopped: pc at the instruction, after it for native calls and sc. */
+static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint32_t i, uint32_t pc)
+{
+    uint32_t next = pc + 4;
+    uint32_t *g = cpu->gpr;
+
+    switch (i >> 26) {
+    case 1:     /* the native call */
+        cpu->pc = next;
+        if (cpu->native) {
+            int r = cpu->native(cpu, i & 0x03ffffffu);
+
+            if (r) {
+                cpu->stop_value = r;
+                return PPC_NATIVE;
+            }
+        }
+        return 0;    /* pc is set */
+    case 3:     /* twi */
+        if (trap((uint32_t)D(i), g[A(i)], (uint32_t)SIMM(i))) {
+            return PPC_TRAP;
+        }
+        break;
+    case 7: {   /* mulli */
+        g[D(i)] = (uint32_t)((int32_t)g[A(i)] * SIMM(i));
+        break;
+    }
+    case 8: {   /* subfic */
+        g[D(i)] = add3(cpu, ~g[A(i)], (uint32_t)SIMM(i), 1, 1, 0);
+        break;
+    }
+    case 10: {  /* cmpli */
+        uint32_t a = g[A(i)], b = UIMM(i);
+
+        set_cr_field(cpu, D(i) >> 2, (a < b ? CR_LT : a > b ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
+        break;
+    }
+    case 11: {  /* cmpi */
+        int32_t a = (int32_t)g[A(i)], b = SIMM(i);
+
+        set_cr_field(cpu, D(i) >> 2, (a < b ? CR_LT : a > b ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
+        break;
+    }
+    case 12:    /* addic */
+    case 13:    /* addic. */
+        g[D(i)] = add3(cpu, g[A(i)], (uint32_t)SIMM(i), 0, 1, 0);
+        if ((i >> 26) == 13)
+            record(cpu, g[D(i)]);
+        break;
+    case 14:    /* addi */
+        g[D(i)] = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
+        break;
+    case 15:    /* addis */
+        g[D(i)] = (A(i) ? g[A(i)] : 0) + (UIMM(i) << 16);
+        break;
+    case 16: {  /* bc */
+        uint32_t target = (uint32_t)(int32_t)(int16_t)(i & 0xfffc);
+
+        if (!(i & 2))
+            target += pc;
+        if (i & 1)
+            cpu->lr = next;
+        if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 1))
+            next = target;
+        break;
+    }
+    case 17:    /* sc */
+        cpu->pc = next;
+        if (cpu->syscall) {
+            int r = cpu->syscall(cpu);
+
+            if (r) {
+                cpu->stop_value = r;
+                return PPC_SYSCALL;
+            }
+        }
+        return 0;    /* pc is set */
+    case 18: {  /* b */
+        uint32_t target = (uint32_t)((int32_t)(i << 6) >> 6) & ~3u;
+
+        if (!(i & 2))
+            target += pc;
+        if (i & 1)
+            cpu->lr = next;
+        next = target;
+        break;
+    }
+    case 19:
+        switch ((i >> 1) & 0x3ff) {
+        case 0:     /* mcrf */
+            set_cr_field(cpu, D(i) >> 2, get_cr_field(cpu, A(i) >> 2));
+            break;
+        case 16: {  /* bclr */
+            uint32_t target = cpu->lr & ~3u;
+
+            if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 1))
+                next = target;
+            if (i & 1)
+                cpu->lr = pc + 4;
+            break;
+        }
+        case 528: { /* bcctr */
+            uint32_t target = cpu->ctr & ~3u;
+
+            if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 0))
+                next = target;
+            if (i & 1)
+                cpu->lr = pc + 4;
+            break;
+        }
+        case 33: set_cr_bit(cpu, D(i), !(cr_bit(cpu, A(i)) | cr_bit(cpu, B(i)))); break;     /* crnor */
+        case 129: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) & !cr_bit(cpu, B(i))); break;     /* crandc */
+        case 193: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) ^ cr_bit(cpu, B(i))); break;      /* crxor */
+        case 225: set_cr_bit(cpu, D(i), !(cr_bit(cpu, A(i)) & cr_bit(cpu, B(i)))); break;   /* crnand */
+        case 257: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) & cr_bit(cpu, B(i))); break;      /* crand */
+        case 289: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) == cr_bit(cpu, B(i))); break;     /* creqv */
+        case 417: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) | !cr_bit(cpu, B(i))); break;     /* crorc */
+        case 449: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) | cr_bit(cpu, B(i))); break;      /* cror */
+        case 150: break;    /* isync */
+        case 50:            /* rfi */
+            cpu->msr = cpu->srr1;
+            next = cpu->srr0 & ~3u;
+            break;
+        default:
+            return PPC_ILLEGAL;
+        }
+        break;
+    case 20: {  /* rlwimi */
+        uint32_t m = mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
+        uint32_t r = rotl(g[D(i)], B(i));
+
+        g[A(i)] = (r & m) | (g[A(i)] & ~m);
+        if (RC(i))
+            record(cpu, g[A(i)]);
+        break;
+    }
+    case 21: {  /* rlwinm */
+        g[A(i)] = rotl(g[D(i)], B(i)) & mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
+        if (RC(i))
+            record(cpu, g[A(i)]);
+        break;
+    }
+    case 23: {  /* rlwnm */
+        g[A(i)] = rotl(g[D(i)], (int)(g[B(i)] & 31)) & mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
+        if (RC(i))
+            record(cpu, g[A(i)]);
+        break;
+    }
+    case 24: g[A(i)] = g[D(i)] | UIMM(i); break;            /* ori */
+    case 25: g[A(i)] = g[D(i)] | UIMM(i) << 16; break;      /* oris */
+    case 26: g[A(i)] = g[D(i)] ^ UIMM(i); break;            /* xori */
+    case 27: g[A(i)] = g[D(i)] ^ UIMM(i) << 16; break;      /* xoris */
+    case 28: g[A(i)] = g[D(i)] & UIMM(i); record(cpu, g[A(i)]); break;          /* andi. */
+    case 29: g[A(i)] = g[D(i)] & UIMM(i) << 16; record(cpu, g[A(i)]); break;    /* andis. */
+
+    case 31: {
+        uint32_t xo = (i >> 1) & 0x3ff, xo9 = xo & 0x1ff;
+        int oe = (int)((i >> 10) & 1), d = D(i), a = A(i), b = B(i);
+        uint32_t ra = g[a], rb = g[b], ea_x = (a ? ra : 0) + rb;
+        int arithmetic = 1;
+
+        switch (xo9) {
+        case 266: g[d] = add3(cpu, ra, rb, 0, 0, oe); break;                       /* add */
+        case 10: g[d] = add3(cpu, ra, rb, 0, 1, oe); break;                        /* addc */
+        case 138: g[d] = add3(cpu, ra, rb, cpu->xer >> 29 & 1, 1, oe); break;      /* adde */
+        case 234: g[d] = add3(cpu, ra, 0xffffffffu, cpu->xer >> 29 & 1, 1, oe); break; /* addme */
+        case 202: g[d] = add3(cpu, ra, 0, cpu->xer >> 29 & 1, 1, oe); break;       /* addze */
+        case 40: g[d] = add3(cpu, ~ra, rb, 1, 0, oe); break;                       /* subf */
+        case 8: g[d] = add3(cpu, ~ra, rb, 1, 1, oe); break;                        /* subfc */
+        case 136: g[d] = add3(cpu, ~ra, rb, cpu->xer >> 29 & 1, 1, oe); break;     /* subfe */
+        case 232: g[d] = add3(cpu, ~ra, 0xffffffffu, cpu->xer >> 29 & 1, 1, oe); break; /* subfme */
+        case 200: g[d] = add3(cpu, ~ra, 0, cpu->xer >> 29 & 1, 1, oe); break;      /* subfze */
+        case 104: g[d] = add3(cpu, ~ra, 0, 1, 0, oe); break;                       /* neg */
+        case 235: {                                                                 /* mullw */
+            int64_t p = (int64_t)(int32_t)ra * (int32_t)rb;
+
+            g[d] = (uint32_t)p;
+            if (oe)
+                set_ov(cpu, p != (int32_t)p);
+            break;
+        }
+        case 75:                                                                    /* mulhw */
+            g[d] = (uint32_t)(((int64_t)(int32_t)ra * (int32_t)rb) >> 32);
+            break;
+        case 11:                                                                    /* mulhwu */
+            g[d] = (uint32_t)(((uint64_t)ra * rb) >> 32);
+            break;
+        case 491: {                                                                 /* divw */
+            int bad = rb == 0 || (ra == 0x80000000u && rb == 0xffffffffu);
+
+            g[d] = bad ? ((int32_t)ra < 0 && rb == 0 ? 0xffffffffu : 0) : (uint32_t)((int32_t)ra / (int32_t)rb);
+            if (oe)
+                set_ov(cpu, bad);
+            break;
+        }
+        case 459: {                                                                 /* divwu */
+            g[d] = rb ? ra / rb : 0;
+            if (oe)
+                set_ov(cpu, rb == 0);
+            break;
+        }
+        default:
+            arithmetic = 0;
+            break;
+        }
+        /* mulhw/mulhwu have no OE form: those numbers are not theirs */
+        if (arithmetic && (xo9 == 75 || xo9 == 11) && xo != xo9)
+            arithmetic = 0;
+        if (arithmetic) {
+            if (RC(i))
+                record(cpu, g[d]);
+            break;
+        }
+
+        switch (xo) {
+        case 0: {   /* cmp */
+            int32_t x = (int32_t)ra, y = (int32_t)rb;
+
+            set_cr_field(cpu, d >> 2, (x < y ? CR_LT : x > y ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
+            break;
+        }
+        case 32:    /* cmpl */
+            set_cr_field(cpu, d >> 2, (ra < rb ? CR_LT : ra > rb ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
+            break;
+        case 4:     /* tw */
+            if (trap((uint32_t)d, ra, rb)) {
+                return PPC_TRAP;
+            }
+            break;
+        case 19: g[d] = cpu->cr; break;                                     /* mfcr */
+        case 144: {                                                         /* mtcrf */
+            uint32_t fxm = (i >> 12) & 0xff, m = 0;
+
+            for (int f = 0; f < 8; ++f)
+                if (fxm & (0x80u >> f))
+                    m |= 0xf0000000u >> (4 * f);
+            cpu->cr = (cpu->cr & ~m) | (g[d] & m);
+            break;
+        }
+        case 512:                                                           /* mcrxr */
+            set_cr_field(cpu, d >> 2, cpu->xer >> 28);
+            cpu->xer &= 0x0fffffffu;
+            break;
+        case 83: g[d] = cpu->msr; break;                                    /* mfmsr */
+        case 146: cpu->msr = g[d]; break;                                   /* mtmsr */
+        case 339: g[d] = spr_read(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0))); break;  /* mfspr */
+        case 371: g[d] = spr_read(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0))); break;  /* mftb */
+        case 467: spr_write(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0)), g[d]); break; /* mtspr */
+        case 595: g[d] = cpu->sr[(i >> 16) & 15]; break;                    /* mfsr */
+        case 659: g[d] = cpu->sr[rb >> 28]; break;                          /* mfsrin */
+        case 210: cpu->sr[(i >> 16) & 15] = g[d]; break;                    /* mtsr */
+        case 242: cpu->sr[rb >> 28] = g[d]; break;                          /* mtsrin */
+
+        case 28: g[a] = g[d] & rb; goto logical;                            /* and */
+        case 60: g[a] = g[d] & ~rb; goto logical;                           /* andc */
+        case 444: g[a] = g[d] | rb; goto logical;                           /* or */
+        case 412: g[a] = g[d] | ~rb; goto logical;                          /* orc */
+        case 316: g[a] = g[d] ^ rb; goto logical;                           /* xor */
+        case 476: g[a] = ~(g[d] & rb); goto logical;                        /* nand */
+        case 124: g[a] = ~(g[d] | rb); goto logical;                        /* nor */
+        case 284: g[a] = ~(g[d] ^ rb); goto logical;                        /* eqv */
+        case 954: g[a] = (uint32_t)(int32_t)(int8_t)g[d]; goto logical;     /* extsb */
+        case 922: g[a] = (uint32_t)(int32_t)(int16_t)g[d]; goto logical;    /* extsh */
+        case 26: g[a] = g[d] ? (uint32_t)__builtin_clz(g[d]) : 32; goto logical; /* cntlzw */
+        case 24: {                                                          /* slw */
+            uint32_t n = rb & 0x3f;
+
+            g[a] = n > 31 ? 0 : g[d] << n;
+            goto logical;
+        }
+        case 536: {                                                         /* srw */
+            uint32_t n = rb & 0x3f;
+
+            g[a] = n > 31 ? 0 : g[d] >> n;
+            goto logical;
+        }
+        case 792: {                                                         /* sraw */
+            uint32_t n = rb & 0x3f, s = g[d];
+
+            if (n > 31) {
+                g[a] = (uint32_t)((int32_t)s >> 31);
+                set_ca(cpu, (int32_t)s < 0);
+            } else {
+                g[a] = (uint32_t)((int32_t)s >> n);
+                set_ca(cpu, (int32_t)s < 0 && n && (s & ((1u << n) - 1)));
+            }
+            goto logical;
+        }
+        case 824: {                                                         /* srawi */
+            uint32_t n = (uint32_t)b, s = g[d];
+
+            g[a] = (uint32_t)((int32_t)s >> n);
+            set_ca(cpu, (int32_t)s < 0 && n && (s & ((1u << n) - 1)));
+            goto logical;
+        }
+        logical:
+            if (RC(i))
+                record(cpu, g[a]);
+            break;
+
+        /* loads and stores, indexed */
+        case 23: g[d] = load32(cpu, ea_x); break;                           /* lwzx */
+        case 55: g[d] = load32(cpu, ra + rb); g[a] = ra + rb; break;        /* lwzux */
+        case 87: g[d] = load8(cpu, ea_x); break;                            /* lbzx */
+        case 119: g[d] = load8(cpu, ra + rb); g[a] = ra + rb; break;        /* lbzux */
+        case 279: g[d] = load16(cpu, ea_x); break;                          /* lhzx */
+        case 311: g[d] = load16(cpu, ra + rb); g[a] = ra + rb; break;       /* lhzux */
+        case 343: g[d] = (uint32_t)(int32_t)(int16_t)load16(cpu, ea_x); break;     /* lhax */
+        case 375: g[d] = (uint32_t)(int32_t)(int16_t)load16(cpu, ra + rb); g[a] = ra + rb; break; /* lhaux */
+        case 151: store32(cpu, ea_x, g[d]); break;                          /* stwx */
+        case 183: store32(cpu, ra + rb, g[d]); g[a] = ra + rb; break;       /* stwux */
+        case 215: store8(cpu, ea_x, g[d]); break;                           /* stbx */
+        case 247: store8(cpu, ra + rb, g[d]); g[a] = ra + rb; break;        /* stbux */
+        case 407: store16(cpu, ea_x, g[d]); break;                          /* sthx */
+        case 439: store16(cpu, ra + rb, g[d]); g[a] = ra + rb; break;       /* sthux */
+        case 534: g[d] = __builtin_bswap32(load32(cpu, ea_x)); break;       /* lwbrx */
+        case 790: g[d] = __builtin_bswap16((uint16_t)load16(cpu, ea_x)); break; /* lhbrx */
+        case 662: store32(cpu, ea_x, __builtin_bswap32(g[d])); break;       /* stwbrx */
+        case 918: store16(cpu, ea_x, __builtin_bswap16((uint16_t)g[d])); break; /* sthbrx */
+        case 20:                                                            /* lwarx */
+            g[d] = load32(cpu, ea_x);
+            cpu->reserved = 1;
+            cpu->reserve_address = ea_x;
+            cpu->reserve_value = g[d];
+            break;
+        case 150: {                                                         /* stwcx. */
+            int ok = 0;
+
+            if (cpu->reserved && cpu->reserve_address == ea_x) {
+                uint32_t *p = (uint32_t *)(void *)at(cpu, ea_x, 4);
+                uint32_t expected = __builtin_bswap32(cpu->reserve_value);
+
+                ok = __atomic_compare_exchange_n(p, &expected, __builtin_bswap32(g[d]), 0, __ATOMIC_SEQ_CST,
+                                                 __ATOMIC_SEQ_CST);
+            }
+            cpu->reserved = 0;
+            set_cr_field(cpu, 0, (ok ? CR_EQ : 0) | (cpu->xer & XER_SO ? CR_SO : 0));
+            break;
+        }
+        case 597: load_string(cpu, d, a ? ra : 0, b ? (uint32_t)b : 32); break;    /* lswi */
+        case 533: load_string(cpu, d, ea_x, cpu->xer & 0x7f); break;               /* lswx */
+        case 725: store_string(cpu, d, a ? ra : 0, b ? (uint32_t)b : 32); break;   /* stswi */
+        case 661: store_string(cpu, d, ea_x, cpu->xer & 0x7f); break;              /* stswx */
+
+        case 535: cpu->fpr[d] = load_single(load32(cpu, ea_x)); break;      /* lfsx */
+        case 567: cpu->fpr[d] = load_single(load32(cpu, ra + rb)); g[a] = ra + rb; break; /* lfsux */
+        case 599: cpu->fpr[d] = load64(cpu, ea_x); break;                   /* lfdx */
+        case 631: cpu->fpr[d] = load64(cpu, ra + rb); g[a] = ra + rb; break; /* lfdux */
+        case 663: store32(cpu, ea_x, store_single(cpu->fpr[d])); break;     /* stfsx */
+        case 695: store32(cpu, ra + rb, store_single(cpu->fpr[d])); g[a] = ra + rb; break; /* stfsux */
+        case 727: store64(cpu, ea_x, cpu->fpr[d]); break;                   /* stfdx */
+        case 759: store64(cpu, ra + rb, cpu->fpr[d]); g[a] = ra + rb; break; /* stfdux */
+        case 983: store32(cpu, ea_x, (uint32_t)cpu->fpr[d]); break;         /* stfiwx */
+
+        case 1014: {                                                        /* dcbz */
+            uint32_t line = ea_x & ~31u;
+
+            memset(at(cpu, line, 32), 0, 32);
+            break;
+        }
+        case 982:                                                           /* icbi */
+#ifdef PPC_JIT
+            ppc_jit_flush();
+#endif
+            break;
+        case 54: case 86: case 246: case 278: case 470:                     /* dcbst dcbf dcbtst dcbt dcbi */
+        case 598: case 854: case 306: case 370: case 566:                   /* sync eieio tlbie tlbia tlbsync */
+            break;
+        default:
+            return PPC_ILLEGAL;
+        }
+        break;
+    }
+
+    /* loads and stores, with a displacement */
+    case 32: g[D(i)] = load32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;   /* lwz */
+    case 33: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load32(cpu, ea); g[A(i)] = ea; break; } /* lwzu */
+    case 34: g[D(i)] = load8(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;    /* lbz */
+    case 35: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load8(cpu, ea); g[A(i)] = ea; break; }  /* lbzu */
+    case 36: store32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;   /* stw */
+    case 37: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store32(cpu, ea, g[D(i)]); g[A(i)] = ea; break; } /* stwu */
+    case 38: store8(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;    /* stb */
+    case 39: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store8(cpu, ea, g[D(i)]); g[A(i)] = ea; break; }  /* stbu */
+    case 40: g[D(i)] = load16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;   /* lhz */
+    case 41: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load16(cpu, ea); g[A(i)] = ea; break; } /* lhzu */
+    case 42: g[D(i)] = (uint32_t)(int32_t)(int16_t)load16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break; /* lha */
+    case 43: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = (uint32_t)(int32_t)(int16_t)load16(cpu, ea); g[A(i)] = ea; break; } /* lhau */
+    case 44: store16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;   /* sth */
+    case 45: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store16(cpu, ea, g[D(i)]); g[A(i)] = ea; break; } /* sthu */
+    case 46: {  /* lmw */
+        uint32_t ea = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
+
+        for (int r = D(i); r < 32; ++r, ea += 4)
+            g[r] = load32(cpu, ea);
+        break;
+    }
+    case 47: {  /* stmw */
+        uint32_t ea = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
+
+        for (int r = D(i); r < 32; ++r, ea += 4)
+            store32(cpu, ea, g[r]);
+        break;
+    }
+    case 48: cpu->fpr[D(i)] = load_single(load32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i))); break; /* lfs */
+    case 49: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); cpu->fpr[D(i)] = load_single(load32(cpu, ea)); g[A(i)] = ea; break; } /* lfsu */
+    case 50: cpu->fpr[D(i)] = load64(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;  /* lfd */
+    case 51: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); cpu->fpr[D(i)] = load64(cpu, ea); g[A(i)] = ea; break; } /* lfdu */
+    case 52: store32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), store_single(cpu->fpr[D(i)])); break; /* stfs */
+    case 53: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store32(cpu, ea, store_single(cpu->fpr[D(i)])); g[A(i)] = ea; break; } /* stfsu */
+    case 54: store64(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), cpu->fpr[D(i)]); break; /* stfd */
+    case 55: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store64(cpu, ea, cpu->fpr[D(i)]); g[A(i)] = ea; break; } /* stfdu */
+
+    case 59: {  /* single precision arithmetic */
+        uint64_t *f = cpu->fpr;
+        int d = D(i);
+
+        switch ((i >> 1) & 31) {
+        case 18: f[d] = arith(cpu, F_DIV, f[A(i)], f[B(i)], 0, 1); break;
+        case 20: f[d] = arith(cpu, F_SUB, f[A(i)], f[B(i)], 0, 1); break;
+        case 21: f[d] = arith(cpu, F_ADD, f[A(i)], f[B(i)], 0, 1); break;
+        case 22: f[d] = arith(cpu, F_SQRT, 0, f[B(i)], 0, 1); break;
+        case 24: f[d] = arith(cpu, F_RES, 0, f[B(i)], 0, 1); break;
+        case 25: f[d] = arith(cpu, F_MUL, f[A(i)], 0, f[C(i)], 1); break;
+        case 28: f[d] = arith(cpu, F_MSUB, f[A(i)], f[B(i)], f[C(i)], 1); break;
+        case 29: f[d] = arith(cpu, F_MADD, f[A(i)], f[B(i)], f[C(i)], 1); break;
+        case 30: f[d] = arith(cpu, F_NMSUB, f[A(i)], f[B(i)], f[C(i)], 1); break;
+        case 31: f[d] = arith(cpu, F_NMADD, f[A(i)], f[B(i)], f[C(i)], 1); break;
+        default: return PPC_ILLEGAL;
+        }
+        if (RC(i))
+            set_cr_field(cpu, 1, cpu->fpscr >> 28);
+        break;
+    }
+    case 63: {  /* double precision, and the rest of the FPU */
+        uint64_t *f = cpu->fpr;
+        int d = D(i);
+        uint32_t xo5 = (i >> 1) & 31;
+
+        if (xo5 >= 18) {
+            switch (xo5) {
+            case 18: f[d] = arith(cpu, F_DIV, f[A(i)], f[B(i)], 0, 0); break;
+            case 20: f[d] = arith(cpu, F_SUB, f[A(i)], f[B(i)], 0, 0); break;
+            case 21: f[d] = arith(cpu, F_ADD, f[A(i)], f[B(i)], 0, 0); break;
+            case 22: f[d] = arith(cpu, F_SQRT, 0, f[B(i)], 0, 0); break;
+            case 23: {  /* fsel */
+                uint64_t a = f[A(i)];
+
+                f[d] = !is_nan(a) && (is_zero(a) || !(a >> 63)) ? f[C(i)] : f[B(i)];
+                break;
+            }
+            case 25: f[d] = arith(cpu, F_MUL, f[A(i)], 0, f[C(i)], 0); break;
+            case 26: f[d] = arith(cpu, F_RSQRTE, 0, f[B(i)], 0, 0); break;
+            case 28: f[d] = arith(cpu, F_MSUB, f[A(i)], f[B(i)], f[C(i)], 0); break;
+            case 29: f[d] = arith(cpu, F_MADD, f[A(i)], f[B(i)], f[C(i)], 0); break;
+            case 30: f[d] = arith(cpu, F_NMSUB, f[A(i)], f[B(i)], f[C(i)], 0); break;
+            case 31: f[d] = arith(cpu, F_NMADD, f[A(i)], f[B(i)], f[C(i)], 0); break;
+            default: return PPC_ILLEGAL;
+            }
+        } else {
+            switch ((i >> 1) & 0x3ff) {
+            case 0: fcompare(cpu, d >> 2, f[A(i)], f[B(i)], 0); break;      /* fcmpu */
+            case 32: fcompare(cpu, d >> 2, f[A(i)], f[B(i)], 1); break;     /* fcmpo */
+            case 12: {                                                      /* frsp */
+                uint64_t b = f[B(i)];
+                uint32_t raised = is_snan(b) ? FP_VXSNAN : 0;
+
+                feclearexcept(FE_ALL_EXCEPT);
+                f[d] = is_nan(b) ? round_single(quiet(b)) : round_single(b);
+                raised |= host_flags();
+                cpu->fpscr &= ~(FP_FR | FP_FI | FP_FPRF);
+                fpscr_update(cpu, raised & ~FP_FI);
+                cpu->fpscr |= fp_class(f[d], 1) << 12 | (raised & FP_FI);
+                break;
+            }
+            case 14: f[d] = convert_to_int(cpu, f[B(i)], 0); break;         /* fctiw */
+            case 15: f[d] = convert_to_int(cpu, f[B(i)], 1); break;         /* fctiwz */
+            case 40: f[d] = f[B(i)] ^ (1ull << 63); break;                  /* fneg */
+            case 72: f[d] = f[B(i)]; break;                                 /* fmr */
+            case 136: f[d] = f[B(i)] | (1ull << 63); break;                 /* fnabs */
+            case 264: f[d] = f[B(i)] & ~(1ull << 63); break;                /* fabs */
+            case 583: f[d] = cpu->fpscr; break;                              /* mffs */
+            case 64: {                                                      /* mcrfs */
+                int s = A(i) >> 2;
+                uint32_t field = cpu->fpscr >> (28 - 4 * s) & 15;
+                uint32_t clear = (15u << (28 - 4 * s)) & (FP_FX | FP_EXCEPTIONS);
+
+                set_cr_field(cpu, d >> 2, field);
+                cpu->fpscr &= ~clear;
+                fpscr_update(cpu, 0);
+                break;
+            }
+            case 38:                                                        /* mtfsb1 */
+                if (d != 1 && d != 2)
+                    fpscr_update(cpu, 1u << (31 - d));
+                set_rounding(cpu);
+                break;
+            case 70:                                                        /* mtfsb0 */
+                if (d != 1 && d != 2)
+                    cpu->fpscr &= ~(1u << (31 - d));
+                fpscr_update(cpu, 0);
+                set_rounding(cpu);
+                break;
+            case 134: {                                                     /* mtfsfi */
+                int field = d >> 2;
+                uint32_t shift = (uint32_t)(28 - 4 * field), imm = (i >> 12) & 15;
+                uint32_t m = 15u << shift;
+
+                if (field == 0)
+                    m &= ~(FP_FEX | FP_VX);
+                cpu->fpscr = (cpu->fpscr & ~m) | ((imm << shift) & m);
+                fpscr_update(cpu, 0);
+                set_rounding(cpu);
+                break;
+            }
+            case 711: {                                                     /* mtfsf */
+                uint32_t fm = (i >> 17) & 0xff, m = 0, v = (uint32_t)f[B(i)];
+
+                for (int fl = 0; fl < 8; ++fl)
+                    if (fm & (0x80u >> fl))
+                        m |= 0xf0000000u >> (4 * fl);
+                m &= ~(FP_FEX | FP_VX);
+                cpu->fpscr = (cpu->fpscr & ~m) | (v & m);
+                fpscr_update(cpu, 0);
+                set_rounding(cpu);
+                break;
+            }
+            default: return PPC_ILLEGAL;
+            }
+        }
+        if (RC(i))
+            set_cr_field(cpu, 1, cpu->fpscr >> 28);
+        break;
+    }
+    default:
+        return PPC_ILLEGAL;
+    }
+    cpu->pc = next;
+    return 0;
+}
+
+int ppc_step(struct ppc_cpu *cpu, uint32_t i, uint32_t pc)
+{
+    return step(cpu, i, pc);
+}
+
 enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
 {
     jmp_buf here, *outer = fault_exit;
     uint64_t done = 0;
     volatile uint32_t current = cpu->pc;
     enum ppc_stop why = PPC_LIMIT;
+    int outer_in_jit = in_jit;
+#ifdef PPC_JIT
+    int depth = cpu->jit ? ppc_jit_depth(cpu, -1) : 0;
+#endif
 
+    in_jit = 0;
     fault_exit = &here;
     if (setjmp(here)) {
-        cpu->pc = current;
+        /* the JIT keeps pc at the instruction; the interpreter has it in current */
+        cpu->pc = in_jit || cpu->jit ? cpu->pc : current;
+        in_jit = outer_in_jit;
+#ifdef PPC_JIT
+        if (cpu->jit)
+            ppc_jit_depth(cpu, depth);
+#endif
+        cpu->instructions += done;
         fault_exit = outer;
         return PPC_FAULT;
     }
     set_rounding(cpu);
 
     while (done < limit) {
-        uint32_t pc = cpu->pc, i, next = pc + 4;
-        uint32_t *g = cpu->gpr;
+        uint32_t pc = cpu->pc, i;
+        int r;
 
+#ifdef PPC_JIT
+        if (cpu->jit) {
+            r = ppc_jit_run(cpu, &done, limit);
+            if (r) {
+                why = (enum ppc_stop)r;
+                break;
+            }
+            continue;
+        }
+#endif
         current = pc;
         i = load32(cpu, pc);
         done++;
-
-        switch (i >> 26) {
-        case 1:     /* the native call */
-            cpu->pc = next;
-            if (cpu->native) {
-                int r = cpu->native(cpu, i & 0x03ffffffu);
-
-                if (r) {
-                    cpu->stop_value = r;
-                    why = PPC_NATIVE;
-                    goto out;
-                }
-            }
-            continue;
-        case 3:     /* twi */
-            if (trap((uint32_t)D(i), g[A(i)], (uint32_t)SIMM(i))) {
-                why = PPC_TRAP;
-                goto out;
-            }
-            break;
-        case 7: {   /* mulli */
-            g[D(i)] = (uint32_t)((int32_t)g[A(i)] * SIMM(i));
+        r = step(cpu, i, pc);
+        if (r) {
+            why = (enum ppc_stop)r;
             break;
         }
-        case 8: {   /* subfic */
-            g[D(i)] = add3(cpu, ~g[A(i)], (uint32_t)SIMM(i), 1, 1, 0);
-            break;
-        }
-        case 10: {  /* cmpli */
-            uint32_t a = g[A(i)], b = UIMM(i);
-
-            set_cr_field(cpu, D(i) >> 2, (a < b ? CR_LT : a > b ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
-            break;
-        }
-        case 11: {  /* cmpi */
-            int32_t a = (int32_t)g[A(i)], b = SIMM(i);
-
-            set_cr_field(cpu, D(i) >> 2, (a < b ? CR_LT : a > b ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
-            break;
-        }
-        case 12:    /* addic */
-        case 13:    /* addic. */
-            g[D(i)] = add3(cpu, g[A(i)], (uint32_t)SIMM(i), 0, 1, 0);
-            if ((i >> 26) == 13)
-                record(cpu, g[D(i)]);
-            break;
-        case 14:    /* addi */
-            g[D(i)] = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
-            break;
-        case 15:    /* addis */
-            g[D(i)] = (A(i) ? g[A(i)] : 0) + (UIMM(i) << 16);
-            break;
-        case 16: {  /* bc */
-            uint32_t target = (uint32_t)(int32_t)(int16_t)(i & 0xfffc);
-
-            if (!(i & 2))
-                target += pc;
-            if (i & 1)
-                cpu->lr = next;
-            if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 1))
-                next = target;
-            break;
-        }
-        case 17:    /* sc */
-            cpu->pc = next;
-            if (cpu->syscall) {
-                int r = cpu->syscall(cpu);
-
-                if (r) {
-                    cpu->stop_value = r;
-                    why = PPC_SYSCALL;
-                    goto out;
-                }
-            }
-            continue;
-        case 18: {  /* b */
-            uint32_t target = (uint32_t)((int32_t)(i << 6) >> 6) & ~3u;
-
-            if (!(i & 2))
-                target += pc;
-            if (i & 1)
-                cpu->lr = next;
-            next = target;
-            break;
-        }
-        case 19:
-            switch ((i >> 1) & 0x3ff) {
-            case 0:     /* mcrf */
-                set_cr_field(cpu, D(i) >> 2, get_cr_field(cpu, A(i) >> 2));
-                break;
-            case 16: {  /* bclr */
-                uint32_t target = cpu->lr & ~3u;
-
-                if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 1))
-                    next = target;
-                if (i & 1)
-                    cpu->lr = pc + 4;
-                break;
-            }
-            case 528: { /* bcctr */
-                uint32_t target = cpu->ctr & ~3u;
-
-                if (branch_taken(cpu, (uint32_t)D(i), (uint32_t)A(i), 0))
-                    next = target;
-                if (i & 1)
-                    cpu->lr = pc + 4;
-                break;
-            }
-            case 33: set_cr_bit(cpu, D(i), !(cr_bit(cpu, A(i)) | cr_bit(cpu, B(i)))); break;     /* crnor */
-            case 129: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) & !cr_bit(cpu, B(i))); break;     /* crandc */
-            case 193: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) ^ cr_bit(cpu, B(i))); break;      /* crxor */
-            case 225: set_cr_bit(cpu, D(i), !(cr_bit(cpu, A(i)) & cr_bit(cpu, B(i)))); break;   /* crnand */
-            case 257: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) & cr_bit(cpu, B(i))); break;      /* crand */
-            case 289: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) == cr_bit(cpu, B(i))); break;     /* creqv */
-            case 417: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) | !cr_bit(cpu, B(i))); break;     /* crorc */
-            case 449: set_cr_bit(cpu, D(i), cr_bit(cpu, A(i)) | cr_bit(cpu, B(i))); break;      /* cror */
-            case 150: break;    /* isync */
-            case 50:            /* rfi */
-                cpu->msr = cpu->srr1;
-                next = cpu->srr0 & ~3u;
-                break;
-            default:
-                why = PPC_ILLEGAL;
-                goto out;
-            }
-            break;
-        case 20: {  /* rlwimi */
-            uint32_t m = mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
-            uint32_t r = rotl(g[D(i)], B(i));
-
-            g[A(i)] = (r & m) | (g[A(i)] & ~m);
-            if (RC(i))
-                record(cpu, g[A(i)]);
-            break;
-        }
-        case 21: {  /* rlwinm */
-            g[A(i)] = rotl(g[D(i)], B(i)) & mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
-            if (RC(i))
-                record(cpu, g[A(i)]);
-            break;
-        }
-        case 23: {  /* rlwnm */
-            g[A(i)] = rotl(g[D(i)], (int)(g[B(i)] & 31)) & mask((int)((i >> 6) & 31), (int)((i >> 1) & 31));
-            if (RC(i))
-                record(cpu, g[A(i)]);
-            break;
-        }
-        case 24: g[A(i)] = g[D(i)] | UIMM(i); break;            /* ori */
-        case 25: g[A(i)] = g[D(i)] | UIMM(i) << 16; break;      /* oris */
-        case 26: g[A(i)] = g[D(i)] ^ UIMM(i); break;            /* xori */
-        case 27: g[A(i)] = g[D(i)] ^ UIMM(i) << 16; break;      /* xoris */
-        case 28: g[A(i)] = g[D(i)] & UIMM(i); record(cpu, g[A(i)]); break;          /* andi. */
-        case 29: g[A(i)] = g[D(i)] & UIMM(i) << 16; record(cpu, g[A(i)]); break;    /* andis. */
-
-        case 31: {
-            uint32_t xo = (i >> 1) & 0x3ff, xo9 = xo & 0x1ff;
-            int oe = (int)((i >> 10) & 1), d = D(i), a = A(i), b = B(i);
-            uint32_t ra = g[a], rb = g[b], ea_x = (a ? ra : 0) + rb;
-            int arithmetic = 1;
-
-            switch (xo9) {
-            case 266: g[d] = add3(cpu, ra, rb, 0, 0, oe); break;                       /* add */
-            case 10: g[d] = add3(cpu, ra, rb, 0, 1, oe); break;                        /* addc */
-            case 138: g[d] = add3(cpu, ra, rb, cpu->xer >> 29 & 1, 1, oe); break;      /* adde */
-            case 234: g[d] = add3(cpu, ra, 0xffffffffu, cpu->xer >> 29 & 1, 1, oe); break; /* addme */
-            case 202: g[d] = add3(cpu, ra, 0, cpu->xer >> 29 & 1, 1, oe); break;       /* addze */
-            case 40: g[d] = add3(cpu, ~ra, rb, 1, 0, oe); break;                       /* subf */
-            case 8: g[d] = add3(cpu, ~ra, rb, 1, 1, oe); break;                        /* subfc */
-            case 136: g[d] = add3(cpu, ~ra, rb, cpu->xer >> 29 & 1, 1, oe); break;     /* subfe */
-            case 232: g[d] = add3(cpu, ~ra, 0xffffffffu, cpu->xer >> 29 & 1, 1, oe); break; /* subfme */
-            case 200: g[d] = add3(cpu, ~ra, 0, cpu->xer >> 29 & 1, 1, oe); break;      /* subfze */
-            case 104: g[d] = add3(cpu, ~ra, 0, 1, 0, oe); break;                       /* neg */
-            case 235: {                                                                 /* mullw */
-                int64_t p = (int64_t)(int32_t)ra * (int32_t)rb;
-
-                g[d] = (uint32_t)p;
-                if (oe)
-                    set_ov(cpu, p != (int32_t)p);
-                break;
-            }
-            case 75:                                                                    /* mulhw */
-                g[d] = (uint32_t)(((int64_t)(int32_t)ra * (int32_t)rb) >> 32);
-                break;
-            case 11:                                                                    /* mulhwu */
-                g[d] = (uint32_t)(((uint64_t)ra * rb) >> 32);
-                break;
-            case 491: {                                                                 /* divw */
-                int bad = rb == 0 || (ra == 0x80000000u && rb == 0xffffffffu);
-
-                g[d] = bad ? ((int32_t)ra < 0 && rb == 0 ? 0xffffffffu : 0) : (uint32_t)((int32_t)ra / (int32_t)rb);
-                if (oe)
-                    set_ov(cpu, bad);
-                break;
-            }
-            case 459: {                                                                 /* divwu */
-                g[d] = rb ? ra / rb : 0;
-                if (oe)
-                    set_ov(cpu, rb == 0);
-                break;
-            }
-            default:
-                arithmetic = 0;
-                break;
-            }
-            /* mulhw/mulhwu have no OE form: those numbers are not theirs */
-            if (arithmetic && (xo9 == 75 || xo9 == 11) && xo != xo9)
-                arithmetic = 0;
-            if (arithmetic) {
-                if (RC(i))
-                    record(cpu, g[d]);
-                break;
-            }
-
-            switch (xo) {
-            case 0: {   /* cmp */
-                int32_t x = (int32_t)ra, y = (int32_t)rb;
-
-                set_cr_field(cpu, d >> 2, (x < y ? CR_LT : x > y ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
-                break;
-            }
-            case 32:    /* cmpl */
-                set_cr_field(cpu, d >> 2, (ra < rb ? CR_LT : ra > rb ? CR_GT : CR_EQ) | (cpu->xer & XER_SO ? CR_SO : 0));
-                break;
-            case 4:     /* tw */
-                if (trap((uint32_t)d, ra, rb)) {
-                    why = PPC_TRAP;
-                    goto out;
-                }
-                break;
-            case 19: g[d] = cpu->cr; break;                                     /* mfcr */
-            case 144: {                                                         /* mtcrf */
-                uint32_t fxm = (i >> 12) & 0xff, m = 0;
-
-                for (int f = 0; f < 8; ++f)
-                    if (fxm & (0x80u >> f))
-                        m |= 0xf0000000u >> (4 * f);
-                cpu->cr = (cpu->cr & ~m) | (g[d] & m);
-                break;
-            }
-            case 512:                                                           /* mcrxr */
-                set_cr_field(cpu, d >> 2, cpu->xer >> 28);
-                cpu->xer &= 0x0fffffffu;
-                break;
-            case 83: g[d] = cpu->msr; break;                                    /* mfmsr */
-            case 146: cpu->msr = g[d]; break;                                   /* mtmsr */
-            case 339: g[d] = spr_read(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0))); break;  /* mfspr */
-            case 371: g[d] = spr_read(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0))); break;  /* mftb */
-            case 467: spr_write(cpu, (int)(((i >> 16) & 31) | ((i >> 6) & 0x3e0)), g[d]); break; /* mtspr */
-            case 595: g[d] = cpu->sr[(i >> 16) & 15]; break;                    /* mfsr */
-            case 659: g[d] = cpu->sr[rb >> 28]; break;                          /* mfsrin */
-            case 210: cpu->sr[(i >> 16) & 15] = g[d]; break;                    /* mtsr */
-            case 242: cpu->sr[rb >> 28] = g[d]; break;                          /* mtsrin */
-
-            case 28: g[a] = g[d] & rb; goto logical;                            /* and */
-            case 60: g[a] = g[d] & ~rb; goto logical;                           /* andc */
-            case 444: g[a] = g[d] | rb; goto logical;                           /* or */
-            case 412: g[a] = g[d] | ~rb; goto logical;                          /* orc */
-            case 316: g[a] = g[d] ^ rb; goto logical;                           /* xor */
-            case 476: g[a] = ~(g[d] & rb); goto logical;                        /* nand */
-            case 124: g[a] = ~(g[d] | rb); goto logical;                        /* nor */
-            case 284: g[a] = ~(g[d] ^ rb); goto logical;                        /* eqv */
-            case 954: g[a] = (uint32_t)(int32_t)(int8_t)g[d]; goto logical;     /* extsb */
-            case 922: g[a] = (uint32_t)(int32_t)(int16_t)g[d]; goto logical;    /* extsh */
-            case 26: g[a] = g[d] ? (uint32_t)__builtin_clz(g[d]) : 32; goto logical; /* cntlzw */
-            case 24: {                                                          /* slw */
-                uint32_t n = rb & 0x3f;
-
-                g[a] = n > 31 ? 0 : g[d] << n;
-                goto logical;
-            }
-            case 536: {                                                         /* srw */
-                uint32_t n = rb & 0x3f;
-
-                g[a] = n > 31 ? 0 : g[d] >> n;
-                goto logical;
-            }
-            case 792: {                                                         /* sraw */
-                uint32_t n = rb & 0x3f, s = g[d];
-
-                if (n > 31) {
-                    g[a] = (uint32_t)((int32_t)s >> 31);
-                    set_ca(cpu, (int32_t)s < 0);
-                } else {
-                    g[a] = (uint32_t)((int32_t)s >> n);
-                    set_ca(cpu, (int32_t)s < 0 && n && (s & ((1u << n) - 1)));
-                }
-                goto logical;
-            }
-            case 824: {                                                         /* srawi */
-                uint32_t n = (uint32_t)b, s = g[d];
-
-                g[a] = (uint32_t)((int32_t)s >> n);
-                set_ca(cpu, (int32_t)s < 0 && n && (s & ((1u << n) - 1)));
-                goto logical;
-            }
-            logical:
-                if (RC(i))
-                    record(cpu, g[a]);
-                break;
-
-            /* loads and stores, indexed */
-            case 23: g[d] = load32(cpu, ea_x); break;                           /* lwzx */
-            case 55: g[d] = load32(cpu, ra + rb); g[a] = ra + rb; break;        /* lwzux */
-            case 87: g[d] = load8(cpu, ea_x); break;                            /* lbzx */
-            case 119: g[d] = load8(cpu, ra + rb); g[a] = ra + rb; break;        /* lbzux */
-            case 279: g[d] = load16(cpu, ea_x); break;                          /* lhzx */
-            case 311: g[d] = load16(cpu, ra + rb); g[a] = ra + rb; break;       /* lhzux */
-            case 343: g[d] = (uint32_t)(int32_t)(int16_t)load16(cpu, ea_x); break;     /* lhax */
-            case 375: g[d] = (uint32_t)(int32_t)(int16_t)load16(cpu, ra + rb); g[a] = ra + rb; break; /* lhaux */
-            case 151: store32(cpu, ea_x, g[d]); break;                          /* stwx */
-            case 183: store32(cpu, ra + rb, g[d]); g[a] = ra + rb; break;       /* stwux */
-            case 215: store8(cpu, ea_x, g[d]); break;                           /* stbx */
-            case 247: store8(cpu, ra + rb, g[d]); g[a] = ra + rb; break;        /* stbux */
-            case 407: store16(cpu, ea_x, g[d]); break;                          /* sthx */
-            case 439: store16(cpu, ra + rb, g[d]); g[a] = ra + rb; break;       /* sthux */
-            case 534: g[d] = __builtin_bswap32(load32(cpu, ea_x)); break;       /* lwbrx */
-            case 790: g[d] = __builtin_bswap16((uint16_t)load16(cpu, ea_x)); break; /* lhbrx */
-            case 662: store32(cpu, ea_x, __builtin_bswap32(g[d])); break;       /* stwbrx */
-            case 918: store16(cpu, ea_x, __builtin_bswap16((uint16_t)g[d])); break; /* sthbrx */
-            case 20:                                                            /* lwarx */
-                g[d] = load32(cpu, ea_x);
-                cpu->reserved = 1;
-                cpu->reserve_address = ea_x;
-                cpu->reserve_value = g[d];
-                break;
-            case 150: {                                                         /* stwcx. */
-                int ok = 0;
-
-                if (cpu->reserved && cpu->reserve_address == ea_x) {
-                    uint32_t *p = (uint32_t *)(void *)at(cpu, ea_x, 4);
-                    uint32_t expected = __builtin_bswap32(cpu->reserve_value);
-
-                    ok = __atomic_compare_exchange_n(p, &expected, __builtin_bswap32(g[d]), 0, __ATOMIC_SEQ_CST,
-                                                     __ATOMIC_SEQ_CST);
-                }
-                cpu->reserved = 0;
-                set_cr_field(cpu, 0, (ok ? CR_EQ : 0) | (cpu->xer & XER_SO ? CR_SO : 0));
-                break;
-            }
-            case 597: load_string(cpu, d, a ? ra : 0, b ? (uint32_t)b : 32); break;    /* lswi */
-            case 533: load_string(cpu, d, ea_x, cpu->xer & 0x7f); break;               /* lswx */
-            case 725: store_string(cpu, d, a ? ra : 0, b ? (uint32_t)b : 32); break;   /* stswi */
-            case 661: store_string(cpu, d, ea_x, cpu->xer & 0x7f); break;              /* stswx */
-
-            case 535: cpu->fpr[d] = load_single(load32(cpu, ea_x)); break;      /* lfsx */
-            case 567: cpu->fpr[d] = load_single(load32(cpu, ra + rb)); g[a] = ra + rb; break; /* lfsux */
-            case 599: cpu->fpr[d] = load64(cpu, ea_x); break;                   /* lfdx */
-            case 631: cpu->fpr[d] = load64(cpu, ra + rb); g[a] = ra + rb; break; /* lfdux */
-            case 663: store32(cpu, ea_x, store_single(cpu->fpr[d])); break;     /* stfsx */
-            case 695: store32(cpu, ra + rb, store_single(cpu->fpr[d])); g[a] = ra + rb; break; /* stfsux */
-            case 727: store64(cpu, ea_x, cpu->fpr[d]); break;                   /* stfdx */
-            case 759: store64(cpu, ra + rb, cpu->fpr[d]); g[a] = ra + rb; break; /* stfdux */
-            case 983: store32(cpu, ea_x, (uint32_t)cpu->fpr[d]); break;         /* stfiwx */
-
-            case 1014: {                                                        /* dcbz */
-                uint32_t line = ea_x & ~31u;
-
-                memset(at(cpu, line, 32), 0, 32);
-                break;
-            }
-            case 54: case 86: case 246: case 278: case 470: case 982:           /* dcbst dcbf dcbtst dcbt dcbi icbi */
-            case 598: case 854: case 306: case 370: case 566:                   /* sync eieio tlbie tlbia tlbsync */
-                break;
-            default:
-                why = PPC_ILLEGAL;
-                goto out;
-            }
-            break;
-        }
-
-        /* loads and stores, with a displacement */
-        case 32: g[D(i)] = load32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;   /* lwz */
-        case 33: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load32(cpu, ea); g[A(i)] = ea; break; } /* lwzu */
-        case 34: g[D(i)] = load8(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;    /* lbz */
-        case 35: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load8(cpu, ea); g[A(i)] = ea; break; }  /* lbzu */
-        case 36: store32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;   /* stw */
-        case 37: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store32(cpu, ea, g[D(i)]); g[A(i)] = ea; break; } /* stwu */
-        case 38: store8(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;    /* stb */
-        case 39: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store8(cpu, ea, g[D(i)]); g[A(i)] = ea; break; }  /* stbu */
-        case 40: g[D(i)] = load16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;   /* lhz */
-        case 41: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = load16(cpu, ea); g[A(i)] = ea; break; } /* lhzu */
-        case 42: g[D(i)] = (uint32_t)(int32_t)(int16_t)load16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break; /* lha */
-        case 43: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); g[D(i)] = (uint32_t)(int32_t)(int16_t)load16(cpu, ea); g[A(i)] = ea; break; } /* lhau */
-        case 44: store16(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), g[D(i)]); break;   /* sth */
-        case 45: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store16(cpu, ea, g[D(i)]); g[A(i)] = ea; break; } /* sthu */
-        case 46: {  /* lmw */
-            uint32_t ea = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
-
-            for (int r = D(i); r < 32; ++r, ea += 4)
-                g[r] = load32(cpu, ea);
-            break;
-        }
-        case 47: {  /* stmw */
-            uint32_t ea = (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i);
-
-            for (int r = D(i); r < 32; ++r, ea += 4)
-                store32(cpu, ea, g[r]);
-            break;
-        }
-        case 48: cpu->fpr[D(i)] = load_single(load32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i))); break; /* lfs */
-        case 49: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); cpu->fpr[D(i)] = load_single(load32(cpu, ea)); g[A(i)] = ea; break; } /* lfsu */
-        case 50: cpu->fpr[D(i)] = load64(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i)); break;  /* lfd */
-        case 51: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); cpu->fpr[D(i)] = load64(cpu, ea); g[A(i)] = ea; break; } /* lfdu */
-        case 52: store32(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), store_single(cpu->fpr[D(i)])); break; /* stfs */
-        case 53: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store32(cpu, ea, store_single(cpu->fpr[D(i)])); g[A(i)] = ea; break; } /* stfsu */
-        case 54: store64(cpu, (A(i) ? g[A(i)] : 0) + (uint32_t)SIMM(i), cpu->fpr[D(i)]); break; /* stfd */
-        case 55: { uint32_t ea = g[A(i)] + (uint32_t)SIMM(i); store64(cpu, ea, cpu->fpr[D(i)]); g[A(i)] = ea; break; } /* stfdu */
-
-        case 59: {  /* single precision arithmetic */
-            uint64_t *f = cpu->fpr;
-            int d = D(i);
-
-            switch ((i >> 1) & 31) {
-            case 18: f[d] = arith(cpu, F_DIV, f[A(i)], f[B(i)], 0, 1); break;
-            case 20: f[d] = arith(cpu, F_SUB, f[A(i)], f[B(i)], 0, 1); break;
-            case 21: f[d] = arith(cpu, F_ADD, f[A(i)], f[B(i)], 0, 1); break;
-            case 22: f[d] = arith(cpu, F_SQRT, 0, f[B(i)], 0, 1); break;
-            case 24: f[d] = arith(cpu, F_RES, 0, f[B(i)], 0, 1); break;
-            case 25: f[d] = arith(cpu, F_MUL, f[A(i)], 0, f[C(i)], 1); break;
-            case 28: f[d] = arith(cpu, F_MSUB, f[A(i)], f[B(i)], f[C(i)], 1); break;
-            case 29: f[d] = arith(cpu, F_MADD, f[A(i)], f[B(i)], f[C(i)], 1); break;
-            case 30: f[d] = arith(cpu, F_NMSUB, f[A(i)], f[B(i)], f[C(i)], 1); break;
-            case 31: f[d] = arith(cpu, F_NMADD, f[A(i)], f[B(i)], f[C(i)], 1); break;
-            default: why = PPC_ILLEGAL; goto out;
-            }
-            if (RC(i))
-                set_cr_field(cpu, 1, cpu->fpscr >> 28);
-            break;
-        }
-        case 63: {  /* double precision, and the rest of the FPU */
-            uint64_t *f = cpu->fpr;
-            int d = D(i);
-            uint32_t xo5 = (i >> 1) & 31;
-
-            if (xo5 >= 18) {
-                switch (xo5) {
-                case 18: f[d] = arith(cpu, F_DIV, f[A(i)], f[B(i)], 0, 0); break;
-                case 20: f[d] = arith(cpu, F_SUB, f[A(i)], f[B(i)], 0, 0); break;
-                case 21: f[d] = arith(cpu, F_ADD, f[A(i)], f[B(i)], 0, 0); break;
-                case 22: f[d] = arith(cpu, F_SQRT, 0, f[B(i)], 0, 0); break;
-                case 23: {  /* fsel */
-                    uint64_t a = f[A(i)];
-
-                    f[d] = !is_nan(a) && (is_zero(a) || !(a >> 63)) ? f[C(i)] : f[B(i)];
-                    break;
-                }
-                case 25: f[d] = arith(cpu, F_MUL, f[A(i)], 0, f[C(i)], 0); break;
-                case 26: f[d] = arith(cpu, F_RSQRTE, 0, f[B(i)], 0, 0); break;
-                case 28: f[d] = arith(cpu, F_MSUB, f[A(i)], f[B(i)], f[C(i)], 0); break;
-                case 29: f[d] = arith(cpu, F_MADD, f[A(i)], f[B(i)], f[C(i)], 0); break;
-                case 30: f[d] = arith(cpu, F_NMSUB, f[A(i)], f[B(i)], f[C(i)], 0); break;
-                case 31: f[d] = arith(cpu, F_NMADD, f[A(i)], f[B(i)], f[C(i)], 0); break;
-                default: why = PPC_ILLEGAL; goto out;
-                }
-            } else {
-                switch ((i >> 1) & 0x3ff) {
-                case 0: fcompare(cpu, d >> 2, f[A(i)], f[B(i)], 0); break;      /* fcmpu */
-                case 32: fcompare(cpu, d >> 2, f[A(i)], f[B(i)], 1); break;     /* fcmpo */
-                case 12: {                                                      /* frsp */
-                    uint64_t b = f[B(i)];
-                    uint32_t raised = is_snan(b) ? FP_VXSNAN : 0;
-
-                    feclearexcept(FE_ALL_EXCEPT);
-                    f[d] = is_nan(b) ? round_single(quiet(b)) : round_single(b);
-                    raised |= host_flags();
-                    cpu->fpscr &= ~(FP_FR | FP_FI | FP_FPRF);
-                    fpscr_update(cpu, raised & ~FP_FI);
-                    cpu->fpscr |= fp_class(f[d], 1) << 12 | (raised & FP_FI);
-                    break;
-                }
-                case 14: f[d] = convert_to_int(cpu, f[B(i)], 0); break;         /* fctiw */
-                case 15: f[d] = convert_to_int(cpu, f[B(i)], 1); break;         /* fctiwz */
-                case 40: f[d] = f[B(i)] ^ (1ull << 63); break;                  /* fneg */
-                case 72: f[d] = f[B(i)]; break;                                 /* fmr */
-                case 136: f[d] = f[B(i)] | (1ull << 63); break;                 /* fnabs */
-                case 264: f[d] = f[B(i)] & ~(1ull << 63); break;                /* fabs */
-                case 583: f[d] = cpu->fpscr; break;                              /* mffs */
-                case 64: {                                                      /* mcrfs */
-                    int s = A(i) >> 2;
-                    uint32_t field = cpu->fpscr >> (28 - 4 * s) & 15;
-                    uint32_t clear = (15u << (28 - 4 * s)) & (FP_FX | FP_EXCEPTIONS);
-
-                    set_cr_field(cpu, d >> 2, field);
-                    cpu->fpscr &= ~clear;
-                    fpscr_update(cpu, 0);
-                    break;
-                }
-                case 38:                                                        /* mtfsb1 */
-                    if (d != 1 && d != 2)
-                        fpscr_update(cpu, 1u << (31 - d));
-                    set_rounding(cpu);
-                    break;
-                case 70:                                                        /* mtfsb0 */
-                    if (d != 1 && d != 2)
-                        cpu->fpscr &= ~(1u << (31 - d));
-                    fpscr_update(cpu, 0);
-                    set_rounding(cpu);
-                    break;
-                case 134: {                                                     /* mtfsfi */
-                    int field = d >> 2;
-                    uint32_t shift = (uint32_t)(28 - 4 * field), imm = (i >> 12) & 15;
-                    uint32_t m = 15u << shift;
-
-                    if (field == 0)
-                        m &= ~(FP_FEX | FP_VX);
-                    cpu->fpscr = (cpu->fpscr & ~m) | ((imm << shift) & m);
-                    fpscr_update(cpu, 0);
-                    set_rounding(cpu);
-                    break;
-                }
-                case 711: {                                                     /* mtfsf */
-                    uint32_t fm = (i >> 17) & 0xff, m = 0, v = (uint32_t)f[B(i)];
-
-                    for (int fl = 0; fl < 8; ++fl)
-                        if (fm & (0x80u >> fl))
-                            m |= 0xf0000000u >> (4 * fl);
-                    m &= ~(FP_FEX | FP_VX);
-                    cpu->fpscr = (cpu->fpscr & ~m) | (v & m);
-                    fpscr_update(cpu, 0);
-                    set_rounding(cpu);
-                    break;
-                }
-                default: why = PPC_ILLEGAL; goto out;
-                }
-            }
-            if (RC(i))
-                set_cr_field(cpu, 1, cpu->fpscr >> 28);
-            break;
-        }
-        default:
-            why = PPC_ILLEGAL;
-            goto out;
-        }
-        cpu->pc = next;
     }
+    /* a stop at an instruction counts it if it was a call that ran */
     cpu->instructions += done;
-    fault_exit = outer;
-    return why;
-out:
-    /* stopped at an instruction: it counts if it was a call that ran */
-    cpu->instructions += done;
+    in_jit = outer_in_jit;
     fault_exit = outer;
     return why;
 }

@@ -19,6 +19,9 @@ $M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -W
 $M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
       -o "$OUT/ppc.library" ppc_library.c -lgcc
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/runelf" runelf.c
+python3 mkw3dppc.py --check
+$M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
+      -o "$OUT/Warp3DPPC.library" warp3dppc_library.c -lgcc
 # Like warp3d.elf: plain i386 relocations only, for the loader of 2001.
 $X86 -m32 -O2 -Wall -Wextra -Werror -fno-pic -fno-pie -fno-stack-protector -fcf-protection=none \
      -fno-asynchronous-unwind-tables -ffreestanding -fno-builtin -mregparm=3 \
@@ -27,7 +30,7 @@ $X86LD -m elf_i386 -d -r -o "$OUT/powerpc.elf" "$OUT/ppc_native.o"
 $X86OBJCOPY --remove-section=.note.gnu.property --remove-section=.comment --remove-section=.note.GNU-stack \
      "$OUT/powerpc.elf"
 $HOST64 -static -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o "$OUT/amithlon-ppc" \
-     ../../userspace/ppc/ppc_daemon.c ../../userspace/ppc/ppc_warpos.c ../../userspace/ppc/ppc_powerup.c ../../userspace/ppc/ppc_cpu.c -lpthread -lm
+     ../../userspace/ppc/ppc_daemon.c ../../userspace/ppc/ppc_warpos.c ../../userspace/ppc/ppc_powerup.c ../../userspace/ppc/ppc_w3dppc.c ../../userspace/ppc/ppc_cpu.c ../../userspace/ppc/ppc_jit.c -lpthread -lm
 python3 ../../tests/ppc/make_code.py "$OUT"
 $M68K -noixemul -O2 -m68020 -Wall -Werror -I"$OUT" -o "$OUT/warpos_test" ../../tests/ppc/warpos_test.c
 # powerup_test's PPC half: a PowerUp ELF object, as ld -r makes them
@@ -35,5 +38,6 @@ ${CLANG:-clang} --target=powerpc-unknown-linux-gnu -mcpu=604e -O2 -ffreestanding
      -fno-stack-protector -fcommon -Wall -Werror -c -o "$OUT/powerup_ppc.o" ../../tests/ppc/powerup_ppc.c
 ${LLD:-ld.lld} -r -o "$OUT/powerup_ppc.elf" "$OUT/powerup_ppc.o"
 $M68K -noixemul -O2 -m68020 -m68881 -Wall -Werror -o "$OUT/powerup_test" ../../tests/ppc/powerup_test.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3dppc_open" ../../tests/ppc/w3dppc_open.c
 echo "built $OUT/ppc.library $OUT/powerup_ppc.elf $OUT/powerup_test"
 echo "built $OUT/powerpc.library $OUT/powerpc.elf $OUT/amithlon-ppc $OUT/warpos_test"

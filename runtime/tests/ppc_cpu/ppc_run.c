@@ -71,6 +71,12 @@ int main(int argc, char **argv)
         return 2;
     }
     ppc_reset(&cpu, memory, MEMORY);
+#ifdef PPC_JIT
+    if (getenv("PPC_JIT") && ppc_jit_enable(&cpu)) {
+        fprintf(stderr, "ppc_run: no JIT\n");
+        return 2;
+    }
+#endif
     for (uint32_t i = 0, phoff = be32(file + 28), n = be16(file + 44); i < n; ++i) {
         const uint8_t *ph = file + phoff + i * be16(file + 42);
 

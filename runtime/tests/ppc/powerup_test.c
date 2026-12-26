@@ -73,6 +73,17 @@ static ULONG call(LONG lvo, ULONG d0, ULONG d1, APTR a0, APTR a1, APTR a2)
 #define PPCGetTaskAttrs(t, tags) call(-132, 0, 0, (t), (tags), 0)
 #define PPCGetLibSymbol(o, n) (APTR) call(-450, 0, 0, (o), (APTR)(n), 0)
 #define PPCLoadObjectTagList(tags) (APTR) call(-408, 0, 0, (tags), 0, 0)
+#define PPCCreatePort(tags) (APTR) call(-270, 0, 0, (tags), 0, 0)
+#define PPCDeletePort(p) call(-276, 0, 0, (p), 0, 0)
+#define PPCGetMessageAttr(m, a) call(-306, (a), 0, (m), 0, 0)
+#define PPCGetMessage(p) (APTR) call(-312, 0, 0, (p), 0, 0)
+#define PPCReplyMessage(m) call(-324, 0, 0, (m), 0, 0)
+#define PPCCreatePortList(ports, s) (APTR) call(-366, (s), 0, (ports), 0, 0)
+#define PPCDeletePortList(l) call(-372, 0, 0, (l), 0, 0)
+#define PPCWaitPortList(l) (APTR) call(-390, 0, 0, (l), 0, 0)
+#define PPCPORTTAG_NAME 0x80024000ul
+#define PPCMSGTAG_DATA 0x80025000ul
+#define PPCMSGTAG_MSGID 0x80025002ul
 
 /* PPCRunKernelObjectFPU returns a DOUBLE in d0:d1 */
 static double run_fpu(APTR o, APTR m)
@@ -214,6 +225,37 @@ int main(int argc, char **argv)
         check(got & SIGBREAKF_CTRL_F, "PPCSignalTask to it; PPCSignal from it to a 68k task");
         while (task && !PPCDeleteTask(task))
             Delay(5);
+    }
+
+    /* PowerUp ports on the 68k side: a PPC task sends to ours, we reply */
+    {
+        struct TagItem port_tags[] = {{PPCPORTTAG_NAME, (ULONG)"powerup_test port"}, {TAG_DONE, 0}};
+        APTR port = PPCCreatePort(port_tags), ports[2], list, from, m;
+        struct TagItem tags[] = {
+            {PPCTASKTAG_ARG1, 8}, {PPCTASKTAG_ARG2, (ULONG)"powerup_test port"},
+            {PPCTASKTAG_ARG3, (ULONG)FindTask(0)}, {PPCTASKTAG_NAME, (ULONG)"powerup sender"}, {TAG_DONE, 0},
+        };
+        ULONG got;
+
+        check(port != 0, "PPCCreatePort on the 68k");
+        ports[0] = port;
+        ports[1] = 0;
+        list = port ? PPCCreatePortList(ports, SIGBREAKF_CTRL_C) : 0;
+        SetSignal(0, SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_C);
+        task = list ? (APTR)PPCCreateTask(o, tags) : 0;
+        from = task ? PPCWaitPortList(list) : 0;
+        m = from == port ? PPCGetMessage(port) : 0;
+        check(m && PPCGetMessageAttr(m, PPCMSGTAG_DATA) == 0xfeedf00dul && PPCGetMessageAttr(m, PPCMSGTAG_MSGID) == 0x1234,
+              "PPCWaitPortList, PPCGetMessage: a message from a PPC task");
+        if (m)
+            PPCReplyMessage(m);
+        got = task ? Wait(SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_C) : 0;
+        check(got & SIGBREAKF_CTRL_E, "PPCReplyMessage: the PPC task got the reply");
+        if (list)
+            PPCDeletePortList(list);
+        while (task && !PPCDeleteTask(task))
+            Delay(5);
+        check(port && PPCDeletePort(port), "PPCDeletePort on the 68k");
     }
 
     /* the same object again, from memory */

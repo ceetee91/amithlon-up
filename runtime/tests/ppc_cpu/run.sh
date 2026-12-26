@@ -13,20 +13,28 @@ mkdir -p "$OUT"
 PPC_CC="clang --target=powerpc-unknown-linux-gnu -mcpu=604e -O2 -ffreestanding -fno-builtin -nostdlib -fno-pic \
         -fno-stack-protector -ffp-contract=fast -Wall -Werror -Wno-unused-function"
 LINK="ld.lld -m elf32ppc -static -e _start -Ttext=0x01000000"
+# JIT=1 runs ppc_run with its JIT (x86-64 only: with HOST=x86_64 here).
+[ "${JIT:-}" = 1 ] && export PPC_JIT=1
 # HOST=x86_64 builds ppc_run for x86-64 (as amithlon-ppc is) and runs it
 # with qemu-x86_64; otherwise it is built for the machine running this.
 if [ "${HOST:-}" = x86_64 ]; then
-    x86_64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror -o "$OUT/ppc_run.bin" ppc_run.c ../../userspace/ppc/ppc_cpu.c -lm
+    x86_64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror -o "$OUT/ppc_run.bin" ppc_run.c ../../userspace/ppc/ppc_cpu.c ../../userspace/ppc/ppc_jit.c -lm
     printf '#!/bin/sh\nexec qemu-x86_64 "$(dirname "$0")/ppc_run.bin" "$@"\n' > "$OUT/ppc_run"
     chmod +x "$OUT/ppc_run"
 else
-    cc -O2 -Wall -Wextra -Werror -o "$OUT/ppc_run" ppc_run.c ../../userspace/ppc/ppc_cpu.c -lm
+    cc -O2 -Wall -Wextra -Werror -o "$OUT/ppc_run" ppc_run.c ../../userspace/ppc/ppc_cpu.c ../../userspace/ppc/ppc_jit.c -lm
 fi
 $PPC_CC -c -o "$OUT/start.o" programs/start.S
 failed=0
-for p in integers floats control; do
+for p in integers floats control selfmod; do
     $PPC_CC -c -o "$OUT/$p.o" programs/$p.c
-    $LINK -o "$OUT/$p.elf" "$OUT/start.o" "$OUT/$p.o"
+    extra=
+    if [ $p = selfmod ]; then
+        # it writes code into a section that is writable and executable
+        $PPC_CC -c -o "$OUT/selfmod_code.o" programs/selfmod_code.S
+        extra="$OUT/selfmod_code.o"
+    fi
+    $LINK -o "$OUT/$p.elf" "$OUT/start.o" "$OUT/$p.o" $extra
     set +e
     qemu-powerpc -cpu 604e "$OUT/$p.elf" > "$OUT/$p.qemu"; q=$?
     "$OUT/ppc_run" "$OUT/$p.elf" --stats > "$OUT/$p.ours"; o=$?

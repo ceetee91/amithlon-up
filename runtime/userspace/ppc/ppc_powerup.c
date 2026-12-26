@@ -291,12 +291,13 @@ static size_t c_format(char *out, size_t size, uint32_t format, struct varargs *
 #define PPCPORTERROR_PORTEXISTS 3
 #define PPCPORTERROR_NOTFOUND 4
 
-/* In the pool: a List of messages at 0, the name at 16. Messages: a Node,
- * then reply port 16, data 20, length 24, id 28, type 32 (0 normal, 1 reply). */
+/* The ports' layout: include/amithlon_ppc.h (AMITHLON_PU_*). A port
+ * belongs to a PPC task ("owner") or to a 68k task ("owner68k"). */
 struct powerup_port {
     struct powerup_port *next;
     uint32_t address;
     struct task *owner;
+    uint32_t owner68k;
     int signal, users;
 };
 static struct powerup_port *powerup_ports;
@@ -314,17 +315,210 @@ static struct powerup_port *pu_port_named(const char *name)
     if (!name)
         return 0;
     for (struct powerup_port *p = powerup_ports; p; p = p->next)
-        if (!strcmp(amiga_string(p->address + 16), name))
+        if (!strcmp(amiga_string(p->address + AMITHLON_PU_PORT_NAME), name))
             return p;
     return 0;
 }
 
+/* The rest, with the lock held. */
 static void pu_put(struct powerup_port *p, uint32_t message, uint32_t type)
 {
     wr32(message + 32, type);
     list_add_tail(p->address, message);
     if (p->owner)
         signal_task(p->owner, 1u << p->signal);
+    else if (p->owner68k)
+        signal_68k(p->owner68k, 1u << p->signal);
+}
+
+/* For a PPC task t, or (t 0) the 68k task owner68k with its signal. */
+static uint32_t pu_create_port(struct task *t, uint32_t owner68k, int signal, uint32_t tags)
+{
+    uint32_t name = tag_data(PPCPORTTAG_NAME, 0, tags), error = tag_data(PPCPORTTAG_ERROR, 0, tags);
+    uint32_t code = PPCPORTERROR_OK, address = 0;
+    struct powerup_port *p = 0;
+
+    if (name && pu_port_named(amiga_string(name))) {
+        code = PPCPORTERROR_PORTEXISTS;
+    } else {
+        int bit = t ? alloc_signal(t, -1) : signal;
+
+        address = bit >= 0 ? pool_alloc(AMITHLON_PU_PORT_SIZE) : 0;
+        p = address ? calloc(1, sizeof(*p)) : 0;
+        if (bit < 0) {
+            code = PPCPORTERROR_SIGNAL;
+        } else if (!p) {
+            if (address)
+                pool_free(address);
+            address = 0;
+            if (t)
+                t->allocated &= ~(1u << bit);
+            code = PPCPORTERROR_MEMORY;
+        } else {
+            list_new(address);
+            if (name)
+                snprintf(amiga_string(address + AMITHLON_PU_PORT_NAME), 64, "%s", amiga_string(name));
+            wr32(address + AMITHLON_PU_PORT_OWNER68K, t ? 0 : owner68k);
+            wr32(address + AMITHLON_PU_PORT_SIGNAL, (uint32_t)bit);
+            p->address = address;
+            p->owner = t;
+            p->owner68k = t ? 0 : owner68k;
+            p->signal = bit;
+            p->next = powerup_ports;
+            powerup_ports = p;
+        }
+    }
+    if (error)
+        wr32(error, code);
+    return address;
+}
+
+static uint32_t pu_delete_port(uint32_t address)
+{
+    for (struct powerup_port **p = &powerup_ports; *p; p = &(*p)->next)
+        if ((*p)->address == address) {
+            struct powerup_port *gone = *p;
+
+            if (gone->users || !list_empty(address))
+                return 0;
+            if (gone->owner)
+                gone->owner->allocated &= ~(1u << gone->signal);
+            *p = gone->next;
+            pool_free(gone->address);
+            free(gone);
+            return 1;
+        }
+    return 0;
+}
+
+static uint32_t pu_obtain_port(uint32_t tags)
+{
+    struct powerup_port *p = pu_port_named(amiga_string(tag_data(PPCPORTTAG_NAME, 0, tags)));
+    uint32_t error = tag_data(PPCPORTTAG_ERROR, 0, tags);
+
+    if (p)
+        p->users++;
+    if (error)
+        wr32(error, p ? PPCPORTERROR_OK : PPCPORTERROR_NOTFOUND);
+    return p ? p->address : 0;
+}
+
+static uint32_t pu_release_port(uint32_t address)
+{
+    struct powerup_port *p = pu_port(address);
+
+    if (!p || !p->users)
+        return 0;
+    p->users--;
+    return 1;
+}
+
+static uint32_t pu_create_message(uint32_t reply_port)
+{
+    uint32_t m = pool_alloc(AMITHLON_PU_MSG_SIZE);
+
+    if (m)
+        wr32(m + 16, reply_port);
+    return m;
+}
+
+static uint32_t pu_send(uint32_t port, uint32_t message, uint32_t data, uint32_t length, uint32_t id)
+{
+    struct powerup_port *p = pu_port(port);
+
+    if (!p || !message)
+        return 0;
+    wr32(message + 20, data);
+    wr32(message + 24, length);
+    wr32(message + 28, id);
+    pu_put(p, message, 0);
+    return 1;
+}
+
+static uint32_t pu_reply(uint32_t message)
+{
+    struct powerup_port *p = message ? pu_port(rd32(message + 16)) : 0;
+
+    if (!p)
+        return 0;
+    pu_put(p, message, 1);
+    return 1;
+}
+
+static uint32_t pu_get_message(uint32_t port)
+{
+    return pu_port(port) ? list_rem_head(port) : 0;
+}
+
+static uint32_t pu_message_attr(uint32_t message, uint32_t attribute)
+{
+    switch (attribute) {
+    case PPCMSGTAG_DATA: return rd32(message + 20);
+    case PPCMSGTAG_DATALENGTH: return rd32(message + 24);
+    case PPCMSGTAG_MSGID: return rd32(message + 28);
+    case PPCMSGTAG_MSGTYPE: return rd32(message + 32);
+    default: return 0;
+    }
+}
+
+/* Port lists: up to 32 ports at 0 (0 where there is none), the received
+ * signals at 124, the extended signals at 128. */
+static uint32_t pu_create_port_list(uint32_t ports, uint32_t signals)
+{
+    uint32_t list = pool_alloc(4 * 33), i = 0;
+
+    if (!list)
+        return 0;
+    for (uint32_t p = ports; p && rd32(p) && i < 31; p += 4)
+        wr32(list + 4 * i++, rd32(p));
+    wr32(list + 128, signals);
+    return list;
+}
+
+static uint32_t pu_add_port_list(uint32_t list, uint32_t port)
+{
+    for (uint32_t i = 0; i < 31; ++i)
+        if (!rd32(list + 4 * i)) {
+            wr32(list + 4 * i, port);
+            return 1;
+        }
+    return 0;
+}
+
+static void pu_rem_port_list(uint32_t list, uint32_t port)
+{
+    for (uint32_t i = 0; i < 31; ++i)
+        if (rd32(list + 4 * i) == port)
+            wr32(list + 4 * i, 0);
+}
+
+/* The first port of the list with a message, or 0; and the signals of
+ * its ports for the owner to wait for. */
+static uint32_t pu_port_list_ready(uint32_t list, uint32_t *mask)
+{
+    *mask = 0;
+    for (uint32_t i = 0; i < 31; ++i) {
+        uint32_t port = rd32(list + 4 * i);
+        struct powerup_port *p = port ? pu_port(port) : 0;
+
+        if (!p)
+            continue;
+        if (!list_empty(port))
+            return port;
+        *mask |= 1u << p->signal;
+    }
+    return 0;
+}
+
+static uint32_t pu_port_list_attr(uint32_t list, uint32_t attribute)
+{
+    return attribute == 0x80026001 ? rd32(list + 124) : rd32(list + 128);
+}
+
+static void pu_set_port_list_attr(uint32_t list, uint32_t attribute, uint32_t value)
+{
+    if (attribute == 0x80026000)
+        wr32(list + 128, value);
 }
 
 /* --- 64-bit values -------------------------------------------------------------------------- */
@@ -543,130 +737,38 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
     case POWERUP_PPCCacheClearE:
     case POWERUP_PPCCacheInvalidE:
     case POWERUP_PPCCacheTrashE:
-        return 0;   /* one memory, no caches to keep */
+        ppc_jit_flush();    /* one memory: only the JIT's code to forget */
+        return 0;
 
     case POWERUP_PPCCreatePort: {
-        uint32_t name = tag_data(PPCPORTTAG_NAME, 0, R(3)), error = tag_data(PPCPORTTAG_ERROR, 0, R(3));
-        uint32_t code = PPCPORTERROR_OK, address = 0;
-        struct powerup_port *p = 0;
+        uint32_t r;
 
         lock();
-        if (name && pu_port_named(amiga_string(name))) {
-            code = PPCPORTERROR_PORTEXISTS;
-        } else {
-            int bit = alloc_signal(t, -1);
-
-            address = bit >= 0 ? pool_alloc(16 + 64) : 0;
-            p = address ? calloc(1, sizeof(*p)) : 0;
-            if (bit < 0) {
-                code = PPCPORTERROR_SIGNAL;
-            } else if (!p) {
-                pool_free(address);
-                address = 0;
-                t->allocated &= ~(1u << bit);
-                code = PPCPORTERROR_MEMORY;
-            } else {
-                list_new(address);
-                if (name)
-                    snprintf(amiga_string(address + 16), 64, "%s", amiga_string(name));
-                p->address = address;
-                p->owner = t;
-                p->signal = bit;
-                p->next = powerup_ports;
-                powerup_ports = p;
-            }
-        }
+        r = pu_create_port(t, 0, -1, R(3));
         unlock();
-        if (error)
-            wr32(error, code);
-        return address;
+        return r;
     }
-    case POWERUP_PPCDeletePort: {
-        lock();
-        for (struct powerup_port **p = &powerup_ports; *p; p = &(*p)->next)
-            if ((*p)->address == R(3)) {
-                struct powerup_port *gone = *p;
-
-                if (gone->owner)
-                    gone->owner->allocated &= ~(1u << gone->signal);
-                *p = gone->next;
-                pool_free(gone->address);
-                free(gone);
-                break;
-            }
-        unlock();
-        return 1;
-    }
-    case POWERUP_PPCObtainPort: {
-        struct powerup_port *p;
-        uint32_t error = tag_data(PPCPORTTAG_ERROR, 0, R(3));
-
-        lock();
-        p = pu_port_named(amiga_string(tag_data(PPCPORTTAG_NAME, 0, R(3))));
-        if (p)
-            p->users++;
-        unlock();
-        if (error)
-            wr32(error, p ? PPCPORTERROR_OK : PPCPORTERROR_NOTFOUND);
-        return p ? p->address : 0;
-    }
-    case POWERUP_PPCReleasePort: {
-        struct powerup_port *p;
-
-        lock();
-        p = pu_port(R(3));
-        if (p && p->users)
-            p->users--;
-        unlock();
-        return 1;
-    }
-    case POWERUP_PPCCreateMessage: {
-        uint32_t m;
-
-        lock();
-        m = pool_alloc(40);
-        unlock();
-        if (m)
-            wr32(m + 16, R(3));
-        return m;
-    }
+#define LOCKED(expression)          \
+    do {                            \
+        uint32_t r_;                \
+        lock();                     \
+        r_ = (expression);          \
+        unlock();                   \
+        return r_;                  \
+    } while (0)
+    case POWERUP_PPCDeletePort: LOCKED(pu_delete_port(R(3)));
+    case POWERUP_PPCObtainPort: LOCKED(pu_obtain_port(R(3)));
+    case POWERUP_PPCReleasePort: LOCKED(pu_release_port(R(3)));
+    case POWERUP_PPCCreateMessage: LOCKED(pu_create_message(R(3)));
     case POWERUP_PPCDeleteMessage:
         lock();
-        pool_free(R(3));
+        if (R(3))
+            pool_free(R(3));
         unlock();
         return 0;
-    case POWERUP_PPCSendMessage: {
-        struct powerup_port *p;
-
-        lock();
-        p = pu_port(R(3));
-        if (p) {
-            wr32(R(4) + 20, R(5));
-            wr32(R(4) + 24, R(6));
-            wr32(R(4) + 28, R(7));
-            pu_put(p, R(4), 0);
-        }
-        unlock();
-        return p != 0;
-    }
-    case POWERUP_PPCReplyMessage: {
-        struct powerup_port *p;
-
-        lock();
-        p = pu_port(rd32(R(3) + 16));
-        if (p)
-            pu_put(p, R(3), 1);
-        unlock();
-        return 0;
-    }
-    case POWERUP_PPCGetMessage: {
-        uint32_t m;
-
-        lock();
-        m = pu_port(R(3)) ? list_rem_head(R(3)) : 0;
-        unlock();
-        return m;
-    }
+    case POWERUP_PPCSendMessage: LOCKED(pu_send(R(3), R(4), R(5), R(6), R(7)));
+    case POWERUP_PPCReplyMessage: LOCKED(pu_reply(R(3)));
+    case POWERUP_PPCGetMessage: LOCKED(pu_get_message(R(3)));
     case POWERUP_PPCWaitPort: {
         struct powerup_port *p;
 
@@ -677,77 +779,44 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         unlock();
         return p ? rd32(R(3)) : 0;
     }
-    case POWERUP_PPCGetMessageAttr:
-        switch (R(4)) {
-        case PPCMSGTAG_DATA: return rd32(R(3) + 20);
-        case PPCMSGTAG_DATALENGTH: return rd32(R(3) + 24);
-        case PPCMSGTAG_MSGID: return rd32(R(3) + 28);
-        case PPCMSGTAG_MSGTYPE: return rd32(R(3) + 32);
-        default: return 0;
-        }
-
-    /* port lists: a NULL-ended array of ports, its signals */
-    case POWERUP_PPCCreatePortList: {
-        uint32_t list;
-
-        lock();
-        list = pool_alloc(4 * 33);
-        unlock();
-        if (list) {
-            uint32_t i = 0;
-
-            for (uint32_t p = R(3); p && rd32(p) && i < 32; p += 4)
-                wr32(list + 4 * i++, rd32(p));
-            wr32(list + 128, R(4));
-        }
-        return list;
-    }
+    case POWERUP_PPCGetMessageAttr: LOCKED(pu_message_attr(R(3), R(4)));
+    case POWERUP_PPCCreatePortList: LOCKED(pu_create_port_list(R(3), R(4)));
     case POWERUP_PPCDeletePortList:
         lock();
-        pool_free(R(3));
+        if (R(3))
+            pool_free(R(3));
         unlock();
         return 0;
-    case POWERUP_PPCAddPortList:
-        for (uint32_t i = 0; i < 32; ++i)
-            if (!rd32(R(3) + 4 * i)) {
-                wr32(R(3) + 4 * i, R(4));
-                return 1;
-            }
-        return 0;
+    case POWERUP_PPCAddPortList: LOCKED(pu_add_port_list(R(3), R(4)));
     case POWERUP_PPCRemPortList:
-        for (uint32_t i = 0; i < 32; ++i)
-            if (rd32(R(3) + 4 * i) == R(4))
-                wr32(R(3) + 4 * i, 0);
+        lock();
+        pu_rem_port_list(R(3), R(4));
+        unlock();
         return 0;
     case POWERUP_PPCWaitPortList: {
-        uint32_t mask = rd32(R(3) + 128), got;
+        uint32_t mask, got, port;
 
         lock();
         for (;;) {
-            for (uint32_t i = 0; i < 32; ++i) {
-                uint32_t port = rd32(R(3) + 4 * i);
-
-                if (port && pu_port(port) && !list_empty(port)) {
-                    unlock();
-                    return port;
-                }
-                if (port && pu_port(port))
-                    mask |= 1u << pu_port(port)->signal;
-            }
-            got = wait_signals(t, mask, 0);
+            port = pu_port_list_ready(R(3), &mask);
+            if (port)
+                break;
+            got = wait_signals(t, mask | rd32(R(3) + 128), 0);
             if (got & rd32(R(3) + 128)) {
                 wr32(R(3) + 124, got & rd32(R(3) + 128));
-                unlock();
-                return 0;
+                break;
             }
         }
+        unlock();
+        return port;
     }
-    case POWERUP_PPCGetPortListAttr:
-        return R(4) == 0x80026001 ? rd32(R(3) + 124) : rd32(R(3) + 128);
+    case POWERUP_PPCGetPortListAttr: LOCKED(pu_port_list_attr(R(3), R(4)));
     case POWERUP_PPCSetPortListAttr:
-        if (R(4) == 0x80026000)
-            wr32(R(3) + 128, R(5));
+        lock();
+        pu_set_port_list_attr(R(3), R(4), R(5));
+        unlock();
         return 0;
+#undef LOCKED
 
     case POWERUP_PPCInsert:
     case POWERUP_PPCInsertSync:
@@ -1008,4 +1077,49 @@ int powerup_call(struct ppc_cpu *cpu, uint32_t number)
     }
     cpu->gpr[3] = powerup_function(cpu, t, number);
     return 0;
+}
+
+/* --- the 68k side of ppc.library's ports: AMITHLON_PPC_KERNEL, with the lock held ---------- */
+
+void powerup_from_68k(uint32_t request)
+{
+#define ARG(n) rd32(request + offsetof(struct amithlon_ppc_kernel, args) + 4 * (n))
+    uint32_t function = rd32(request + offsetof(struct amithlon_ppc_kernel, function));
+    uint32_t task = rd32(request + offsetof(struct amithlon_ppc_kernel, task));
+    uint32_t result = 0, result2 = 0;
+
+    switch (function) {
+    case POWERUP_PPCCreatePort: result = pu_create_port(0, task, (int)ARG(1), ARG(0)); break;
+    case POWERUP_PPCDeletePort: result = pu_delete_port(ARG(0)); break;
+    case POWERUP_PPCObtainPort: result = pu_obtain_port(ARG(0)); break;
+    case POWERUP_PPCReleasePort: result = pu_release_port(ARG(0)); break;
+    case POWERUP_PPCCreateMessage: result = pu_create_message(ARG(0)); break;
+    case POWERUP_PPCDeleteMessage:
+        if (ARG(0))
+            pool_free(ARG(0));
+        break;
+    case POWERUP_PPCSendMessage: result = pu_send(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)); break;
+    case POWERUP_PPCReplyMessage: result = pu_reply(ARG(0)); break;
+    case POWERUP_PPCGetMessage: result = pu_get_message(ARG(0)); break;
+    case POWERUP_PPCGetMessageAttr: result = pu_message_attr(ARG(0), ARG(1)); break;
+    case POWERUP_PPCCreatePortList: result = pu_create_port_list(ARG(0), ARG(1)); break;
+    case POWERUP_PPCDeletePortList:
+        if (ARG(0))
+            pool_free(ARG(0));
+        break;
+    case POWERUP_PPCAddPortList: result = pu_add_port_list(ARG(0), ARG(1)); break;
+    case POWERUP_PPCRemPortList: pu_rem_port_list(ARG(0), ARG(1)); break;
+    case POWERUP_PPCWaitPortList: result = pu_port_list_ready(ARG(0), &result2); break;
+    case POWERUP_PPCGetPortListAttr: result = pu_port_list_attr(ARG(0), ARG(1)); break;
+    case POWERUP_PPCSetPortListAttr: pu_set_port_list_attr(ARG(0), ARG(1), ARG(2)); break;
+    default:
+        say("68k kernel call %u is not one of the ports'\n", function);
+        break;
+    }
+#undef ARG
+    wr32(request + offsetof(struct amithlon_ppc_kernel, result), result);
+    wr32(request + offsetof(struct amithlon_ppc_kernel, result2), result2);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    wr32(request + offsetof(struct amithlon_ppc_kernel, done), 1);
+    signal_68k(task, rd32(request + offsetof(struct amithlon_ppc_kernel, mask)));
 }
