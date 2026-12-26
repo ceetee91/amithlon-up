@@ -34,6 +34,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../../include/amithlon_ppc.h"
+#include "../../include/amithlon_powerup.h"
 #include "ppc_daemon.h"
 
 #define SPACE (1ull << 32)
@@ -432,6 +433,8 @@ static int native(struct ppc_cpu *cpu, uint32_t number)
         return STOP_RETURN;
     if (number == NATIVE_EXIT)
         return STOP_EXIT;
+    if (number >= AMITHLON_POWERUP_NATIVE && number <= AMITHLON_POWERUP_UNKNOWN)
+        return powerup_call(cpu, number - AMITHLON_POWERUP_NATIVE);
     return warpos_call(cpu, number);
 }
 
@@ -559,6 +562,8 @@ static void serve_run(struct task *t, uint32_t block)
 
         t->cpu.fpr[1 + i] = bits;
     }
+    if ((flags & (PPF_LINEAR | AMITHLON_PPF_R13)) == (PPF_LINEAR | AMITHLON_PPF_R13))
+        t->cpu.gpr[13] = rd32(args + PPC_ARGS_REGS + 32);
     t->cpu.gpr[0] = 0x57415250;     /* "WARP", as WarpOS passes it */
     t->cpu.lr = stubs;
     t->cpu.pc = offset ? rd32(code + offset + 2) : code;
@@ -901,7 +906,11 @@ static void message(const struct amithlon_ppc_message *m)
         say("the Amiga has let go\n");
         break;
     case AMITHLON_PPC_SIGNAL:
+        /* a TaskPPC, or a 68k task whose mirror it is (ppc.library's PPCSignalTask) */
         t = task_of_taskppc(m->a);
+        for (struct task *u = tasks; !t && u; u = u->next)
+            if (u->mirror == m->a)
+                t = u;
         if (t) {
             t->signals |= m->b;
             pthread_cond_broadcast(&t->wake);

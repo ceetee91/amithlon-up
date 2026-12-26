@@ -61,6 +61,8 @@ struct PPCBase {
     APTR PPC_PPCLib;
 };
 static struct PPCBase *base;
+_Static_assert(__builtin_offsetof(struct PPCBase, PPC_DosLib) == AMITHLON_PPC_BASE_DOSLIB, "PPC_DosLib");
+_Static_assert(__builtin_offsetof(struct PPCBase, PPC_PPCLib) == AMITHLON_PPC_BASE_PPCLIB, "PPC_PPCLib");
 
 struct PPCArgs {
     APTR PP_Code;
@@ -478,6 +480,14 @@ static void CausePPCInterrupt(void)
 {
 }
 
+/* Private, at -114, for ppc.library: signals to a PPC task, given by its
+ * TaskPPC or by the 68k task it mirrors. */
+static void AmithlonSignalPPC(APTR task R(a0), ULONG mask R(d0))
+{
+    if (ready())
+        native.ppcn_send(AMITHLON_PPC_SIGNAL, (ULONG)task, mask);
+}
+
 /* --- the library ------------------------------------------------------------------------ */
 
 static struct Library *LibOpen(struct PPCBase *b R(a6))
@@ -554,7 +564,9 @@ static const APTR functions[] = {
     SetCache68K,        /*  -96 */
     CreatePPCTask,      /* -102 */
     CausePPCInterrupt,  /* -108 */
-    NULL10, NULL10, NULL10, LibNull,        /* -114 to -294 */
+    AmithlonSignalPPC,  /* -114, private */
+    LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull, LibNull,
+    NULL10, NULL10,     /* -120 to -294 */
     P10(0), P10(10), P10(20), P10(30), P10(40), P10(50), P10(60), P10(70), P10(80),
     P(90), P(91), P(92), P(93), P(94), P(95), P(96), P(97), P(98),     /* -300 to -888 */
     (APTR)-1,

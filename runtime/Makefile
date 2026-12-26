@@ -151,7 +151,7 @@ $(O)/gl/amithlon-gl: $(O)/amithlon-gl mkgl.py
 # "make PPC=1 initramfs" puts it into the image. PPC_CC is a compiler for
 # x86-64 with a static glibc.
 PPC_CC ?= $(GL_CC)
-PPC_SOURCES := userspace/ppc/ppc_daemon.c userspace/ppc/ppc_warpos.c userspace/ppc/ppc_cpu.c
+PPC_SOURCES := userspace/ppc/ppc_daemon.c userspace/ppc/ppc_warpos.c userspace/ppc/ppc_powerup.c userspace/ppc/ppc_cpu.c
 ppc: $(O)/amithlon-ppc
 $(O)/amithlon-ppc: $(PPC_SOURCES) userspace/ppc/ppc_daemon.h userspace/ppc/ppc_cpu.h include/amithlon_ppc.h | $(O)
 	$(PPC_CC) -static -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o $@ $(PPC_SOURCES) \

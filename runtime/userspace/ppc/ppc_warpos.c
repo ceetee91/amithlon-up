@@ -17,6 +17,7 @@
 #include <time.h>
 #include "../../include/amithlon_ppc.h"
 #include "ppc_daemon.h"
+#include "ppc_kernel.h"
 
 #define R(n) (cpu->gpr[n])
 
@@ -38,14 +39,14 @@
 
 /* --- lists, as exec has them ------------------------------------------------------- */
 
-static void list_new(uint32_t l)
+void list_new(uint32_t l)
 {
     wr32(l, l + 4);
     wr32(l + 4, 0);
     wr32(l + 8, l);
 }
 
-static void list_add_head(uint32_t l, uint32_t n)
+void list_add_head(uint32_t l, uint32_t n)
 {
     uint32_t head = rd32(l);
 
@@ -55,7 +56,7 @@ static void list_add_head(uint32_t l, uint32_t n)
     wr32(l, n);
 }
 
-static void list_add_tail(uint32_t l, uint32_t n)
+void list_add_tail(uint32_t l, uint32_t n)
 {
     uint32_t last = rd32(l + 8);
 
@@ -65,7 +66,7 @@ static void list_add_tail(uint32_t l, uint32_t n)
     wr32(l + 8, n);
 }
 
-static void list_remove(uint32_t n)
+void list_remove(uint32_t n)
 {
     uint32_t succ = rd32(n), pred = rd32(n + 4);
 
@@ -73,7 +74,7 @@ static void list_remove(uint32_t n)
     wr32(succ + 4, pred);
 }
 
-static uint32_t list_rem_head(uint32_t l)
+uint32_t list_rem_head(uint32_t l)
 {
     uint32_t n = rd32(l);
 
@@ -83,7 +84,7 @@ static uint32_t list_rem_head(uint32_t l)
     return n;
 }
 
-static uint32_t list_rem_tail(uint32_t l)
+uint32_t list_rem_tail(uint32_t l)
 {
     uint32_t n = rd32(l + 8);
 
@@ -93,7 +94,7 @@ static uint32_t list_rem_tail(uint32_t l)
     return n;
 }
 
-static void list_insert(uint32_t l, uint32_t n, uint32_t pred)
+void list_insert(uint32_t l, uint32_t n, uint32_t pred)
 {
     if (!pred) {
         list_add_head(l, n);
@@ -109,7 +110,7 @@ static void list_insert(uint32_t l, uint32_t n, uint32_t pred)
     }
 }
 
-static void list_enqueue(uint32_t l, uint32_t n)
+void list_enqueue(uint32_t l, uint32_t n)
 {
     int8_t pri = (int8_t)rd8(n + 9);
     uint32_t at;
@@ -121,7 +122,7 @@ static void list_enqueue(uint32_t l, uint32_t n)
     list_insert(l, n, rd32(at + 4) == l ? 0 : rd32(at + 4));
 }
 
-static uint32_t list_find_name(uint32_t start, const char *name)
+uint32_t list_find_name(uint32_t start, const char *name)
 {
     for (uint32_t n = rd32(start); n && rd32(n); n = rd32(n)) {
         const char *own = amiga_string(rd32(n + 10));
@@ -132,7 +133,7 @@ static uint32_t list_find_name(uint32_t start, const char *name)
     return 0;
 }
 
-static int list_empty(uint32_t l)
+int list_empty(uint32_t l)
 {
     return rd32(rd32(l)) == 0;
 }
@@ -144,7 +145,7 @@ static int list_empty(uint32_t l)
 #define TAG_MORE 2
 #define TAG_SKIP 3
 
-static uint32_t tag_next(uint32_t *list)
+uint32_t tag_next(uint32_t *list)
 {
     uint32_t ti = *list;
 
@@ -173,7 +174,7 @@ static uint32_t tag_next(uint32_t *list)
     return 0;
 }
 
-static uint32_t tag_find(uint32_t tag, uint32_t list)
+uint32_t tag_find(uint32_t tag, uint32_t list)
 {
     for (uint32_t ti; (ti = tag_next(&list));)
         if (rd32(ti) == tag)
@@ -181,7 +182,7 @@ static uint32_t tag_find(uint32_t tag, uint32_t list)
     return 0;
 }
 
-static uint32_t tag_data(uint32_t tag, uint32_t fallback, uint32_t list)
+uint32_t tag_data(uint32_t tag, uint32_t fallback, uint32_t list)
 {
     uint32_t ti = tag_find(tag, list);
 
@@ -190,14 +191,8 @@ static uint32_t tag_data(uint32_t tag, uint32_t fallback, uint32_t list)
 
 /* --- RawDoFmt ------------------------------------------------------------------------ */
 
-struct sink {
-    struct task *t;
-    uint32_t proc, data;        /* PPC PutChProc and its data, or a buffer at data */
-    char *text;                 /* or into this */
-    size_t used, size;
-};
 
-static void sink_put(struct sink *s, char c)
+void sink_put(struct sink *s, char c)
 {
     if (s->text) {
         if (s->used + 1 < s->size)
@@ -212,7 +207,7 @@ static void sink_put(struct sink *s, char c)
 
 /* exec's RawDoFmt: %[flags][width][.limit][l]{d,u,x,X,c,s,b}; numbers are
  * words unless 'l'. Returns the address after the data used. */
-static uint32_t raw_do_fmt(struct sink *s, uint32_t format, uint32_t data)
+uint32_t raw_do_fmt(struct sink *s, uint32_t format, uint32_t data)
 {
     for (uint32_t f = format; f && rd8(f); ++f) {
         char c = (char)rd8(f), buffer[64], *text = buffer;
@@ -314,8 +309,9 @@ static uint32_t raw_do_fmt(struct sink *s, uint32_t format, uint32_t data)
 
 /* --- 68k calls ------------------------------------------------------------------------ */
 
-/* An exec function on the 68k: d0, d1, a0, a1 as given, a6 = SysBase. */
-static uint32_t exec_68k(struct task *t, int32_t lvo, uint32_t d0, uint32_t d1, uint32_t a0, uint32_t a1)
+/* A 68k function: base + lvo (or "code" if lvo is 0), with d0-d7/a0-a6
+ * from regs (15 longs), which get the results. a6 is the base if 0. */
+uint32_t function_68k(struct task *t, uint32_t base, int32_t lvo, uint32_t code, uint32_t regs[15])
 {
     uint32_t args, result;
 
@@ -324,19 +320,28 @@ static uint32_t exec_68k(struct task *t, int32_t lvo, uint32_t d0, uint32_t d1, 
     unlock();
     if (!args)
         return 0;
-    wr32(args + PPC_ARGS_CODE, sysbase);
+    wr32(args + PPC_ARGS_CODE, lvo ? base : code);
     wr32(args + PPC_ARGS_OFFSET, (uint32_t)lvo);
-    wr32(args + PPC_ARGS_REGS + 0, d0);
-    wr32(args + PPC_ARGS_REGS + 4, d1);
-    wr32(args + PPC_ARGS_REGS + 32, a0);
-    wr32(args + PPC_ARGS_REGS + 36, a1);
-    wr32(args + PPC_ARGS_REGS + 56, sysbase);
+    if (!regs[14])
+        regs[14] = base;
+    for (uint32_t i = 0; i < 15; ++i)
+        wr32(args + PPC_ARGS_REGS + 4 * i, regs[i]);
     call_68k(t, AMITHLON_PPC_RUN68K, args, 0, 0);
-    result = rd32(args + PPC_ARGS_REGS);
+    for (uint32_t i = 0; i < 15; ++i)
+        regs[i] = rd32(args + PPC_ARGS_REGS + 4 * i);
+    result = regs[0];
     lock();
     pool_free(args);
     unlock();
     return result;
+}
+
+/* An exec function on the 68k: d0, d1, a0, a1 as given, a6 = SysBase. */
+static uint32_t exec_68k(struct task *t, int32_t lvo, uint32_t d0, uint32_t d1, uint32_t a0, uint32_t a1)
+{
+    uint32_t regs[15] = {d0, d1, 0, 0, 0, 0, 0, 0, a0, a1, 0, 0, 0, 0, sysbase};
+
+    return function_68k(t, sysbase, lvo, 0, regs);
 }
 
 /* --- memory ------------------------------------------------------------------------------ */
@@ -356,7 +361,7 @@ static uint32_t memory_attributes(uint32_t attributes)
     return attributes & 0x800f0007u;
 }
 
-static uint32_t alloc_vec(struct task *t, uint32_t size, uint32_t attributes, uint32_t align, uint32_t pool)
+uint32_t alloc_vec(struct task *t, uint32_t size, uint32_t attributes, uint32_t align, uint32_t pool)
 {
     uint32_t real, address;
     struct block *b;
@@ -388,7 +393,7 @@ static uint32_t alloc_vec(struct task *t, uint32_t size, uint32_t attributes, ui
     return address;
 }
 
-static void free_vec(struct task *t, uint32_t address)
+void free_vec(struct task *t, uint32_t address)
 {
     uint32_t real = 0;
 
@@ -411,7 +416,7 @@ static void free_vec(struct task *t, uint32_t address)
 }
 
 /* Frees every block with this owner (or pool). */
-static void free_all(struct task *t, uint32_t owner, uint32_t pool)
+void free_all(struct task *t, uint32_t owner, uint32_t pool)
 {
     for (;;) {
         uint32_t address = 0;
@@ -473,7 +478,7 @@ static void signals_written(struct task *t)
 }
 
 /* With the lock held. */
-static void signal_task(struct task *t, uint32_t mask)
+void signal_task(struct task *t, uint32_t mask)
 {
     t->signals |= mask;
     signals_written(t);
@@ -481,7 +486,7 @@ static void signal_task(struct task *t, uint32_t mask)
 }
 
 /* Waits for any of "mask"; with the lock held. 0 at the deadline. */
-static uint32_t wait_signals(struct task *t, uint32_t mask, const struct timespec *deadline)
+uint32_t wait_signals(struct task *t, uint32_t mask, const struct timespec *deadline)
 {
     uint32_t got;
 
@@ -497,7 +502,7 @@ static uint32_t wait_signals(struct task *t, uint32_t mask, const struct timespe
     return got;
 }
 
-static int alloc_signal(struct task *t, int32_t number)
+int alloc_signal(struct task *t, int32_t number)
 {
     if (number >= 0 && number < 32) {
         if (t->allocated & (1u << number))
@@ -514,7 +519,7 @@ static int alloc_signal(struct task *t, int32_t number)
     return number;
 }
 
-static void deadline_after(struct timespec *deadline, uint32_t micros)
+void deadline_after(struct timespec *deadline, uint32_t micros)
 {
     clock_gettime(CLOCK_REALTIME, deadline);
     deadline->tv_sec += micros / 1000000;
@@ -561,7 +566,7 @@ static void semaphore_written(struct semaphore *s)
     wr32(s->address + 40, s->owner ? s->owner->taskppc : 0);                /* ss_Owner */
 }
 
-static void semaphore_init(uint32_t address)
+void semaphore_init(uint32_t address)
 {
     struct semaphore *s = semaphore_of(address, 1);
 
@@ -582,7 +587,7 @@ static int semaphore_free(struct semaphore *s, struct task *t, int shared)
 }
 
 /* With the lock held; 1 if obtained. */
-static int semaphore_obtain(struct task *t, uint32_t address, int shared, int try, const struct timespec *deadline)
+int semaphore_obtain(struct task *t, uint32_t address, int shared, int try, const struct timespec *deadline)
 {
     struct semaphore *s = semaphore_of(address, 1);
 
@@ -605,7 +610,7 @@ static int semaphore_obtain(struct task *t, uint32_t address, int shared, int tr
     return 1;
 }
 
-static void semaphore_release(struct task *t, uint32_t address)
+void semaphore_release(struct task *t, uint32_t address)
 {
     struct semaphore *s = semaphore_of(address, 0);
 
@@ -621,7 +626,7 @@ static void semaphore_release(struct task *t, uint32_t address)
     pthread_cond_broadcast(&semaphore_change);
 }
 
-static uint32_t semaphore_find(const char *name)
+uint32_t semaphore_find(const char *name)
 {
     for (struct semaphore *s = semaphores; s; s = s->next) {
         const char *own = amiga_string(rd32(s->address + 10));
@@ -714,7 +719,7 @@ void warpos_put_from_68k(uint32_t port, uint32_t message)
 
 static struct timespec time_base;
 
-static void sys_time(uint32_t tv)
+void sys_time(uint32_t tv)
 {
     struct timespec now;
 

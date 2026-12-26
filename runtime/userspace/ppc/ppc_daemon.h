@@ -130,6 +130,9 @@ void warpos_init_taskppc(struct task *t, const char *name);
 /* PutXMsg of the 68k to a PPC port; with the lock held */
 void warpos_put_from_68k(uint32_t port, uint32_t message);
 
+/* ppc_powerup.c */
+int powerup_call(struct ppc_cpu *cpu, uint32_t number);
+
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 #endif

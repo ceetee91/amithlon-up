@@ -109,6 +109,9 @@ struct amithlon_ppc_call {
 #define PPF_ASYNC 1
 #define PPF_LINEAR 2
 #define PPF_THROW 4
+/* Ours, for ppc.library's PowerUp code: with PPF_LINEAR, r13 (the small
+ * data base) comes from PP_REGS[8] (a0, unused then). */
+#define AMITHLON_PPF_R13 0x80000000u
 
 #define PPERR_SUCCESS 0
 #define PPERR_ASYNCERR 1
@@ -118,6 +121,9 @@ struct amithlon_ppc_call {
 /* The PPC entries of powerpc.library's jump table: LVO -300 is the first,
  * one every 6 bytes; their code is a native call with the slot's number. */
 #define AMITHLON_PPC_FIRST_LVO 300
+/* PowerPCBase fields that amithlon-ppc reads */
+#define AMITHLON_PPC_BASE_DOSLIB 38
+#define AMITHLON_PPC_BASE_PPCLIB 54     /* ppc.library puts itself there */
 #define AMITHLON_PPC_SLOTS 99     /* -300 to -888 */
 
 #endif
