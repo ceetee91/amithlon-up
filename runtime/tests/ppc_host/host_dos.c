@@ -93,6 +93,7 @@ struct object {
     char **entries;             /* ExNext */
     int entry_count;
     int interactive;
+    int exclusive;              /* MODE_NEWFILE: FFS holds it so until it is closed */
 };
 
 #define OBJECTS 4096
@@ -390,7 +391,13 @@ static uint32_t dos_open(const char *name, uint32_t mode)
     }
     if (host_trace)
         host_log("Open(\"%s\", %u) = %s\n", name, mode, path);
-    return new_handle(K_FILE, fd, path);
+    {
+        uint32_t fh = new_handle(K_FILE, fd, path);
+        struct object *o = objects[rd32(baddr(fh) + FH_ARGS) - 1];
+
+        o->exclusive = mode == MODE_NEWFILE;
+        return fh;
+    }
 }
 
 static uint32_t Open(struct regs *r, struct trap *t) { return dos_open(string_at(r->d[1]), r->d[2]); }
@@ -983,7 +990,31 @@ static uint32_t Rename(struct regs *r, struct trap *t)
     return DOSTRUE;
 }
 
-static uint32_t SetProtection(struct regs *r, struct trap *t) { return DOSTRUE; }
+/* As FFS does it: a file open with MODE_NEWFILE is in use until it is closed, so its
+ * protection cannot change (RAM-handler lets it); bzip2's ports find this out on disk. */
+static uint32_t SetProtection(struct regs *r, struct trap *t)
+{
+    char path[PATH_MAX];
+    int in_use = 0;
+
+    if (!host_name(string_at(r->d[1]), path, sizeof(path)))
+        return fail(ERROR_OBJECT_NOT_FOUND);
+    if (access(path, F_OK))
+        return fail(ERROR_OBJECT_NOT_FOUND);
+    if (ram_dir[0] && !strncmp(path, ram_dir, strlen(ram_dir)))
+        return DOSTRUE;
+    pthread_mutex_lock(&object_lock);
+    for (int i = 0; i < OBJECTS; ++i)
+        if (objects[i] && objects[i]->kind == K_FILE && objects[i]->exclusive && !strcmp(objects[i]->path, path))
+            in_use = 1;
+    pthread_mutex_unlock(&object_lock);
+    if (in_use) {
+        host_log("SetProtection(\"%s\"): it is open for writing, and FFS says 202 (object in use) to that\n",
+                 string_at(r->d[1]));
+        return fail(ERROR_OBJECT_IN_USE);
+    }
+    return DOSTRUE;
+}
 static uint32_t SetComment(struct regs *r, struct trap *t) { return DOSTRUE; }
 static uint32_t SetFileDate(struct regs *r, struct trap *t) { return DOSTRUE; }
 

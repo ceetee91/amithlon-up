@@ -20,6 +20,7 @@ Needs amitools' xdftool (pip install amitools): XDFTOOL names it.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,11 @@ def main():
              'Echo >SYS:Test/out.txt "amiga_run: begin"']
     for line in a.run:
         lines += ['Echo >>SYS:Test/out.txt "amiga_run: %s"' % line.replace('"', "'"),
-                  '%s >>SYS:Test/out.txt' % line,
+                  # AmigaOS's shell takes one output redirection: a second is an argument,
+                  # and ">>SYS:..." then asks for a volume named ">>SYS"
+                  # and SetEnv or Set take the rest of the line as the value, a redirection too
+                  line if re.search(r'(^|\s)>', line) or re.match(r'(?i)(set|setenv)\s', line)
+                  else '%s >>SYS:Test/out.txt' % line,
                   'Echo >>SYS:Test/out.txt "amiga_run: return code $RC"']
     lines += ['Echo >>SYS:Test/out.txt "amiga_run: end"', 'CD SYS:']
     if a.done:

@@ -1,0 +1,5 @@
+# Amithlon re-runs: bzip2 -c (one redirection), arc (it needs ppc.library), the MKD demo
+bzip2_c     build/aminet-test/bzip2 build/aminet-test/words.txt : bzip2 -c words.txt >RAM:c.bz2 ; List RAM:c.bz2 ; bzip2 -t RAM:c.bz2
+arc         build/ppc/ppc.library:LIBS/ppc.library build/ppc/runelf build/aminet-test/arc.elf build/aminet-test/words.txt : SetEnv TMPDIR T: ; runelf arc.elf a T:w.arc words.txt ; runelf arc.elf l T:w.arc
+lha         build/ppc/ppc.library:LIBS/ppc.library build/ppc/runelf build/aminet-test/lha build/aminet-test/small.lha : runelf lha v small.lha
+mkd_demo    build/aminet-test/MKD_ProGearSpec.wosexe : MKD_ProGearSpec.wosexe

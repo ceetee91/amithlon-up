@@ -31,7 +31,7 @@ def parse(path):
         line = line.strip()
         if not line or line.startswith('#'):
             continue
-        head, _, commands = line.partition(':')
+        head, _, commands = line.partition(' : ')
         words = head.split()
         jobs.append((words[0], words[1:], [c.strip() for c in commands.split(';') if c.strip()]))
     return jobs
