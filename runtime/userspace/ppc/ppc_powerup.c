@@ -395,6 +395,12 @@ static uint32_t pu_delete_port(uint32_t address)
     return 0;
 }
 
+/* for the end of a run: the task's own port (PPCTASKTAG_MSGPORT), lock held */
+uint32_t powerup_delete_port(uint32_t address)
+{
+    return pu_delete_port(address);
+}
+
 static uint32_t pu_obtain_port(uint32_t tags)
 {
     struct powerup_port *p = pu_port_named(amiga_string(tag_data(PPCPORTTAG_NAME, 0, tags)));
@@ -945,6 +951,12 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         case 0x80020016: case 0x80021015: return t->startup[1];
         case 0x80020017: case 0x80021016: return t->startup[2];
         case 0x80020018: case 0x80021017: return t->startup[3];
+        case 0x80020014: case 0x80021013:   /* PPCTASKTAG_MSGPORT, PPCTASKINFOTAG_MSGPORT */
+            lock();
+            if (t->want_port && !t->msgport)
+                t->msgport = pu_create_port(t, 0, -1, 0);
+            unlock();
+            return t->msgport;
         default: return 0;
         }
     case POWERUP_PPCSetTaskAttr:

@@ -1763,6 +1763,8 @@ static uint32_t load_hunks(const uint8_t *file, size_t size, const char *what)
         if (i)      /* the previous one's "next": before its data */
             wr32(addresses[i - 1] - 4, bptr(addresses[i] + 4));
         addresses[i] += 8;              /* the data */
+        if (getenv("PPC_HOST_SEGMENTS"))     /* where a pc of a crash is */
+            fprintf(stderr, "host: %s hunk %u at 0x%08x, %u bytes\n", what, i, addresses[i], sizes[i]);
     }
     seglist = bptr(addresses[0] - 4);
     while (at + 4 <= size) {

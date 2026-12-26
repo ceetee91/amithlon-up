@@ -164,7 +164,28 @@ static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e,
 #define ERROR_MEMORY 1
 #define ERROR_NOPC 2
 
+/* PPCGetObjectAttrs: TAG_USER + 0x23000 + n (objattr_demo of ppclibemu
+ * passes SCANSYMBOLHOOK as 0x80023003) */
+#define PPCELFINFOTAG_NAME 0x80023000ul
+#define PPCELFINFOTAG_RELOC 0x80023001ul
+#define PPCELFINFOTAG_GLOBAL 0x80023002ul
+#define PPCELFINFOTAG_SCANSYMBOLHOOK 0x80023003ul
+
+#define PPCELFINFOTYPE_SECTION 0
 #define PPCELFINFOTYPE_SYMBOL 1
+#define PPCELFINFOTYPE_COMSYMBOL 2
+
+#define STT_SECTION 3
+#define STT_FILE 4
+
+/* struct Hook of utility/hooks.h: h_Entry is called with a0 the hook,
+ * a2 the object and a1 the message */
+struct PPCHook {
+    struct MinNode h_MinNode;
+    ULONG (*h_Entry)(void);
+    ULONG (*h_SubEntry)(void);
+    APTR h_Data;
+};
 
 /* struct ModuleArgs */
 struct ModuleArgs {
@@ -692,7 +713,8 @@ static void PPCUnLoadObject(struct ElfObject *o R(a0))
 /* The object's entry with r3-r10 and f1-f8; f1 back in *f. */
 /* Runs code of an object on the PPC: at its entry, or (a thread, from the PPC's
  * PPCCreateTask with a pc) at "pc" with the small data base "sda". */
-static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
+static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, double *f, const ULONG *startup,
+                    BOOL msgport)
 {
     struct PPCArgs *args = AllocVec32(sizeof(*args), MEMF_PUBLIC | MEMF_CLEAR);
     ULONG result, i;
@@ -703,7 +725,7 @@ static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, d
         return 0;
     }
     args->PP_Code = (APTR)pc;
-    args->PP_Flags = PPF_LINEAR | AMITHLON_PPF_R13;
+    args->PP_Flags = PPF_LINEAR | AMITHLON_PPF_R13 | (msgport ? AMITHLON_PPF_MSGPORT : 0);
     for (i = 0; i < 8; ++i)
         args->PP_Regs[i] = arg ? arg[i] : 0;
     args->PP_Regs[8] = sda;
@@ -727,7 +749,7 @@ static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, d
 
 static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
 {
-    return o ? run_at(o->entry, o->sda_base, arg, farg, f, startup) : 0;
+    return o ? run_at(o->entry, o->sda_base, arg, farg, f, startup, FALSE) : 0;
 }
 
 static ULONG PPCRunObject(struct ElfObject *o R(a0), APTR message R(a1))
@@ -777,6 +799,7 @@ struct powerup_task {
     struct Task *parent;
     ULONG arg[8];
     ULONG startup[4];           /* PPCTASKTAG_STARTUP_MSG, _MSGDATA, _MSGLENGTH, _MSGID */
+    BOOL msgport;               /* PPCTASKTAG_MSGPORT */
     ULONG result;
     BYTE started_signal;
     volatile UBYTE done;
@@ -801,7 +824,7 @@ static void task_main(void)
 
     t = starting;
     Signal(t->parent, 1ul << t->started_signal);
-    t->result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
+    t->result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport);
     /* PowerUp: the startup message goes back to its reply port when the task ends;
      * that is how its creator learns of the end (ppclibemu's threadtest, msgtest) */
     if (t->startup[0])
@@ -847,6 +870,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
     t->stack_size = tag_data(PPCTASKTAG_STACKSIZE, 8192, tags);
     for (i = 0; i < 4; ++i)
         t->startup[i] = tag_data(0x80020015ul + i, 0, tags);   /* PPCTASKTAG_STARTUP_MSG... */
+    t->msgport = tag_data(0x80020014ul, 0, tags) != 0;         /* PPCTASKTAG_MSGPORT */
     if (error)
         *error = ERROR_OK;
 
@@ -857,7 +881,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
         ObtainSemaphore(&lock);
         AddTail((struct List *)&tasks, (struct Node *)t);
         ReleaseSemaphore(&lock);
-        result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
+        result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport);
         ObtainSemaphore(&lock);
         Remove((struct Node *)t);
         ReleaseSemaphore(&lock);
@@ -943,7 +967,9 @@ static APTR PPCFindTask(const char *wanted R(a0))
 
     ObtainSemaphore(&lock);
     for (t = (struct powerup_task *)tasks.mlh_Head; t->node.mln_Succ; t = (struct powerup_task *)t->node.mln_Succ)
-        if (!wanted || same(t->name, wanted)) {
+        /* a task is named after its object, which keeps the file part of the
+         * path it was loaded from; ppclibemu names it with the whole path */
+        if (!wanted || same(t->name, wanted) || same(t->name, (const char *)FilePart((STRPTR)wanted))) {
             found = t;
             break;
         }
@@ -1087,30 +1113,101 @@ static void PPCCacheClearE(APTR address R(a0), ULONG length R(d0), ULONG caches 
 
 /* --- symbols and libraries --------------------------------------------------------------- */
 
-static BOOL PPCGetObjectAttrs(struct ElfObject *o R(a0), struct PPCObjectInfo *i R(a1), struct TagItem *tags R(a2))
+static ULONG call_hook(struct PPCHook *h, APTR object, APTR message)
 {
-    LONG n = -1;
-    ULONG k;
+    register ULONG result __asm("d0");
+    register struct PPCHook *a0 __asm("a0") = h;
+    register APTR a2 __asm("a2") = object;
+    register APTR a1 __asm("a1") = message;
+    register ULONG (*entry)(void) __asm("a3") = h->h_Entry;
 
-    if (!o || !i || !o->symbols)
+    __asm volatile("jsr (%4)"
+                   : "=r"(result), "+r"(a0), "+r"(a1)
+                   : "r"(a2), "r"(entry)
+                   : "d1", "cc", "memory");
+    return result;
+}
+
+/* A symbol's description, as ppclibemu gives it (section and file
+ * symbols included, not those of types from STT_FILE on). */
+static BOOL symbol_info(struct ElfObject *o, ULONG k, struct PPCObjectInfo *i)
+{
+    struct elf_symbol *s = &o->symbols[k];
+    ULONG type = s->info & 15;
+
+    if (type >= STT_FILE)
         return FALSE;
-    if (i->Name) {
-        n = find_symbol(o, i->Name);
-    } else {
-        for (k = 1; k < o->symbol_count; ++k)
-            if (o->symbols[k].shndx != SHN_UNDEF && symbol_value(o, k) == i->Address) {
-                n = (LONG)k;
-                break;
-            }
-    }
-    if (n < 0)
-        return FALSE;
-    i->Address = symbol_value(o, (ULONG)n);
-    i->Type = PPCELFINFOTYPE_SYMBOL;
-    i->SubType = o->symbols[n].info & 15;
-    i->Binding = o->symbols[n].info >> 4;
-    i->Size = o->symbols[n].size;
+    i->Type = type == STT_SECTION ? PPCELFINFOTYPE_SECTION : PPCELFINFOTYPE_SYMBOL;
+    if (s->shndx == SHN_COMMON)
+        i->Type = PPCELFINFOTYPE_COMSYMBOL;
+    i->Address = s->shndx == SHN_UNDEF ? s->value : symbol_value(o, k);
+    i->Name = (char *)symbol_name(o, s);
+    i->SubType = type;
+    i->Binding = s->info >> 4;
+    i->Size = s->size;
     return TRUE;
+}
+
+/* One object: with a hook, every symbol to it; without, the symbol of the
+ * name in Name, or (Name 0) the one whose range holds Address. */
+static BOOL scan_object(struct ElfObject *o, struct PPCObjectInfo *i, struct PPCHook *hook)
+{
+    ULONG address = i->Address, k;
+    const char *name = i->Name;
+
+    if (!o->symbols)
+        return FALSE;
+    for (k = 1; k < o->symbol_count; ++k) {
+        if (!symbol_info(o, k, i))
+            continue;
+        if (hook) {
+            call_hook(hook, o, i);
+            continue;
+        }
+        if (name ? same(i->Name, name)
+                 : i->Size ? address >= i->Address && address < i->Address + i->Size : address == i->Address)
+            return TRUE;
+    }
+    if (!hook) {
+        i->Address = address;
+        i->Name = (char *)name;
+    }
+    return FALSE;
+}
+
+/* PPCELFINFOTAG_NAME gives the object's name; GLOBAL searches every
+ * object; SCANSYMBOLHOOK gives every symbol to a hook. RELOC (the
+ * relocations, as symbols) is not kept after loading: nothing is found. */
+static ULONG PPCGetObjectAttrs(struct ElfObject *o R(a0), struct PPCObjectInfo *i R(a1), struct TagItem *tags R(a2))
+{
+    struct TagItem *list = tags, *t;
+    struct PPCHook *hook = 0;
+    BOOL global = FALSE, reloc = FALSE, found = FALSE;
+
+    while ((t = next_tag(&list)) != 0) {
+        if (t->ti_Tag == PPCELFINFOTAG_NAME && o)
+            return (ULONG)o->name;
+        if (t->ti_Tag == PPCELFINFOTAG_GLOBAL)
+            global = t->ti_Data != 0;
+        else if (t->ti_Tag == PPCELFINFOTAG_RELOC)
+            reloc = t->ti_Data != 0;
+        else if (t->ti_Tag == PPCELFINFOTAG_SCANSYMBOLHOOK)
+            hook = (struct PPCHook *)t->ti_Data;
+    }
+    if (!i || reloc)
+        return hook != 0;
+    if (o && !global)
+        found = scan_object(o, i, hook);
+    else {
+        struct ElfObject *each;
+
+        ObtainSemaphore(&lock);
+        for (each = (struct ElfObject *)objects.mlh_Head; each->node.mln_Succ && (hook || !found);
+             each = (struct ElfObject *)each->node.mln_Succ)
+            found = scan_object(each, i, hook);
+        ReleaseSemaphore(&lock);
+    }
+    return hook ? TRUE : found;
 }
 
 static APTR PPCOpenLibrary(const char *path R(a0), struct TagItem *tags R(a1))
@@ -1324,19 +1421,28 @@ static void PPCRemPortList(APTR list R(a0), APTR port R(a1))
     kernel(POWERUP_PPCRemPortList, (ULONG)list, (ULONG)port, 0, 0, 0, 0);
 }
 
-/* A port of the list with a message, or 0 when one of the extended
- * signals came (PPCGetPortListAttr's RECEIVEDSIGNALS says which). */
+/* A port of the list with a message, or 0 when only one of the extended
+ * signals came. RECEIVEDSIGNALS (list[31]) is what came during this wait,
+ * the signal bits of the ports with a message included, as ppclibemu has it:
+ * it starts at 0 for every wait. */
 static APTR PPCWaitPortList(ULONG *list R(a0))
 {
-    for (;;) {
-        ULONG mask, port = kernel(POWERUP_PPCWaitPortList, (ULONG)list, 0, 0, 0, 0, &mask), got;
+    ULONG mask, port, got;
 
-        if (port)
+    list[31] = 0;
+    for (;;) {
+        port = kernel(POWERUP_PPCWaitPortList, (ULONG)list, 0, 0, 0, 0, &mask);
+        if (port) {
+            list[31] |= 1ul << *(ULONG *)(port + AMITHLON_PU_PORT_SIGNAL);
             return (APTR)port;
+        }
         got = Wait(mask | list[32]);
+        list[31] |= got;
         if (got & list[32]) {
-            list[31] = got & list[32];
-            return 0;
+            port = kernel(POWERUP_PPCWaitPortList, (ULONG)list, 0, 0, 0, 0, &mask);
+            if (port)
+                list[31] |= 1ul << *(ULONG *)(port + AMITHLON_PU_PORT_SIGNAL);
+            return (APTR)port;
         }
     }
 }

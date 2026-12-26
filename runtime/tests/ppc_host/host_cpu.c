@@ -741,6 +741,11 @@ static void run_task(struct htask *t)
     m68k_set_reg(M68K_REG_A7, top - 8);
     wr32(top - 4, t->stack_size);
     wr32(top - 8, exit_code_stub);
+    /* pr_ReturnAddr: the stack size's place, just above the return address,
+     * as RunCommand leaves it; exit() of libnix and vbcc's startups puts the
+     * stack back from it (ppclibemu's msgtest, portlists, objattr_demo) */
+    if (t->process)
+        wr32(t->task + PR_RETURNADDR, top - 4);
     m68k_set_reg(M68K_REG_PC, t->entry);
     while (!t->exited) {
         m68k_execute(SLICE);

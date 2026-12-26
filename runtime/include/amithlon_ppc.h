@@ -147,6 +147,10 @@ struct amithlon_ppc_kernel {
  * reads back with PPCGetTaskAttr. vbcc's PowerUp startup takes argc,
  * argv and the standard handles from the data. */
 #define AMITHLON_PPF_STARTUP 0x40000000u
+/* Ours too: the PowerUp task has a message port of its own
+ * (PPCTASKTAG_MSGPORT), which amithlon-ppc makes when the task first asks
+ * for it with PPCGetTaskAttr and deletes when the run ends. */
+#define AMITHLON_PPF_MSGPORT 0x20000000u
 
 #define PPERR_SUCCESS 0
 #define PPERR_ASYNCERR 1

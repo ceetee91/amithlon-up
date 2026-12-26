@@ -697,7 +697,8 @@ static const int ppc_register_linear[15] = {3, 4, 5, 6, 7, 8, 9, 10, -1, -1, 28,
 
 static void serve_run(struct task *t, uint32_t block)
 {
-    uint32_t old_startup[4];
+    uint32_t old_startup[4], old_port;
+    int old_want_port;
     uint32_t args = rd32(block + offsetof(struct amithlon_ppc_call, args));
     uint32_t flags = rd32(args + PPC_ARGS_FLAGS);
     uint32_t code = rd32(args + PPC_ARGS_CODE), offset = rd32(args + PPC_ARGS_OFFSET);
@@ -743,6 +744,12 @@ static void serve_run(struct task *t, uint32_t block)
     if ((flags & (PPF_LINEAR | AMITHLON_PPF_R13)) == (PPF_LINEAR | AMITHLON_PPF_R13))
         t->cpu.gpr[13] = rd32(args + PPC_ARGS_REGS + 32);
     memcpy(old_startup, t->startup, sizeof(old_startup));
+    old_want_port = t->want_port;
+    old_port = t->msgport;
+    if (flags & AMITHLON_PPF_MSGPORT) {
+        t->want_port = 1;
+        t->msgport = 0;
+    }
     if (flags & AMITHLON_PPF_STARTUP)
         for (int i = 0; i < 4; ++i)
             t->startup[i] = rd32(args + PPC_ARGS_REGS + 36 + 4 * (uint32_t)i);
@@ -756,6 +763,15 @@ static void serve_run(struct task *t, uint32_t block)
     if (run_until(t, STOP_RETURN))
         status = PPERR_MISCERR;
     memcpy(t->startup, old_startup, sizeof(old_startup));
+    if (flags & AMITHLON_PPF_MSGPORT) {
+        if (t->msgport) {
+            lock();
+            powerup_delete_port(t->msgport);
+            unlock();
+        }
+        t->want_port = old_want_port;
+        t->msgport = old_port;
+    }
     if (tracing)
         say("task %u: RunPPC returns r3 %08x (status %u)\n", t->id, t->cpu.gpr[3], status);
     for (int i = 0; i < 15; ++i)

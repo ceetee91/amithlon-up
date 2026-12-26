@@ -78,6 +78,8 @@ struct task {
 
     uint32_t signals, allocated, wait_mask;
     uint32_t startup[4];        /* PowerUp: startup message, data, length, ID (AMITHLON_PPF_STARTUP) */
+    int want_port;              /* PowerUp: PPCTASKTAG_MSGPORT (AMITHLON_PPF_MSGPORT) */
+    uint32_t msgport;           /* and the port, once asked for */
     int priority, nice;
     int quit;                   /* the Amiga reset: stop at once */
     int independent;            /* made by CreateTaskPPC */
@@ -133,6 +135,7 @@ void warpos_put_from_68k(uint32_t port, uint32_t message);
 
 /* ppc_powerup.c */
 int powerup_call(struct ppc_cpu *cpu, uint32_t number);
+uint32_t powerup_delete_port(uint32_t address);   /* lock held */
 /* A PowerUp call from ppc.library on the 68k (AMITHLON_PPC_KERNEL); lock held */
 void powerup_from_68k(uint32_t request);
 /* Warp3DPPC.library function "index" (ppc_w3dppc.c) */
