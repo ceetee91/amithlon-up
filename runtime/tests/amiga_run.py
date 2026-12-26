@@ -97,7 +97,7 @@ def main():
         print('--- serial.log, lines of the programs and of open_elf')
         with open(serial, 'rb') as f:
             for line in f.read().decode('latin-1').splitlines():
-                if any(word in line for word in ('bridge', 'Test1', 'Test2', 'elf', 'w3d', 'warp3d', '3D', 'render3d')):
+                if any(word in line for word in ('bridge', 'Test1', 'Test2', 'elf', 'w3d', 'warp3d', '3D', 'render3d', 'ppc')):
                     print(line)
 
 

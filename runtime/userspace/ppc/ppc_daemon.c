@@ -1,0 +1,960 @@
+/* SPDX-License-Identifier: MIT */
+/* amithlon-ppc: the PowerPC of Amithlon. A Linux program next to the
+ * emulator, started by the supervisor, with a PPC CPU (ppc_cpu.c) that
+ * runs the PPC code of Amiga programs on the Amiga's own memory.
+ *
+ * The memory: every shared mapping of the emulator below 4 GiB is mapped
+ * again here, from /proc/<pid>/map_files, at amiga + its address; that is
+ * the Amiga's memory (Amiga addresses are the emulator's addresses), the
+ * video memory included. The PPC sees exactly what the 68k sees.
+ *
+ * The talk (include/amithlon_ppc.h): powerpc.library's native half,
+ * ppc.elf, writes messages to the FIFO /run/amithlon-ppc; we answer by
+ * writing to call blocks in Amiga memory and asking ppc.elf, through the
+ * signal ring and signal 63, to Signal() the 68k task that waits.
+ *
+ * Tasks: one thread per PPC task. A 68k task's first RunPPC makes its
+ * mirror task, which then runs all its RunPPCs, nested ones too; a
+ * Run68K of the mirror goes back to that 68k task, which waits in RunPPC
+ * and runs it. CreateTaskPPC makes independent tasks; their 68k calls go
+ * to the library's own 68k process.
+ *
+ *     amithlon-ppc [-v]
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "../../include/amithlon_ppc.h"
+#include "ppc_daemon.h"
+
+#define SPACE (1ull << 32)
+#define MIRROR_STACK (256u << 10)
+#define MAX_MIRRORS 48
+#define SLICE (1u << 20)
+#define EMULATOR_SIGNAL 63
+
+uint8_t *amiga;
+uint32_t control_address, library_base, sysbase, stubs, cpu_mhz;
+static pid_t emulator;
+static uint32_t server_block;
+static int verbose;
+
+static pthread_mutex_t big = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t server_free = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t task_gone = PTHREAD_COND_INITIALIZER;
+static int server_busy;
+static struct task *tasks;
+static unsigned int task_count;
+static uint32_t next_id = 1;
+static uint64_t uses;
+
+static __thread int holding;
+static __thread struct task *self;
+static __thread sigjmp_buf *thread_top;
+static __thread volatile int segv_hit;
+static __thread volatile uint32_t segv_address;
+
+void say(const char *format, ...)
+{
+    va_list list;
+    char line[512];
+
+    va_start(list, format);
+    vsnprintf(line, sizeof(line), format, list);
+    va_end(list);
+    fprintf(stderr, "ppc: %s", line);
+}
+
+/* --- the lock ------------------------------------------------------------------- */
+
+void lock(void)
+{
+    pthread_mutex_lock(&big);
+    holding = 1;
+}
+
+void unlock(void)
+{
+    holding = 0;
+    pthread_mutex_unlock(&big);
+}
+
+static _Noreturn void quit_now(void)
+{
+    if (holding)
+        unlock();
+    siglongjmp(*thread_top, 1);
+}
+
+void wait_on(pthread_cond_t *cond)
+{
+    pthread_cond_wait(cond, &big);
+    if (self && self->quit)
+        quit_now();
+}
+
+int wait_on_until(pthread_cond_t *cond, const struct timespec *deadline)
+{
+    int r = pthread_cond_timedwait(cond, &big, deadline);
+
+    if (self && self->quit)
+        quit_now();
+    return r;
+}
+
+struct task *current_task(void)
+{
+    return self;
+}
+
+struct task *first_task(void)
+{
+    return tasks;
+}
+
+struct task *task_of_taskppc(uint32_t taskppc)
+{
+    for (struct task *t = tasks; t; t = t->next)
+        if (t->taskppc == taskppc)
+            return t;
+    return 0;
+}
+
+struct task *task_by_name(const char *name)
+{
+    for (struct task *t = tasks; t; t = t->next) {
+        const char *own = amiga_string(rd32(t->taskppc + 10));
+
+        if (own && !strcmp(own, name))
+            return t;
+    }
+    return 0;
+}
+
+struct task *task_by_id(uint32_t id)
+{
+    for (struct task *t = tasks; t; t = t->next)
+        if (t->id == id)
+            return t;
+    return 0;
+}
+
+/* --- the emulator's memory ---------------------------------------------------- */
+
+/* Maps the emulator's shared mappings. "fresh": forget the old ones first
+ * (a new emulator); otherwise only what is new is added. */
+static int map_emulator(int fresh)
+{
+    char path[64], line[512];
+    FILE *maps;
+    unsigned int count = 0;
+    uint64_t bytes = 0;
+
+    if (!amiga) {
+        amiga = mmap(0, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (amiga == MAP_FAILED) {
+            amiga = 0;
+            say("no room for 4 GiB of Amiga addresses\n");
+            return -1;
+        }
+    } else if (fresh) {
+        mmap(amiga, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    }
+    snprintf(path, sizeof(path), "/proc/%d/maps", (int)emulator);
+    maps = fopen(path, "r");
+    if (!maps) {
+        say("%s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long start, end, offset;
+        char perms[8], file[256] = "";
+        int fd, prot;
+        void *at;
+
+        if (sscanf(line, "%lx-%lx %7s %lx %*s %*s %255[^\n]", &start, &end, perms, &offset, file) < 4)
+            continue;
+        if (perms[3] != 's' || end > SPACE || start >= end)
+            continue;
+        snprintf(path, sizeof(path), "/proc/%d/map_files/%lx-%lx", (int)emulator, start, end);
+        prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0);
+        fd = open(path, perms[1] == 'w' ? O_RDWR : O_RDONLY);
+        if (fd < 0) {
+            say("%s (%s): %s\n", path, file, strerror(errno));
+            continue;
+        }
+        at = mmap(amiga + start, end - start, prot, MAP_SHARED | MAP_FIXED, fd, (off_t)offset);
+        close(fd);
+        if (at == MAP_FAILED) {
+            say("0x%08lx-0x%08lx (%s) cannot be mapped: %s\n", start, end, file, strerror(errno));
+            continue;
+        }
+        if (verbose)
+            say("mapped 0x%08lx-0x%08lx %s %s\n", start, end, perms, file);
+        ++count;
+        bytes += end - start;
+    }
+    fclose(maps);
+    if (fresh)
+        say("the emulator (%d): %u mappings, %llu MiB of Amiga memory\n", (int)emulator, count,
+            (unsigned long long)(bytes >> 20));
+    return count ? 0 : -1;
+}
+
+/* A fault in the Amiga's range: the instruction fails (ppc_run returns
+ * PPC_FAULT), and the caller looks for new mappings once. */
+static void segv(int number, siginfo_t *info, void *context)
+{
+    uint8_t *a = info->si_addr;
+
+    (void)context;
+    if (amiga && a >= amiga && a < amiga + SPACE && self) {
+        segv_hit = 1;
+        segv_address = (uint32_t)(a - amiga);
+        if (holding) {
+            holding = 0;
+            pthread_mutex_unlock(&big);
+        }
+        ppc_fault_now();
+    }
+    signal(number, SIG_DFL);
+}
+
+/* --- the pool: memory for our own structures ------------------------------------ */
+
+#define POOL_EXTENTS 4096
+static struct extent {
+    uint32_t start, size;
+} pool_extents[POOL_EXTENTS];
+static unsigned int pool_count;
+
+static void pool_init(uint32_t start, uint32_t size)
+{
+    uint32_t aligned = (start + 31) & ~31u;
+
+    pool_count = 0;
+    if (size > aligned - start + 64) {
+        pool_extents[0].start = aligned;
+        pool_extents[0].size = (size - (aligned - start)) & ~31u;
+        pool_count = 1;
+    }
+}
+
+/* A 32-byte header before each block holds its size. */
+uint32_t pool_alloc(uint32_t size)
+{
+    uint32_t need = ((size + 31) & ~31u) + 32;
+
+    for (unsigned int i = 0; i < pool_count; ++i) {
+        if (pool_extents[i].size >= need) {
+            uint32_t block = pool_extents[i].start;
+
+            pool_extents[i].start += need;
+            pool_extents[i].size -= need;
+            if (!pool_extents[i].size) {
+                memmove(&pool_extents[i], &pool_extents[i + 1], (pool_count - i - 1) * sizeof(*pool_extents));
+                --pool_count;
+            }
+            wr32(block, need);
+            memset(amiga + block + 32, 0, need - 32);
+            return block + 32;
+        }
+    }
+    say("the pool is full (%u bytes wanted)\n", size);
+    return 0;
+}
+
+void pool_free(uint32_t address)
+{
+    uint32_t block, size;
+    unsigned int i;
+
+    if (!address)
+        return;
+    block = address - 32;
+    size = rd32(block);
+    for (i = 0; i < pool_count && pool_extents[i].start < block; ++i)
+        ;
+    if (i > 0 && pool_extents[i - 1].start + pool_extents[i - 1].size == block) {
+        pool_extents[i - 1].size += size;
+        if (i < pool_count && block + size == pool_extents[i].start) {
+            pool_extents[i - 1].size += pool_extents[i].size;
+            memmove(&pool_extents[i], &pool_extents[i + 1], (pool_count - i - 1) * sizeof(*pool_extents));
+            --pool_count;
+        }
+        return;
+    }
+    if (i < pool_count && block + size == pool_extents[i].start) {
+        pool_extents[i].start = block;
+        pool_extents[i].size += size;
+        return;
+    }
+    if (pool_count == POOL_EXTENTS) {
+        say("the pool's list is full: 0x%08x is lost\n", address);
+        return;
+    }
+    memmove(&pool_extents[i + 1], &pool_extents[i], (pool_count - i) * sizeof(*pool_extents));
+    pool_extents[i].start = block;
+    pool_extents[i].size = size;
+    ++pool_count;
+}
+
+/* --- the 68k ----------------------------------------------------------------------- */
+
+void signal_68k(uint32_t task, uint32_t mask)
+{
+    struct amithlon_ppc_control *c;
+    uint32_t head;
+
+    if (!control_address || !task)
+        return;
+    c = (struct amithlon_ppc_control *)(void *)(amiga + control_address);
+    pthread_mutex_lock(&ring_lock);
+    head = c->ring_head;
+    while (head - __atomic_load_n(&c->ring_tail, __ATOMIC_ACQUIRE) >= AMITHLON_PPC_RING) {
+        kill(emulator, EMULATOR_SIGNAL);
+        usleep(1000);
+        if (!control_address) {
+            pthread_mutex_unlock(&ring_lock);
+            return;
+        }
+    }
+    c->ring[head % AMITHLON_PPC_RING].task = task;
+    c->ring[head % AMITHLON_PPC_RING].mask = mask;
+    __atomic_store_n(&c->ring_head, head + 1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&ring_lock);
+    kill(emulator, EMULATOR_SIGNAL);
+}
+
+static void enqueue(struct task *t, uint32_t type, uint32_t block)
+{
+    if (t->queued + 2 > sizeof(t->queue) / sizeof(t->queue[0])) {
+        say("task %u: too many messages\n", t->id);
+        return;
+    }
+    t->queue[t->queued++] = type;
+    t->queue[t->queued++] = block;
+    pthread_cond_signal(&t->wake);
+}
+
+static void dequeue(struct task *t, uint32_t *type, uint32_t *block)
+{
+    *type = t->queue[0];
+    *block = t->queue[1];
+    t->queued -= 2;
+    memmove(t->queue, t->queue + 2, t->queued * sizeof(t->queue[0]));
+}
+
+static void serve_run(struct task *t, uint32_t block);
+
+/* Until the reply to "block" is there; RunPPCs that the 68k makes while
+ * it serves us run on the way. With the lock held. */
+static void serve_until_reply(struct task *t, uint32_t block)
+{
+    for (;;) {
+        uint32_t type, which;
+
+        while (!t->queued)
+            wait_on(&t->wake);
+        dequeue(t, &type, &which);
+        if (type == AMITHLON_PPC_REPLY && which == block)
+            return;
+        if (type == AMITHLON_PPC_RUN) {
+            unlock();
+            serve_run(t, which);
+            lock();
+            continue;
+        }
+        say("task %u: a message %u for 0x%08x that it does not wait for\n", t->id, type, which);
+    }
+}
+
+uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint32_t b)
+{
+    uint32_t block, result, before;
+    int server = 0;
+
+    lock();
+    if (t->block) {
+        block = t->block;
+    } else {
+        while (server_busy)
+            wait_on(&server_free);
+        server_busy = 1;
+        server = 1;
+        block = server_block;
+    }
+    if (!block) {
+        unlock();
+        return 0;
+    }
+    wr32(block + offsetof(struct amithlon_ppc_call, kind), kind);
+    wr32(block + offsetof(struct amithlon_ppc_call, call), args);
+    wr32(block + offsetof(struct amithlon_ppc_call, a), a);
+    wr32(block + offsetof(struct amithlon_ppc_call, b), b);
+    wr32(block + offsetof(struct amithlon_ppc_call, result), 0);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    wr32(block + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_CALL68K);
+    before = t->waiting;
+    t->waiting = block;
+    unlock();
+    signal_68k(rd32(block + offsetof(struct amithlon_ppc_call, task)),
+               rd32(block + offsetof(struct amithlon_ppc_call, mask)));
+    lock();
+    serve_until_reply(t, block);
+    t->waiting = before;
+    result = rd32(block + offsetof(struct amithlon_ppc_call, result));
+    if (server) {
+        server_busy = 0;
+        pthread_cond_broadcast(&server_free);
+    } else {
+        wr32(block + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_RUNNING);
+    }
+    unlock();
+    return result;
+}
+
+/* --- running PPC code --------------------------------------------------------------- */
+
+static int native(struct ppc_cpu *cpu, uint32_t number)
+{
+    if (number == NATIVE_RETURN)
+        return STOP_RETURN;
+    if (number == NATIVE_EXIT)
+        return STOP_EXIT;
+    return warpos_call(cpu, number);
+}
+
+static void crash(struct task *t, enum ppc_stop why)
+{
+    static const char *const names[] = {"limit", "native", "sc", "an unknown instruction", "a trap",
+                                         "a bad address"};
+    struct ppc_cpu *c = &t->cpu;
+
+    say("task %u (%s) stopped: %s at 0x%08x (instruction 0x%08x)", t->id,
+        amiga_string(rd32(t->taskppc + 10)) ? amiga_string(rd32(t->taskppc + 10)) : "?",
+        why < sizeof(names) / sizeof(names[0]) ? names[why] : "?", c->pc,
+        c->pc < SPACE - 4 ? rd32(c->pc) : 0);
+    if (why == PPC_FAULT && segv_hit)
+        fprintf(stderr, ", address 0x%08x", segv_address);
+    fprintf(stderr, "\n");
+    for (int i = 0; i < 32; i += 8)
+        say("r%-2d %08x %08x %08x %08x %08x %08x %08x %08x\n", i, c->gpr[i], c->gpr[i + 1], c->gpr[i + 2],
+            c->gpr[i + 3], c->gpr[i + 4], c->gpr[i + 5], c->gpr[i + 6], c->gpr[i + 7]);
+    say("lr %08x ctr %08x cr %08x xer %08x\n", c->lr, c->ctr, c->cr, c->xer);
+}
+
+/* Runs until the stop "want"; 0 then, -1 if the code crashed. */
+static int run_until(struct task *t, int want)
+{
+    uint32_t fault_pc = 0;
+    int retried = 0;
+
+    for (;;) {
+        enum ppc_stop why;
+
+        segv_hit = 0;
+        why = ppc_run(&t->cpu, SLICE);
+        if (t->quit)
+            quit_now();
+        if (why == PPC_LIMIT)
+            continue;
+        if (why == PPC_NATIVE && t->cpu.stop_value == want)
+            return 0;
+        if (why == PPC_NATIVE && t->cpu.stop_value == STOP_EXIT)
+            task_exit_self();
+        if (why == PPC_FAULT && segv_hit && !(retried && fault_pc == t->cpu.pc)) {
+            /* Perhaps memory the emulator has mapped since. */
+            retried = 1;
+            fault_pc = t->cpu.pc;
+            lock();
+            map_emulator(0);
+            unlock();
+            continue;
+        }
+        crash(t, why);
+        return -1;
+    }
+}
+
+uint32_t call_ppc(struct task *t, uint32_t address, uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
+{
+    struct ppc_cpu *saved = malloc(sizeof(*saved));
+    uint32_t sp, result;
+
+    if (!saved)
+        return 0;
+    *saved = t->cpu;
+    sp = (t->cpu.gpr[1] - 256) & ~15u;
+    wr32(sp, t->cpu.gpr[1]);
+    t->cpu.gpr[1] = sp;
+    t->cpu.gpr[3] = r3;
+    t->cpu.gpr[4] = r4;
+    t->cpu.gpr[5] = r5;
+    t->cpu.gpr[6] = r6;
+    t->cpu.lr = stubs;
+    t->cpu.pc = address;
+    result = run_until(t, STOP_RETURN) ? 0 : t->cpu.gpr[3];
+    t->cpu = *saved;
+    free(saved);
+    return result;
+}
+
+/* The register mapping of RunPPC (powerpc.library's autodoc): index in
+ * PP_REGS (d0-d7, a0-a6) to PPC register. */
+static const int ppc_register[15] = {3, 4, 22, 23, 24, 25, 26, 27, 5, 6, 28, 29, 2, 30, 31};
+static const int ppc_register_linear[15] = {3, 4, 5, 6, 7, 8, 9, 10, -1, -1, 28, 29, 2, 30, 31};
+
+static void serve_run(struct task *t, uint32_t block)
+{
+    uint32_t args = rd32(block + offsetof(struct amithlon_ppc_call, args));
+    uint32_t flags = rd32(args + PPC_ARGS_FLAGS);
+    uint32_t code = rd32(args + PPC_ARGS_CODE), offset = rd32(args + PPC_ARGS_OFFSET);
+    uint32_t stack_from = rd32(args + PPC_ARGS_STACKPTR), stack_bytes = rd32(args + PPC_ARGS_STACKSIZE);
+    const int *map = flags & PPF_LINEAR ? ppc_register_linear : ppc_register;
+    struct ppc_cpu *saved = 0;
+    uint32_t outer_block = t->block, sp, status = PPERR_SUCCESS;
+
+    lock();
+    t->depth++;
+    t->block = block;
+    t->last_used = ++uses;
+    unlock();
+    wr32(block + offsetof(struct amithlon_ppc_call, ppc_task), t->taskppc);
+    wr32(block + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_RUNNING);
+
+    if (t->depth > 1) {
+        saved = malloc(sizeof(*saved));
+        if (saved)
+            *saved = t->cpu;
+        sp = t->cpu.gpr[1] - 512;
+    } else {
+        sp = t->stack + t->stack_size;
+    }
+    if (stack_bytes > 0x10000)
+        stack_bytes = 0x10000;
+    sp = (sp - 24 - ((stack_bytes + 15) & ~15u) - 64) & ~15u;
+    for (int i = 0; i < 32; ++i)
+        t->cpu.gpr[i] = 0;
+    wr32(sp, 0);
+    if (stack_bytes && stack_from)
+        memmove(amiga + sp + 24, amiga + stack_from, stack_bytes);
+    t->cpu.gpr[1] = sp;
+    for (int i = 0; i < 15; ++i)
+        if (map[i] >= 0)
+            t->cpu.gpr[map[i]] = rd32(args + PPC_ARGS_REGS + 4 * (uint32_t)i);
+    for (int i = 0; i < 8; ++i) {
+        uint64_t bits = (uint64_t)rd32(args + PPC_ARGS_FREGS + 8 * (uint32_t)i) << 32 |
+                        rd32(args + PPC_ARGS_FREGS + 8 * (uint32_t)i + 4);
+
+        t->cpu.fpr[1 + i] = bits;
+    }
+    t->cpu.gpr[0] = 0x57415250;     /* "WARP", as WarpOS passes it */
+    t->cpu.lr = stubs;
+    t->cpu.pc = offset ? rd32(code + offset + 2) : code;
+    if (verbose)
+        say("task %u: RunPPC 0x%08x, r3 %08x r4 %08x\n", t->id, t->cpu.pc, t->cpu.gpr[3], t->cpu.gpr[4]);
+
+    if (run_until(t, STOP_RETURN))
+        status = PPERR_MISCERR;
+    for (int i = 0; i < 15; ++i)
+        if (map[i] >= 0)
+            wr32(args + PPC_ARGS_REGS + 4 * (uint32_t)i, t->cpu.gpr[map[i]]);
+    if (flags & PPF_LINEAR)
+        for (int i = 2; i < 8; ++i)
+            wr32(args + PPC_ARGS_REGS + 4 * (uint32_t)i, t->cpu.gpr[3 + i]);
+    for (int i = 0; i < 8; ++i) {
+        wr32(args + PPC_ARGS_FREGS + 8 * (uint32_t)i, (uint32_t)(t->cpu.fpr[1 + i] >> 32));
+        wr32(args + PPC_ARGS_FREGS + 8 * (uint32_t)i + 4, (uint32_t)t->cpu.fpr[1 + i]);
+    }
+    if (saved) {
+        t->cpu = *saved;
+        free(saved);
+    }
+    lock();
+    t->depth--;
+    t->block = outer_block;
+    unlock();
+    wr32(block + offsetof(struct amithlon_ppc_call, status), status);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    /* From here on the block is the 68k's again, possibly gone. */
+    {
+        uint32_t task = rd32(block + offsetof(struct amithlon_ppc_call, task));
+        uint32_t mask = rd32(block + offsetof(struct amithlon_ppc_call, mask));
+
+        wr32(block + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_DONE);
+        signal_68k(task, mask);
+    }
+}
+
+/* --- tasks ------------------------------------------------------------------------- */
+
+static void task_unlink(struct task *t)
+{
+    for (struct task **p = &tasks; *p; p = &(*p)->next)
+        if (*p == t) {
+            *p = t->next;
+            break;
+        }
+    --task_count;
+    pthread_cond_broadcast(&task_gone);
+}
+
+/* The thread's end: with the lock not held. */
+static void task_finish(struct task *t)
+{
+    lock();
+    task_unlink(t);
+    if (!t->quit) {
+        warpos_task_gone(t);
+        pool_free(t->stack);
+        pool_free(t->taskppc);
+    }
+    unlock();
+    pthread_cond_destroy(&t->wake);
+    free(t);
+}
+
+_Noreturn void task_exit_self(void)
+{
+    if (!holding)
+        lock();
+    self->quit = self->quit ? self->quit : 2;
+    quit_now();
+}
+
+static void *mirror_main(void *p)
+{
+    struct task *t = p;
+    sigjmp_buf top;
+
+    self = t;
+    thread_top = &top;
+    if (sigsetjmp(top, 0) == 0) {
+        lock();
+        for (;;) {
+            uint32_t type, block;
+
+            while (!t->queued)
+                wait_on(&t->wake);
+            dequeue(t, &type, &block);
+            if (type != AMITHLON_PPC_RUN) {
+                say("task %u: message %u for 0x%08x out of turn\n", t->id, type, block);
+                continue;
+            }
+            unlock();
+            serve_run(t, block);
+            lock();
+        }
+    }
+    if (t->quit == 2)
+        t->quit = 0;    /* its own end, not a reset: free what it had */
+    task_finish(t);
+    return 0;
+}
+
+static void *independent_main(void *p)
+{
+    struct task *t = p;
+    sigjmp_buf top;
+
+    self = t;
+    thread_top = &top;
+    if (sigsetjmp(top, 0) == 0) {
+        if (run_until(t, STOP_EXIT) == 0 && t->exit_code) {
+            t->cpu.gpr[2] = t->exit_r2;
+            t->cpu.lr = stubs + 8;
+            t->cpu.pc = t->exit_code;
+            run_until(t, STOP_EXIT);
+        }
+        t->quit = 2;
+    }
+    if (t->quit == 2)
+        t->quit = 0;
+    task_finish(t);
+    return 0;
+}
+
+static struct task *task_new(const char *name, uint32_t stack_size, int priority)
+{
+    struct task *t = calloc(1, sizeof(*t));
+
+    if (!t)
+        return 0;
+    t->stack_size = (stack_size + 31) & ~31u;
+    t->stack = pool_alloc(t->stack_size);
+    t->taskppc = pool_alloc(256 + TASK_NAME);
+    if (!t->stack || !t->taskppc) {
+        pool_free(t->stack);
+        pool_free(t->taskppc);
+        free(t);
+        return 0;
+    }
+    t->id = next_id++;
+    t->priority = priority;
+    t->allocated = 0xffff;      /* exec's: the low 16 are the system's */
+    pthread_cond_init(&t->wake, 0);
+    ppc_reset(&t->cpu, amiga, SPACE);
+    t->cpu.native = native;
+    t->cpu.user = t;
+    warpos_init_taskppc(t, name);
+    return t;
+}
+
+static int task_start(struct task *t, void *(*main_function)(void *))
+{
+    pthread_attr_t attributes;
+    int r;
+
+    pthread_attr_init(&attributes);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attributes, 8u << 20);
+    t->next = tasks;
+    tasks = t;
+    ++task_count;
+    r = pthread_create(&t->thread, &attributes, main_function, t);
+    pthread_attr_destroy(&attributes);
+    if (r) {
+        task_unlink(t);
+        pool_free(t->stack);
+        pool_free(t->taskppc);
+        free(t);
+        return -1;
+    }
+    return 0;
+}
+
+/* Forgets the oldest idle mirror tasks past MAX_MIRRORS: nothing tells us
+ * that a 68k task has ended. */
+static void trim_mirrors(void)
+{
+    unsigned int mirrors = 0;
+    struct task *oldest = 0;
+
+    for (struct task *t = tasks; t; t = t->next)
+        if (t->mirror) {
+            ++mirrors;
+            if (!t->depth && !t->queued && !t->quit && (!oldest || t->last_used < oldest->last_used))
+                oldest = t;
+        }
+    if (mirrors >= MAX_MIRRORS && oldest) {
+        oldest->quit = 2;
+        pthread_cond_signal(&oldest->wake);
+    }
+}
+
+static struct task *mirror_of(uint32_t task68k)
+{
+    struct task *t;
+    char name[TASK_NAME];
+    const char *own;
+
+    for (t = tasks; t; t = t->next)
+        if (t->mirror == task68k && !t->quit)
+            return t;
+    trim_mirrors();
+    own = task68k ? amiga_string(rd32(task68k + 10)) : 0;
+    snprintf(name, sizeof(name), "%s", own ? own : "68k task");
+    t = task_new(name, MIRROR_STACK, (int8_t)rd8(task68k + 9));
+    if (!t)
+        return 0;
+    t->mirror = task68k;
+    if (task_start(t, mirror_main))
+        return 0;
+    if (verbose)
+        say("task %u: the mirror of 68k task 0x%08x \"%s\"\n", t->id, task68k, name);
+    return t;
+}
+
+struct task *task_create(const char *name, uint32_t code, uint32_t stack_size, const uint32_t r[11],
+                         int priority)
+{
+    struct task *t = task_new(name, stack_size < 16384 ? 16384 : stack_size, priority);
+    uint32_t sp;
+
+    if (!t)
+        return 0;
+    t->independent = 1;
+    sp = (t->stack + t->stack_size - 64) & ~15u;
+    wr32(sp, 0);
+    t->cpu.gpr[1] = sp;
+    for (int i = 2; i <= 10; ++i)
+        t->cpu.gpr[i] = r[i];
+    t->exit_r2 = r[2];
+    t->cpu.lr = stubs + 8;
+    t->cpu.pc = code;
+    if (task_start(t, independent_main))
+        return 0;
+    return t;
+}
+
+void task_remove(struct task *t)
+{
+    t->quit = 2;
+    pthread_cond_broadcast(&t->wake);
+}
+
+/* Stops every task; for a reset or a new emulator. With the lock held. */
+static void stop_all(void)
+{
+    struct timespec deadline;
+
+    for (struct task *t = tasks; t; t = t->next) {
+        t->quit = 1;
+        pthread_cond_broadcast(&t->wake);
+    }
+    warpos_reset();
+    server_busy = 0;
+    pthread_cond_broadcast(&server_free);
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 3;
+    while (tasks)
+        if (pthread_cond_timedwait(&task_gone, &big, &deadline)) {
+            say("%u tasks do not stop\n", task_count);
+            break;
+        }
+}
+
+/* --- messages ------------------------------------------------------------------------ */
+
+static void hello(uint32_t area, pid_t pid)
+{
+    uint32_t pool, pool_size;
+
+    stop_all();
+    control_address = 0;
+    emulator = pid;
+    if (map_emulator(1))
+        return;
+    if (rd32(area) != AMITHLON_PPC_MAGIC || rd32(area + 4) != AMITHLON_PPC_VERSION) {
+        say("no control area at 0x%08x\n", area);
+        return;
+    }
+    library_base = rd32(area + offsetof(struct amithlon_ppc_control, library));
+    sysbase = rd32(area + offsetof(struct amithlon_ppc_control, sysbase));
+    pool = rd32(area + offsetof(struct amithlon_ppc_control, pool));
+    pool_size = rd32(area + offsetof(struct amithlon_ppc_control, pool_size));
+    server_block = rd32(area + offsetof(struct amithlon_ppc_control, server));
+    cpu_mhz = rd32(area + offsetof(struct amithlon_ppc_control, cpu_mhz));
+    if (!cpu_mhz)
+        cpu_mhz = 233;
+    pool_init(pool, pool_size);
+    stubs = pool_alloc(32);
+    if (!stubs) {
+        say("no pool\n");
+        return;
+    }
+    wr32(stubs, PPC_NATIVE_CALL(NATIVE_RETURN));
+    wr32(stubs + 4, 0x4e800020);
+    wr32(stubs + 8, PPC_NATIVE_CALL(NATIVE_EXIT));
+    wr32(stubs + 12, 0x4e800020);
+    control_address = area;
+    say("powerpc.library at 0x%08x, pool of %u KiB at 0x%08x\n", library_base, pool_size >> 10, pool);
+}
+
+static void message(const struct amithlon_ppc_message *m)
+{
+    struct task *t;
+
+    lock();
+    switch (m->type) {
+    case AMITHLON_PPC_HELLO:
+        hello(m->a, (pid_t)m->b);
+        break;
+    case AMITHLON_PPC_RUN:
+        if (!control_address)
+            break;
+        t = mirror_of(rd32(m->a + offsetof(struct amithlon_ppc_call, task)));
+        if (!t) {
+            say("no task for the RunPPC of 0x%08x\n", rd32(m->a + offsetof(struct amithlon_ppc_call, task)));
+            wr32(m->a + offsetof(struct amithlon_ppc_call, status), PPERR_MISCERR);
+            wr32(m->a + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_DONE);
+            unlock();
+            signal_68k(rd32(m->a + offsetof(struct amithlon_ppc_call, task)),
+                       rd32(m->a + offsetof(struct amithlon_ppc_call, mask)));
+            return;
+        }
+        enqueue(t, AMITHLON_PPC_RUN, m->a);
+        break;
+    case AMITHLON_PPC_REPLY:
+        for (t = tasks; t; t = t->next)
+            if (t->waiting == m->a) {
+                enqueue(t, AMITHLON_PPC_REPLY, m->a);
+                break;
+            }
+        if (!t)
+            say("a reply for 0x%08x, which no task waits for\n", m->a);
+        break;
+    case AMITHLON_PPC_BYE:
+        stop_all();
+        control_address = 0;
+        say("the Amiga has let go\n");
+        break;
+    case AMITHLON_PPC_SIGNAL:
+        t = task_of_taskppc(m->a);
+        if (t) {
+            t->signals |= m->b;
+            pthread_cond_broadcast(&t->wake);
+        }
+        break;
+    case AMITHLON_PPC_PUTMSG:
+        if (control_address)
+            warpos_put_from_68k(m->a, m->b);
+        break;
+    default:
+        say("unknown message %u\n", m->type);
+        break;
+    }
+    unlock();
+}
+
+int main(int argc, char **argv)
+{
+    struct sigaction action;
+    int fifo;
+
+    for (int i = 1; i < argc; ++i)
+        if (!strcmp(argv[i], "-v"))
+            verbose = 1;
+    setvbuf(stderr, 0, _IOLBF, 0);
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = segv;
+    action.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigaction(SIGSEGV, &action, 0);
+    sigaction(SIGBUS, &action, 0);
+    signal(SIGPIPE, SIG_IGN);
+
+    mkdir("/run", 0755);
+    unlink(AMITHLON_PPC_FIFO);
+    if (mkfifo(AMITHLON_PPC_FIFO, 0600)) {
+        say("%s: %s\n", AMITHLON_PPC_FIFO, strerror(errno));
+        return 1;
+    }
+    /* Read and write: the FIFO never sees its last writer go. */
+    fifo = open(AMITHLON_PPC_FIFO, O_RDWR | O_CLOEXEC);
+    if (fifo < 0) {
+        say("%s: %s\n", AMITHLON_PPC_FIFO, strerror(errno));
+        return 1;
+    }
+    say("a PowerPC 604e for the Amiga, waiting at %s\n", AMITHLON_PPC_FIFO);
+    for (;;) {
+        struct amithlon_ppc_message m;
+        ssize_t n = read(fifo, &m, sizeof(m));
+
+        if (n == sizeof(m))
+            message(&m);
+        else if (n < 0 && errno != EINTR)
+            break;
+    }
+    return 1;
+}

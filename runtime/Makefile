@@ -76,7 +76,7 @@ RIG_PROGRAMS := wifirig
 
 HEADERS := $(wildcard include/*.h userspace/*.h userspace/supervisor/*.h)
 
-.PHONY: all programs modules initramfs kit rig clean kernel wifi gl FORCE
+.PHONY: all programs modules initramfs kit rig clean kernel wifi gl ppc FORCE
 all: programs modules
 programs: $(PROGRAMS:%=$(O)/%) $(RIG_PROGRAMS:%=$(O)/%)
 modules: $(MODULES:%=$(O)/%.ko)
@@ -145,13 +145,26 @@ $(O)/amithlon-gl: $(GL_SOURCES) userspace/gl/render3d.h include/amithlon_fb_abi.
 $(O)/gl/amithlon-gl: $(O)/amithlon-gl mkgl.py
 	python3 mkgl.py --binary $< -o $(O)/gl
 
+# --- PowerPC (optional) -------------------------------------------------------
+# "make ppc" builds /amithlon-ppc, the PPC CPU for powerpc.library
+# (userspace/ppc, amiga/ppc), static against glibc: it has threads.
+# "make PPC=1 initramfs" puts it into the image. PPC_CC is a compiler for
+# x86-64 with a static glibc.
+PPC_CC ?= $(GL_CC)
+PPC_SOURCES := userspace/ppc/ppc_daemon.c userspace/ppc/ppc_warpos.c userspace/ppc/ppc_cpu.c
+ppc: $(O)/amithlon-ppc
+$(O)/amithlon-ppc: $(PPC_SOURCES) userspace/ppc/ppc_daemon.h userspace/ppc/ppc_cpu.h include/amithlon_ppc.h | $(O)
+	$(PPC_CC) -static -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o $@ $(PPC_SOURCES) \
+	    -lpthread -lm
+
 # --- image ----------------------------------------------------------------------
 
 initramfs: $(O)/initramfs.cpio.gz
-$(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256 $(if $(GL),$(O)/gl/amithlon-gl)
+$(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256 $(if $(GL),$(O)/gl/amithlon-gl) \
+                        $(if $(PPC),$(O)/amithlon-ppc)
 	python3 mkinitramfs.py --build $(O) --payload payload --kmods $(KMODS) \
 	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) \
-	    $(if $(GL),--gl $(O)/gl) -o $@
+	    $(if $(GL),--gl $(O)/gl) $(if $(PPC),--ppc $(O)/amithlon-ppc) -o $@
 	cp $(O)/kernel $@.kernel
 
 # The kit for others to make a stick with their own CD (mkkit.py): the

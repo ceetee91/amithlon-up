@@ -1007,6 +1007,15 @@ int main(void)
      * screen (hotkeys.c). Not
      * needed for anything else: if it fails, it says so and the session
      * goes on. It must not hold the bridge's control pipe open. */
+    /* The PowerPC for powerpc.library (userspace/ppc): in the image only
+     * when it was built with PPC=1. Like /hotkeys, not needed for the rest. */
+    if (sys(__NR_lstat, "/amithlon-ppc", &node) == 0 && sys(__NR_fork) == 0) {
+        signals_unblock();
+        (void)sys(__NR_close, control[1]);
+        (void)execute("/amithlon-ppc");
+        print("session: could not start /amithlon-ppc\n");
+        (void)sys(__NR_exit, 127);
+    }
     if (sys(__NR_fork) == 0) {
         signals_unblock();
         (void)sys(__NR_close, control[1]);

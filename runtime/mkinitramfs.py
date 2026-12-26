@@ -560,6 +560,8 @@ def main():
                         'mkusb.py adds them when it builds a stick (OUTPUT.payload says so)')
     p.add_argument('--gl', metavar='DIR',
                    help='the GPU presenter and its libraries, as mkgl.py gathered them, as /gl')
+    p.add_argument('--ppc', metavar='PROGRAM',
+                   help='amithlon-ppc, the PPC CPU for powerpc.library, as /amithlon-ppc')
     p.add_argument('-o', '--output', required=True)
     a = p.parse_args()
 
@@ -580,6 +582,9 @@ def main():
     gpu_entries, gpu_record = graphics(a, notes.append)
     entries += gpu_entries
     net_record = wired(a, notes.append)
+    if a.ppc:
+        entries += [('amithlon-ppc', FILE | 0o755, read(a.ppc), (0, 0))]
+        notes.append('PowerPC: /amithlon-ppc from %s' % a.ppc)
     if a.gl:
         entries += gl_entries(a.gl)
         notes.append('GPU presenter: /gl from %s' % a.gl)

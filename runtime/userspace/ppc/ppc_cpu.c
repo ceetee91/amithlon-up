@@ -660,6 +660,15 @@ static void store_string(struct ppc_cpu *cpu, int s, uint32_t ea, uint32_t n)
     }
 }
 
+/* From a SIGSEGV handler (installed with SA_NODEFER) of the thread that
+ * runs ppc_run: the instruction faults as an address outside the memory. */
+int ppc_fault_now(void)
+{
+    if (!fault_exit)
+        return 0;
+    longjmp(*fault_exit, 1);
+}
+
 enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
 {
     jmp_buf here, *outer = fault_exit;
