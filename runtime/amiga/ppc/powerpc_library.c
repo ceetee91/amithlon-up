@@ -261,7 +261,9 @@ static int server_start(void)
 
 /* --- getting ready ---------------------------------------------------------------- */
 
-static int ready(void)
+static int ready(void);
+
+static int ready_here(void)
 {
     native_fn *table = (native_fn *)&native;
     static const char *const names[] = {"ppcn_version", "ppcn_open", "ppcn_send", "ppcn_log", "ppcn_close"};
@@ -544,6 +546,43 @@ static void AmithlonKernel(volatile struct amithlon_ppc_kernel *k R(a0))
 }
 
 /* --- the library ------------------------------------------------------------------------ */
+
+/* The first OpenLibrary loads powerpc.elf and starts the server: DOS calls,
+ * whose packets are replied to the opener's process port. A program that
+ * Workbench started has its WBStartup message there until its startup takes
+ * it, and WarpOS startups open powerpc.library first: dos.library took the
+ * message for a packet (alert 87000004). On real WarpOS the library is
+ * resident and an open does no I/O. So the messages waiting at the port are
+ * set aside while the library gets ready, and put back in their order. (Not
+ * in a process of its own: amithlon-ppc keeps the task that opened it.) */
+static int ready(void)
+{
+    struct Process *me = (struct Process *)FindTask(0);
+    struct List aside;
+    struct Node *n;
+    int result;
+
+    if (state)
+        return state > 0;
+    aside.lh_Head = (struct Node *)&aside.lh_Tail;
+    aside.lh_Tail = 0;
+    aside.lh_TailPred = (struct Node *)&aside.lh_Head;
+    if (me->pr_Task.tc_Node.ln_Type == NT_PROCESS) {
+        Forbid();
+        while ((n = (struct Node *)GetMsg(&me->pr_MsgPort)) != 0)
+            AddTail(&aside, n);
+        Permit();
+    }
+    result = ready_here();
+    if (aside.lh_Head->ln_Succ) {
+        Forbid();
+        while ((n = RemTail(&aside)) != 0)
+            AddHead(&me->pr_MsgPort.mp_MsgList, n);
+        Permit();
+        Signal(&me->pr_Task, 1ul << me->pr_MsgPort.mp_SigBit);
+    }
+    return result;
+}
 
 static struct Library *LibOpen(struct PPCBase *b R(a6))
 {

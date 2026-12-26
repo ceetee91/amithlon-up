@@ -39,6 +39,7 @@ ${CLANG:-clang} --target=powerpc-unknown-linux-gnu -mcpu=604e -O2 -ffreestanding
 ${LLD:-ld.lld} -r -o "$OUT/powerup_ppc.elf" "$OUT/powerup_ppc.o"
 $M68K -noixemul -O2 -m68020 -m68881 -Wall -Werror -o "$OUT/powerup_test" ../../tests/ppc/powerup_test.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3dppc_open" ../../tests/ppc/w3dppc_open.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/wbrun" ../../tests/ppc/wbrun.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/rundone" ../../tests/ppc/rundone.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/openstar" ../../tests/ppc/openstar.c
 echo "built $OUT/ppc.library $OUT/powerup_ppc.elf $OUT/powerup_test"
