@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -384,15 +385,46 @@ static void serve_until_reply(struct task *t, uint32_t block)
 int tracing;
 static int use_jit = 1;
 
+/* For the trace: the text at a, if a points at a printable string of 2 to
+ * 40 characters; read with process_vm_readv, which fails instead of
+ * faulting where nothing is mapped. */
+static const char *text_at(uint32_t a, char *out, size_t size)
+{
+    char buffer[48];
+    struct iovec local = {buffer, sizeof(buffer) - 1}, remote = {amiga + a, sizeof(buffer) - 1};
+    ssize_t n;
+    size_t i;
+
+    out[0] = 0;
+    if (a < 0x1000 || a > SPACE - 64)
+        return out;
+    n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+    if (n <= 0)
+        return out;
+    buffer[n] = 0;
+    for (i = 0; buffer[i] && i < 40; ++i)
+        if ((unsigned char)buffer[i] < 32 || (unsigned char)buffer[i] > 126)
+            return out;
+    if (i < 2 || buffer[i])
+        return out;
+    snprintf(out, size, " \"%s\"", buffer);
+    return out;
+}
+
 uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint32_t b)
 {
     uint32_t block, result, before;
     int server = 0;
 
-    if (tracing && kind == AMITHLON_PPC_RUN68K)
-        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x a0 %08x a1 %08x\n", t->id, rd32(args + PPC_ARGS_CODE),
-            (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), rd32(args + PPC_ARGS_REGS + 4),
-            rd32(args + PPC_ARGS_REGS + 32), rd32(args + PPC_ARGS_REGS + 36));
+    if (tracing && kind == AMITHLON_PPC_RUN68K) {
+        char s1[56], s2[56], s3[56];
+        uint32_t d1 = rd32(args + PPC_ARGS_REGS + 4), a0 = rd32(args + PPC_ARGS_REGS + 32),
+                 a1 = rd32(args + PPC_ARGS_REGS + 36);
+
+        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s a0 %08x%s a1 %08x%s\n", t->id, rd32(args + PPC_ARGS_CODE),
+            (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), d1, text_at(d1, s1, sizeof(s1)),
+            a0, text_at(a0, s2, sizeof(s2)), a1, text_at(a1, s3, sizeof(s3)));
+    }
 
     lock();
     if (t->block) {
@@ -533,6 +565,7 @@ static const int ppc_register_linear[15] = {3, 4, 5, 6, 7, 8, 9, 10, -1, -1, 28,
 
 static void serve_run(struct task *t, uint32_t block)
 {
+    uint32_t old_startup[4];
     uint32_t args = rd32(block + offsetof(struct amithlon_ppc_call, args));
     uint32_t flags = rd32(args + PPC_ARGS_FLAGS);
     uint32_t code = rd32(args + PPC_ARGS_CODE), offset = rd32(args + PPC_ARGS_OFFSET);
@@ -577,6 +610,10 @@ static void serve_run(struct task *t, uint32_t block)
     }
     if ((flags & (PPF_LINEAR | AMITHLON_PPF_R13)) == (PPF_LINEAR | AMITHLON_PPF_R13))
         t->cpu.gpr[13] = rd32(args + PPC_ARGS_REGS + 32);
+    memcpy(old_startup, t->startup, sizeof(old_startup));
+    if (flags & AMITHLON_PPF_STARTUP)
+        for (int i = 0; i < 4; ++i)
+            t->startup[i] = rd32(args + PPC_ARGS_REGS + 36 + 4 * (uint32_t)i);
     t->cpu.gpr[0] = 0x57415250;     /* "WARP", as WarpOS passes it */
     t->cpu.lr = stubs;
     t->cpu.pc = offset ? rd32(code + offset + 2) : code;
@@ -585,6 +622,7 @@ static void serve_run(struct task *t, uint32_t block)
 
     if (run_until(t, STOP_RETURN))
         status = PPERR_MISCERR;
+    memcpy(t->startup, old_startup, sizeof(old_startup));
     for (int i = 0; i < 15; ++i)
         if (map[i] >= 0)
             wr32(args + PPC_ARGS_REGS + 4 * (uint32_t)i, t->cpu.gpr[map[i]]);

@@ -77,6 +77,7 @@ struct task {
     int depth;                  /* RunPPCs in progress */
 
     uint32_t signals, allocated, wait_mask;
+    uint32_t startup[4];        /* PowerUp: startup message, data, length, ID (AMITHLON_PPF_STARTUP) */
     int priority, nice;
     int quit;                   /* the Amiga reset: stop at once */
     int independent;            /* made by CreateTaskPPC */

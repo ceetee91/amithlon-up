@@ -137,6 +137,11 @@ struct amithlon_ppc_kernel {
 /* Ours, for ppc.library's PowerUp code: with PPF_LINEAR, r13 (the small
  * data base) comes from PP_REGS[8] (a0, unused then). */
 #define AMITHLON_PPF_R13 0x80000000u
+/* Ours too: PP_REGS[9-12] (a1-a4) are the PowerUp task's startup message,
+ * its data, length and ID (PPCTASKTAG_STARTUP_MSG...), which the task
+ * reads back with PPCGetTaskAttr. vbcc's PowerUp startup takes argc,
+ * argv and the standard handles from the data. */
+#define AMITHLON_PPF_STARTUP 0x40000000u
 
 #define PPERR_SUCCESS 0
 #define PPERR_ASYNCERR 1

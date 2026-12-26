@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 /* runelf: starts a PowerUp program from the Shell, the way SAS/C's runelf
  * and PPCLoad do. It loads the ELF object with ppc.library, runs it as a
- * PPC task that this process waits for, with the rest of the command line
- * in ARG1 (r3) and in GetArgStr(), and returns the task's result.
+ * PPC task that this process waits for, with the command line (program
+ * name first, as Phase 5's runelf has it) in ARG1 (r3) for SAS/C's
+ * startup, and argc, argv and the handles in a startup message for vbcc's,
+ * and returns the task's result.
  *
  *     runelf PROGRAM [ARGUMENTS...]
  */
 #include <exec/types.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
 #include <utility/tagitem.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -17,6 +20,12 @@
 #define PPCTASKTAG_NAME 0x80020002ul
 #define PPCTASKTAG_ARG1 0x80020003ul
 #define PPCTASKTAG_ERROR 0x8002000cul
+#define PPCTASKTAG_STACKSIZE 0x8002000dul
+#define PPCTASKTAG_INPUTHANDLE 0x8002000ful
+#define PPCTASKTAG_OUTPUTHANDLE 0x80020010ul
+#define PPCTASKTAG_STARTUP_MSG 0x80020015ul
+#define PPCTASKTAG_STARTUP_MSGDATA 0x80020016ul
+#define PPCTASKTAG_STARTUP_MSGLENGTH 0x80020017ul
 #define PPCTASKTAG_WAITFINISH 0x80020031ul
 
 struct Library *PPCLibBase;
@@ -39,7 +48,6 @@ int main(int argc, char **argv)
     static char line[1024];
     APTR object;
     ULONG error = 0, result;
-    int i;
 
     if (argc < 2) {
         printf("usage: runelf PROGRAM [ARGUMENTS...]\n");
@@ -56,31 +64,42 @@ int main(int argc, char **argv)
         CloseLibrary(PPCLibBase);
         return RETURN_FAIL;
     }
-    for (i = 2; i < argc; ++i) {
-        if (i > 2)
-            strncat(line, " ", sizeof(line) - strlen(line) - 1);
-        strncat(line, argv[i], sizeof(line) - strlen(line) - 1);
+    {
+        /* As Phase 5's runelf does: ARG1 is the whole argument line,
+         * program name first (PowerUp C startups take argv[0] from it),
+         * without the newline; GetArgStr() stays as it is. */
+        const char *arguments = (const char *)GetArgStr();
+        size_t n;
+
+        strncpy(line, arguments ? arguments : argv[1], sizeof(line) - 1);
+        n = strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == ' '))
+            line[--n] = 0;
     }
     {
+        /* vbcc's PowerUp startup: when the task has a startup message, its
+         * data gives argc (+4), argv (+8), stdin, stdout, stderr (+16 to
+         * +24), and the exit code goes to +28. Without one it opens
+         * CONSOLE: and leaves stderr bad. */
+        struct Process *self = (struct Process *)FindTask(0);
+        static ULONG startup[8];
+
+        startup[1] = (ULONG)(argc - 1);
+        startup[2] = (ULONG)&argv[1];
+        startup[3] = (ULONG)line;
+        startup[4] = (ULONG)Input();
+        startup[5] = (ULONG)Output();
+        startup[6] = self->pr_CES ? (ULONG)self->pr_CES : (ULONG)Output();
         struct TagItem tags[] = {
             {PPCTASKTAG_NAME, (ULONG)FilePart((STRPTR)argv[1])}, {PPCTASKTAG_ARG1, (ULONG)line},
-            {PPCTASKTAG_ERROR, (ULONG)&error}, {PPCTASKTAG_WAITFINISH, TRUE}, {TAG_DONE, 0},
+            {PPCTASKTAG_INPUTHANDLE, (ULONG)Input()}, {PPCTASKTAG_OUTPUTHANDLE, (ULONG)Output()},
+            {PPCTASKTAG_STACKSIZE, 20000}, {PPCTASKTAG_ERROR, (ULONG)&error},
+            {PPCTASKTAG_STARTUP_MSG, (ULONG)startup}, {PPCTASKTAG_STARTUP_MSGDATA, (ULONG)startup},
+            {PPCTASKTAG_STARTUP_MSGLENGTH, sizeof(startup)},
+            {PPCTASKTAG_WAITFINISH, TRUE}, {TAG_DONE, 0},
         };
 
-        /* PowerUp C startups read GetArgStr and the program name: the
-         * program's own while it runs, in this process (its mirror) */
-        static char arguments[1026];
-        static char old_name[256];
-        STRPTR old_arguments;
-
-        strncpy(arguments, line, sizeof(arguments) - 2);
-        strcat(arguments, "\n");
-        GetProgramName((STRPTR)old_name, sizeof(old_name));
-        SetProgramName((STRPTR)FilePart((STRPTR)argv[1]));
-        old_arguments = SetArgStr((STRPTR)arguments);
         result = call(-84, object, tags);       /* PPCCreateTask */
-        SetArgStr(old_arguments);
-        SetProgramName((STRPTR)old_name);
     }
     call(-36, object, 0);                       /* PPCUnLoadObject */
     CloseLibrary(PPCLibBase);

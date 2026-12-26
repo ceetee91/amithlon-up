@@ -690,7 +690,7 @@ static void PPCUnLoadObject(struct ElfObject *o R(a0))
 /* --- running -------------------------------------------------------------------------- */
 
 /* The object's entry with r3-r10 and f1-f8; f1 back in *f. */
-static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f)
+static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
 {
     struct PPCArgs *args = AllocVec32(sizeof(*args), MEMF_PUBLIC | MEMF_CLEAR);
     ULONG result, i;
@@ -702,6 +702,12 @@ static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, doub
     for (i = 0; i < 8; ++i)
         args->PP_Regs[i] = arg ? arg[i] : 0;
     args->PP_Regs[8] = o->sda_base;
+    if (startup) {
+        /* the startup message, data, length, ID: see AMITHLON_PPF_STARTUP */
+        args->PP_Flags |= AMITHLON_PPF_STARTUP;
+        for (i = 0; i < 4; ++i)
+            args->PP_Regs[9 + i] = startup[i];
+    }
     for (i = 0; i < 8; ++i)
         args->PP_FRegs[i] = farg ? farg[i] : 0;
     if (RunPPC(args) != PPERR_SUCCESS)
@@ -718,12 +724,12 @@ static ULONG PPCRunObject(struct ElfObject *o R(a0), APTR message R(a1))
 {
     ULONG arg[8] = {(ULONG)message};
 
-    return run(o, arg, 0, 0);
+    return run(o, arg, 0, 0, 0);
 }
 
 static ULONG PPCRunKernelObject(struct ElfObject *o R(a0), struct ModuleArgs *m R(a1))
 {
-    return m ? run(o, m->Arg, m->FArg, 0) : run(o, 0, 0, 0);
+    return m ? run(o, m->Arg, m->FArg, 0, 0) : run(o, 0, 0, 0, 0);
 }
 
 /* PPCRunKernelObjectFPU returns a DOUBLE in d0:d1: the C half returns the
@@ -738,7 +744,7 @@ ULONG run_kernel_fpu(struct ElfObject *o R(a0), struct ModuleArgs *m R(a1))
     } f;
 
     f.d = 0;
-    run(o, m ? m->Arg : 0, m ? m->FArg : 0, &f.d);
+    run(o, m ? m->Arg : 0, m ? m->FArg : 0, &f.d, 0);
     fpu_low = f.l[1];
     return f.l[0];
 }
@@ -760,6 +766,7 @@ struct powerup_task {
     struct Process *process;    /* its 68k mirror */
     struct Task *parent;
     ULONG arg[8];
+    ULONG startup[4];           /* PPCTASKTAG_STARTUP_MSG, _MSGDATA, _MSGLENGTH, _MSGID */
     ULONG result;
     BYTE started_signal;
     volatile UBYTE done;
@@ -776,7 +783,7 @@ static void task_main(void)
 
     t = starting;
     Signal(t->parent, 1ul << t->started_signal);
-    t->result = run(t->object, t->arg, 0, 0);
+    t->result = run(t->object, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
     Forbid();
     t->done = 1;
     t->process = 0;
@@ -788,6 +795,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
     struct powerup_task *t;
     ULONG *error = (ULONG *)tag_data(PPCTASKTAG_ERROR, 0, tags);
     struct TagItem *list = tags, *tag;
+    ULONG i;
 
     if (!o)
         o = (struct ElfObject *)tag_data(PPCTASKTAG_ELFOBJECT, 0, tags);
@@ -809,6 +817,8 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
             t->arg[tag->ti_Tag - PPCTASKTAG_ARG1] = tag->ti_Data;
     t->priority = (LONG)tag_data(PPCTASKTAG_PRIORITY, 0, tags);
     t->stack_size = tag_data(PPCTASKTAG_STACKSIZE, 8192, tags);
+    for (i = 0; i < 4; ++i)
+        t->startup[i] = tag_data(0x80020015ul + i, 0, tags);   /* PPCTASKTAG_STARTUP_MSG... */
     if (error)
         *error = ERROR_OK;
 
@@ -819,7 +829,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1))
         ObtainSemaphore(&lock);
         AddTail((struct List *)&tasks, (struct Node *)t);
         ReleaseSemaphore(&lock);
-        result = run(o, t->arg, 0, 0);
+        result = run(o, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0);
         ObtainSemaphore(&lock);
         Remove((struct Node *)t);
         ReleaseSemaphore(&lock);
