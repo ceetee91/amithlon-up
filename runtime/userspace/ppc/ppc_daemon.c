@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
-#include <sys/uio.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -156,6 +155,13 @@ struct task *task_by_id(uint32_t id)
 
 /* Maps the emulator's shared mappings. "fresh": forget the old ones first
  * (a new emulator); otherwise only what is new is added. */
+/* What the emulator's memory mappings give us to read, for the trace */
+#define MAX_RANGES 64
+static struct range {
+    uint32_t start, end;        /* end: the last byte */
+} ranges[MAX_RANGES];
+static unsigned int range_count;
+
 static int map_emulator(int fresh)
 {
     char path[64], line[512];
@@ -204,10 +210,15 @@ static int map_emulator(int fresh)
         }
         if (verbose)
             say("mapped 0x%08lx-0x%08lx %s %s\n", start, end, perms, file);
+        if (count < MAX_RANGES && (prot & PROT_READ)) {
+            ranges[count].start = (uint32_t)start;
+            ranges[count].end = (uint32_t)(end - 1);
+        }
         ++count;
         bytes += end - start;
     }
     fclose(maps);
+    range_count = count < MAX_RANGES ? count : MAX_RANGES;
     if (fresh)
         say("the emulator (%d): %u mappings, %llu MiB of Amiga memory\n", (int)emulator, count,
             (unsigned long long)(bytes >> 20));
@@ -386,22 +397,21 @@ int tracing;
 static int use_jit = 1;
 
 /* For the trace: the text at a, if a points at a printable string of 2 to
- * 40 characters; read with process_vm_readv, which fails instead of
- * faulting where nothing is mapped. */
+ * 40 characters in memory the emulator's mappings gave us. */
 static const char *text_at(uint32_t a, char *out, size_t size)
 {
     char buffer[48];
-    struct iovec local = {buffer, sizeof(buffer) - 1}, remote = {amiga + a, sizeof(buffer) - 1};
-    ssize_t n;
+    unsigned int r;
     size_t i;
 
     out[0] = 0;
-    if (a < 0x1000 || a > SPACE - 64)
+    for (r = 0; r < range_count; ++r)
+        if (a >= ranges[r].start && a <= ranges[r].end && ranges[r].end - a >= sizeof(buffer))
+            break;
+    if (a < 0x1000 || r == range_count)
         return out;
-    n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
-    if (n <= 0)
-        return out;
-    buffer[n] = 0;
+    memcpy(buffer, amiga + a, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = 0;
     for (i = 0; buffer[i] && i < 40; ++i)
         if ((unsigned char)buffer[i] < 32 || (unsigned char)buffer[i] > 126)
             return out;

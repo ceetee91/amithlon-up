@@ -708,13 +708,13 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         case 0x80021006: return t->taskppc;        /* PPCTASKINFOTAG_TASK */
         case 0x80021009: return t->allocated;
         case 0x8002100b: return t->signals;
-        /* the startup message, data, length, ID: these numbers are what
-         * vbcc's PowerUp startup asks for (0x15 for the message, 0x16
-         * for its data) */
-        case 0x80021015: return t->startup[0];
-        case 0x80021016: return t->startup[1];
-        case 0x80021017: return t->startup[2];
-        case 0x80021018: return t->startup[3];
+        /* the startup message, data, length, ID: vbcc's PowerUp startup
+         * asks with the PPCTASKTAG_ numbers (0x80020015-18); the
+         * PPCTASKINFOTAG_ ones are 0x80021014-17 */
+        case 0x80020015: case 0x80021014: return t->startup[0];
+        case 0x80020016: case 0x80021015: return t->startup[1];
+        case 0x80020017: case 0x80021016: return t->startup[2];
+        case 0x80020018: case 0x80021017: return t->startup[3];
         default: return 0;
         }
     case POWERUP_PPCSetTaskAttr:
