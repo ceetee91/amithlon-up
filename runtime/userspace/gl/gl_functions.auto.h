@@ -712,6 +712,9 @@ struct gl_functions {
     GLboolean (*glUnmapBuffer)(GLenum);
     void (*glDrawElementsBaseVertex)(GLenum, GLsizei, GLenum, const void *, GLint);
     void (*glDrawElementsInstancedBaseVertex)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint);
+    void (*glMultiTexCoord2fARB)(GLenum, GLfloat, GLfloat);
+    void (*glMultiTexCoord2fvARB)(GLenum, const GLfloat *);
+    void (*glClientActiveTextureARB)(GLenum);
 };
 extern struct gl_functions gl;
 #endif

@@ -717,6 +717,9 @@ enum gl_function {
     GLF_glUnmapBuffer = 712,
     GLF_glDrawElementsBaseVertex = 713,
     GLF_glDrawElementsInstancedBaseVertex = 714,
+    GLF_glMultiTexCoord2fARB = 715,
+    GLF_glMultiTexCoord2fvARB = 716,
+    GLF_glClientActiveTextureARB = 717,
     GLF_COUNT
 };
 #endif

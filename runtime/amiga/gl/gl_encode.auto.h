@@ -713,6 +713,9 @@ uint32_t gle_glMapBufferRange(const uint64_t *a);
 uint32_t gle_glUnmapBuffer(const uint64_t *a);
 uint32_t gle_glDrawElementsBaseVertex(const uint64_t *a);
 uint32_t gle_glDrawElementsInstancedBaseVertex(const uint64_t *a);
+uint32_t gle_glMultiTexCoord2fARB(const uint64_t *a);
+uint32_t gle_glMultiTexCoord2fvARB(const uint64_t *a);
+uint32_t gle_glClientActiveTextureARB(const uint64_t *a);  /* by hand */
 
 /* the sizes of the arrays gl.xml calls COMPSIZE, by hand (gl_sizes.c) */
 uint32_t cs_glBitmap(const uint64_t *a);

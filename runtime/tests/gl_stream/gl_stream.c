@@ -676,6 +676,75 @@ static void es3_tests(void)
     control(2, 1, id);
 }
 
+/* ---- minigl.library: GL functions by number, the arguments as a 68k C
+ * compiler passes them ---- */
+
+static uint32_t mgl_ctx;
+
+/* 'u' a longword, 'f' a float, 'd' a double (two longwords) */
+static uint32_t mgl(uint32_t function, const char *format, ...)
+{
+    va_list list;
+    uint32_t args = frame + 120, at = args + 4;
+
+    put32(args, mgl_ctx);
+    va_start(list, format);
+    for (int i = 0; format[i]; ++i) {
+        if (format[i] == 'd') {
+            putd(at, va_arg(list, double));
+            at += 8;
+        } else {
+            put32(at, format[i] == 'f' ? f32_bits((float)va_arg(list, double)) : va_arg(list, uint32_t));
+            at += 4;
+        }
+    }
+    va_end(list);
+    return gln_es(0x4000 + function, args);
+}
+
+static void mgl_tests(void)
+{
+    uint32_t id, list, range = amiga_alloc(8);
+
+    id = control(1, 3, (uint32_t)R3D_GL_API_COMPAT, (uint32_t)(R3D_GL_DEPTH | R3D_GL_STENCIL), 0u);
+    CHECK("a MiniGL context", id != 0);
+    mgl_ctx = amiga_alloc(16);
+    put32(mgl_ctx, 0);
+    CHECK("no context: nothing done", mgl(GLF_glGenLists, "u", 1u) == 0);
+    put32(mgl_ctx, id);
+    CHECK("made current", control(3, 3, id, (uint32_t)W, (uint32_t)H) == 1);
+    mgl(GLF_glClearColor, "ffff", 0.0, 1.0, 0.0, 1.0);
+    mgl(GLF_glClear, "u", GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    swap();
+    CHECK("MiniGL: cleared green", near(pixel(32, 32), 0x00ff00));
+
+    /* doubles on the stack: glOrtho; bytes in longwords: glColor4ub */
+    mgl(GLF_glMatrixMode, "u", GL_PROJECTION);
+    mgl(GLF_glLoadIdentity, "");
+    mgl(GLF_glOrtho, "dddddd", 0.0, (double)W, 0.0, (double)H, -1.0, 1.0);
+    mgl(GLF_glMatrixMode, "u", GL_MODELVIEW);
+    mgl(GLF_glLoadIdentity, "");
+    mgl(GLF_glColor4ub, "uuuu", 255u, 0u, 255u, 255u);
+    mgl(GLF_glBegin, "u", GL_TRIANGLES);
+    mgl(GLF_glVertex4f, "ffff", 0.0, 32.0, 0.0, 1.0);
+    mgl(GLF_glVertex4f, "ffff", 64.0, 32.0, 0.0, 1.0);
+    mgl(GLF_glVertex4f, "ffff", 0.0, 64.0, 0.0, 1.0);
+    mgl(GLF_glEnd, "");
+    swap();
+    CHECK("MiniGL: magenta triangle at the top left", near(pixel(4, 4), 0xff00ff));
+    CHECK("MiniGL: green still at the bottom", near(pixel(4, 60), 0x00ff00));
+
+    mgl(GLF_glDepthRange, "dd", 0.25, 0.75);
+    mgl(GLF_glGetFloatv, "uu", 0x0B70u, range);     /* GL_DEPTH_RANGE */
+    CHECK("MiniGL: glDepthRange's doubles", get32(range) == f32_bits(0.25f) && get32(range + 4) == f32_bits(0.75f));
+    list = mgl(GLF_glGenLists, "u", 1u);
+    CHECK("MiniGL: glGenLists gives a list", list != 0);
+    mgl(GLF_glNewList, "uu", list, GL_COMPILE);
+    mgl(GLF_glEndList, "");
+    CHECK("MiniGL: glIsList", (mgl(GLF_glIsList, "u", list) & 0xff) == 1);
+    control(2, 1, id);
+}
+
 int main(int argc, char **argv)
 {
     EGLDisplay display;
@@ -865,6 +934,7 @@ int main(int argc, char **argv)
     control(2, 1, id);
     es2_tests();
     es3_tests();
+    mgl_tests();
     printf("gl_stream: %d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

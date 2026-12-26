@@ -1855,9 +1855,13 @@ ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
     }
 }
 
-/* ogles2/ogles3.library's GL entries: (place in the dispatch table, address of the arguments) */
+/* ogles2/ogles3.library's GL entries: (place in the dispatch table, address of
+ * the arguments); minigl.library's: (MGL_NUMBER + GLF_*, the same) */
+#define MGL_NUMBER 0x4000
 ELFFUN uint32_t gln_es(uint32_t number, uint32_t args)
 {
+    if (number >= MGL_NUMBER && number < MGL_NUMBER + GLF_COUNT)
+        return es_context(gl_be32(args)) ? mgl_call(number - MGL_NUMBER, args) : 0;
     if (number >= ES_PRIVATE_GET_BUFFER)
         return es_context(gl_be32(args)) ? es_private(number, args) : 0;
     return es_dispatch(number, args);

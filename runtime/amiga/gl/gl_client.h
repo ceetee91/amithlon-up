@@ -139,6 +139,7 @@ int32_t gl_get_integer(uint32_t pname);
 int32_t gl_query3(uint32_t function, uint32_t first, uint32_t second, uint32_t third);
 uint32_t gl_strlen(uint32_t address);
 int es_context(uint32_t context);
+uint32_t mgl_call(uint32_t function, uint32_t args);     /* mgl_call.auto.c */
 uint32_t es_dispatch(uint32_t number, uint32_t args);
 int32_t gl_get_tex_level(uint32_t target, uint32_t level, uint32_t pname);
 int32_t gl_query2(uint32_t function, uint32_t first, uint32_t second);

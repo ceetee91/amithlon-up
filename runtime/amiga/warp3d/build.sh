@@ -21,7 +21,7 @@ X86FLAGS="-m32 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fno-pic -fno-pie
 $X86 $X86FLAGS -c -o "$OUT/warp3d_native.o" warp3d_native.c
 # the GL client (amiga/gl), which shares warp3d.elf's ring
 GLOBJ=""
-for f in gl_client gl_sizes gl_encode.auto agl_dispatch.auto es_dispatch.auto; do
+for f in gl_client gl_sizes gl_encode.auto agl_dispatch.auto es_dispatch.auto mgl_call.auto; do
     $X86 $X86FLAGS -c -o "$OUT/$f.o" ../gl/$f.c
     GLOBJ="$GLOBJ $OUT/$f.o"
 done

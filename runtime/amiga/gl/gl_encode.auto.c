@@ -8615,3 +8615,27 @@ uint32_t gle_glDrawElementsInstancedBaseVertex(const uint64_t *a)
     glc_put32(&p, (uint32_t)a[5]);
     return glc_end(0);
 }
+
+uint32_t gle_glMultiTexCoord2fARB(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glMultiTexCoord2fARB, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glMultiTexCoord2fvARB(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(2) * 4;
+    uint8_t *p = glc_begin(GLF_glMultiTexCoord2fvARB, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}

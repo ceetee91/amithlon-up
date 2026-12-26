@@ -716,6 +716,9 @@ void gl_load(void *(*get)(const char *))
     gl.glUnmapBuffer = (GLboolean (*)(GLenum))get("glUnmapBuffer");
     gl.glDrawElementsBaseVertex = (void (*)(GLenum, GLsizei, GLenum, const void *, GLint))get("glDrawElementsBaseVertex");
     gl.glDrawElementsInstancedBaseVertex = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint))get("glDrawElementsInstancedBaseVertex");
+    gl.glMultiTexCoord2fARB = (void (*)(GLenum, GLfloat, GLfloat))get("glMultiTexCoord2fARB");
+    gl.glMultiTexCoord2fvARB = (void (*)(GLenum, const GLfloat *))get("glMultiTexCoord2fvARB");
+    gl.glClientActiveTextureARB = (void (*)(GLenum))get("glClientActiveTextureARB");
 }
 
 /* The names, by number (GLF_*), for logs */
@@ -1435,6 +1438,9 @@ const char *const gl_function_names[GLF_COUNT] = {
     "glUnmapBuffer",
     "glDrawElementsBaseVertex",
     "glDrawElementsInstancedBaseVertex",
+    "glMultiTexCoord2fARB",
+    "glMultiTexCoord2fvARB",
+    "glClientActiveTextureARB",
 };
 
 /* One generated call; 1 if the function is not one of the generated ones. */
@@ -6378,6 +6384,24 @@ int gl_decode(struct glstream_call *s, uint32_t function, const uint8_t *p)
         GLsizei a4 = (GLsizei)take_u32(&p);
         GLint a5 = (GLint)take_u32(&p);
         if (gl.glDrawElementsInstancedBaseVertex) gl.glDrawElementsInstancedBaseVertex(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glMultiTexCoord2fARB: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        if (gl.glMultiTexCoord2fARB) gl.glMultiTexCoord2fARB(a0, a1, a2);
+        break;
+    }
+    case GLF_glMultiTexCoord2fvARB: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        const GLfloat * a1 = (const GLfloat *)in_array(s, &p);
+        if (gl.glMultiTexCoord2fvARB) gl.glMultiTexCoord2fvARB(a0, a1);
+        break;
+    }
+    case GLF_glClientActiveTextureARB: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glClientActiveTextureARB) gl.glClientActiveTextureARB(a0);
         break;
     }
     default:
