@@ -20,6 +20,10 @@ into this directory and userspace/gl:
                            arguments out of the registers the 68k stub saved
   agl_stubs.auto.s         the 68k stubs of agl.library's GL entries
   agl_table.auto.h         agl.library's jump table, in LVO order
+  es_dispatch.auto.c       ogles2/ogles3.library's GL entries as warp3d.elf receives them: the
+                           context and the arguments off the 68k stack
+  es_stubs.auto.s          their 68k stubs
+  es_table.auto.h          the libraries' dispatch table (ogles.order)
   ../../userspace/gl/gl_decode.auto.c
                            the renderer's side: GL's functions by eglGetProcAddress,
                            and an R3D_GL_CALL turned into the call
@@ -40,7 +44,7 @@ TYPES = {
     'GLuint': ('GLuint', 'u32', 4), 'GLfloat': ('GLfloat', 'f32', 4), 'GLclampf': ('GLclampf', 'f32', 4),
     'GLdouble': ('GLdouble', 'f64', 8), 'GLclampd': ('GLclampd', 'f64', 8), 'GLchar': ('GLchar', 's8', 1),
     'GLfixed': ('GLfixed', 's32', 4), 'GLhalf': ('GLhalf', 'u16', 2), 'GLint64': ('GLint64', 's64', 8),
-    'GLuint64': ('GLuint64', 'u64', 8), 'GLintptr': ('GLintptr', 'sptr', 4), 'GLsizeiptr': ('GLsizeiptr', 'sptr', 4),
+    'GLuint64': ('GLuint64', 'u64', 8), 'GLsync': ('GLsync', 'sync', 4), 'GLintptr': ('GLintptr', 'sptr', 4), 'GLsizeiptr': ('GLsizeiptr', 'sptr', 4),
     'void': ('void', 'void', 1),
 }
 
@@ -57,12 +61,45 @@ HAND = {
     'glPixelStoref', 'glPixelStorei',
     # list numbers of several types, swapped by their type
     'glCallLists',
+    # OpenGL ES: vertex attributes (client-side ones are copied at each draw),
+    # the buffer bindings they depend on, shader sources (arrays of strings)
+    'glVertexAttribPointer', 'glEnableVertexAttribArray', 'glDisableVertexAttribArray', 'glBindBuffer',
+    'glGetVertexAttribPointerv', 'glShaderSource', 'glDrawElementsBaseVertexOES',
+    # OpenGL ES 3: vertex array objects, instancing, integer attributes, the
+    # other ways to draw, more arrays of strings
+    'glVertexAttribIPointer', 'glVertexAttribDivisor', 'glVertexAttribDivisorEXT', 'glBindVertexArray',
+    'glBindVertexArrayOES', 'glDeleteVertexArrays', 'glDeleteVertexArraysOES', 'glDrawArraysInstanced',
+    'glDrawArraysInstancedEXT', 'glDrawElementsInstanced', 'glDrawElementsInstancedEXT',
+    'glDrawRangeElementsBaseVertexOES', 'glDrawRangeElementsBaseVertexEXT', 'glDrawElementsInstancedBaseVertexOES',
+    'glDrawElementsInstancedBaseVertexEXT', 'glDrawElementsBaseVertexEXT', 'glMultiDrawArraysEXT',
+    'glMultiDrawElementsEXT', 'glMultiDrawElementsBaseVertexEXT', 'glTransformFeedbackVaryings',
+    'glGetUniformIndices', 'glCreateShaderProgramv',
 }
+
+# ogles2/ogles3.library entries done in 68k code (ogles_library.c): strings in
+# Amiga memory, mapped buffers in Amiga memory, callbacks and pointers of the
+# program's that the PC cannot use
+ES_68K = {'glGetString', 'glGetStringi', 'glMapBufferOES', 'glUnmapBufferOES', 'glGetBufferPointervOES',
+          'glMapBufferRange', 'glMapBufferRangeEXT', 'glFlushMappedBufferRange', 'glFlushMappedBufferRangeEXT',
+          'glUnmapBuffer', 'glGetBufferPointerv', 'glDebugMessageCallbackKHR', 'glGetPointervKHR',
+          'glObjectPtrLabelKHR', 'glGetObjectPtrLabelKHR'}
+
+# entries whose 68k code (es_<name>) calls warp3d.elf's after a look at the arguments
+ES_WRAP = {'glGetIntegerv'}
+
+# ogles2's entries that gl.xml has under another name
+ES_ALIAS = {'glGetBufferParameterivOES': 'glGetBufferParameteriv'}
+
+# Sizes gl.xml does not give
+SIZES = {('glDebugMessageControlKHR', 'ids'): 'count', ('glGetObjectLabelKHR', 'length'): '1'}
+
+# Pointer parameters that are offsets into a bound buffer, sent as numbers
+OFFSETS = {('glDrawArraysIndirect', 'indirect'), ('glDrawElementsIndirect', 'indirect')}
 
 # Functions that only the renderer side needs to know of (pseudo calls the
 # client makes for the hand-written ones above). name: parameters as C
 # declarations; the renderer does them in glstream.c.
-PSEUDO = ['xDrawArrays', 'xDrawElements']
+PSEUDO = ['xDrawArrays', 'xDrawElements', 'xAttribDraw', 'xGetBufferData']
 
 # The SGIS and EXT multitexture entries of StormMESA, done by the client
 # with ARB multitexture; they are named here so that agl's table finds them.
@@ -77,13 +114,14 @@ FD_REGS = ['d0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'a0', 'a1', 'a2', 'a3
 
 
 class Param:
-    def __init__(self, node):
+    def __init__(self, node, command=''):
         self.name = node.find('name').text
         if self.name in ('near', 'far'):
             self.name += '_'
         ptype = node.find('ptype')
         text = ''.join(node.itertext())
         self.pointer = text.count('*')
+        self.offset = (command, self.name) in OFFSETS
         self.const = text.strip().startswith('const')
         self.base = ptype.text if ptype is not None else 'void'
         if self.base not in TYPES:
@@ -104,7 +142,7 @@ class Command:
         self.name = proto.find('name').text
         rtext = ''.join(proto.itertext()).replace(self.name, '').strip()
         self.ret = rtext
-        self.params = [Param(p) for p in node.findall('param')]
+        self.params = [Param(p, self.name) for p in node.findall('param')]
 
     def returns(self):
         return self.ret != 'void'
@@ -156,7 +194,7 @@ def c_len(expr, params):
 
 
 ARRAY_UNIT = {'u8': 1, 's8': 1, 's16': 2, 'u16': 2, 's32': 4, 'u32': 4, 'f32': 4, 'f64': 8, 's64': 8, 'u64': 8,
-              'sptr': 4, 'void': 0}
+              'sptr': 4, 'sync': 4, 'void': 0}
 
 
 def encoder(c):
@@ -167,13 +205,17 @@ def encoder(c):
     outputs = []
     for i, p in enumerate(c.params):
         kind = TYPES[p.base][1]
-        if not p.pointer:
-            size.append('8' if kind in ('f64', 's64', 'u64') else '4')
+        if not p.pointer or p.offset:
+            size.append('8' if kind in ('f64', 's64', 'u64') and not p.pointer else '4')
             continue
         unit = ARRAY_UNIT[kind]
-        if p.len is None:
+        if (c.name, p.name) in SIZES:
+            count = c_len(SIZES[(c.name, p.name)], c.params)
+        elif p.base == 'GLchar' and p.const and p.pointer == 1 and (p.len is None or p.len.startswith('COMPSIZE')):
+            count = 'gl_strlen((uint32_t)a[%d]) + 1' % i      # a C string, with its 0
+        elif p.len is None:
             raise ValueError('%s: %s has no size' % (c.name, p.name))
-        if p.len.startswith('COMPSIZE'):
+        elif p.len.startswith('COMPSIZE'):
             count = 'cs_%s(a)' % c.name
         else:
             count = c_len(p.len, c.params)
@@ -196,7 +238,9 @@ def encoder(c):
     lines.append('        return 0;')
     for i, p in enumerate(c.params):
         kind = TYPES[p.base][1]
-        if not p.pointer:
+        if p.offset:
+            lines.append('    glc_put32(&p, (uint32_t)a[%d]);  /* an offset */' % i)
+        elif not p.pointer:
             if kind in ('f64', 's64', 'u64'):
                 lines.append('    glc_put64(&p, a[%d]);' % i)
             elif kind == 's16':
@@ -228,6 +272,8 @@ def encoder(c):
 
 def host_arg(p, i):
     kind = TYPES[p.base][1]
+    if p.offset:
+        return '    %s a%d = (%s)(uintptr_t)take_u32(&p);' % (p.ctype, i, p.ctype)
     if p.pointer:
         if p.const:
             return '    %s a%d = (%s)in_array(s, &p);' % (p.ctype, i, p.ctype)
@@ -238,6 +284,8 @@ def host_arg(p, i):
         return '    %s a%d = take_f64(&p);' % (p.ctype, i)
     if kind in ('s64', 'u64'):
         return '    %s a%d = (%s)take_u64(&p);' % (p.ctype, i, p.ctype)
+    if kind == 'sync':
+        return '    GLsync a%d = sync_of(s, take_u32(&p));' % i
     return '    %s a%d = (%s)take_u32(&p);' % (p.ctype, i, p.ctype)
 
 
@@ -246,7 +294,10 @@ def decoder(c):
     for i, p in enumerate(c.params):
         lines.append(host_arg(p, i))
     args = ', '.join('a%d' % i for i in range(len(c.params)))
-    if c.returns():
+    if c.ret == 'GLsync':
+        lines.append('    if (!gl.%s) break;' % c.name)
+        lines.append('    result(s, sync_id(s, gl.%s(%s)));' % (c.name, args))
+    elif c.returns():
         lines.append('    if (!gl.%s) break;' % c.name)
         lines.append('    result(s, (uint64_t)(uintptr_t)gl.%s(%s));' % (c.name, args))
     else:
@@ -286,12 +337,23 @@ def main():
     # what the renderer calls itself (glstream.c)
     for name in ['glClientActiveTexture', 'glGenFramebuffers', 'glDeleteFramebuffers', 'glBindFramebuffer',
                  'glFramebufferRenderbuffer', 'glGenRenderbuffers', 'glDeleteRenderbuffers', 'glBindRenderbuffer',
-                 'glRenderbufferStorage', 'glCheckFramebufferStatus']:
+                 'glRenderbufferStorage', 'glCheckFramebufferStatus', 'glMapBufferRange', 'glUnmapBuffer',
+                 'glDrawElementsBaseVertex', 'glDrawElementsInstancedBaseVertex']:
         if name not in wanted:
             wanted.append(name)
     for name in ['glActiveTextureARB', 'glMultiTexCoord1dvARB', 'glMultiTexCoord2dvARB', 'glMultiTexCoord3dvARB',
                  'glMultiTexCoord4dvARB', 'glMultiTexCoord4fARB', 'glNormal3f', 'glColor4f', 'glIndexf',
                  'glEdgeFlag', 'glVertex4f', 'glTexCoord4f']:
+        if name not in wanted:
+            wanted.append(name)
+
+    es = read_list(os.path.join(HERE, 'ogles.order'))
+    for name in es:
+        if name.startswith('agl') or name.startswith('-') or name in ES_68K:
+            continue
+        name = ES_ALIAS.get(name, name)
+        if name not in commands:
+            raise SystemExit('ogles.order: %s is not in gl.xml' % name)
         if name not in wanted:
             wanted.append(name)
 
@@ -312,7 +374,8 @@ def main():
 
     generated = [n for n in known if n in commands and n not in HAND]
     compsize = sorted(n for n in generated
-                      if any(p.pointer and p.len and p.len.startswith('COMPSIZE') for p in commands[n].params))
+                      if any(p.pointer and p.len and p.len.startswith('COMPSIZE') and
+                             not (p.base == 'GLchar' and p.const) for p in commands[n].params))
 
     header = ['/* Generated by glgen.py: do not edit. */', '#ifndef GL_ENCODE_AUTO_H', '#define GL_ENCODE_AUTO_H',
               '#include <stdint.h>', '']
@@ -393,6 +456,59 @@ def main():
     decl.append('#else')
     write(os.path.join(HERE, 'agl_table.auto.h'), '\n'.join(decl + table) + '\n#endif\n')
 
+    # ogles2/ogles3: the native side of the stubs, the 68k side, the table
+    disp = ['/* Generated by glgen.py from ogles.order and gl.xml: do not edit. */', '#include "gl_client.h"', '',
+            '/* An ogles2/ogles3.library GL entry, by its place in the dispatch table, with',
+            ' * the address of its arguments on the 68k stack: the context, then a longword',
+            ' * an argument (two for 64-bit ones). */',
+            'uint32_t es_dispatch(uint32_t number, uint32_t args)', '{', '    uint64_t a[16] = {0};', '',
+            '    if (!es_context(gl_be32(args)))', '        return 0;',
+            '    switch (number) {']
+    stubs = ['| Generated by glgen.py from ogles.order: do not edit.',
+             '| ogles2/ogles3.library\'s GL entries: the number of the entry into d0, then',
+             '| es_common_stub (ogles_library.c) gives warp3d.elf the arguments\' address.', '\t.text']
+    table = ['/* Generated by glgen.py from ogles.order: do not edit.',
+             ' * The libraries\' dispatch table after its header (first inclusion:',
+             ' * declarations; second: the entries, as many as ES_TABLE_ENTRIES). */']
+    es2_entries = es.index('glGetBufferParameterivOES') + 1
+    decl = ['#ifndef ES_TABLE_DECLARATIONS', '#define ES_TABLE_DECLARATIONS',
+            '#define ES_ENTRIES %d' % len(es), '#define ES2_ENTRIES %d     /* ogles2.library\'s */' % es2_entries]
+    for index, name in enumerate(es):
+        if index == es2_entries:
+            table.append('#if ES_TABLE_ENTRIES > ES2_ENTRIES')
+        if name.startswith('-'):
+            table.append('    0,      /* retired: %s */' % name[1:])
+            continue
+        decl.append('#define ES_NUMBER_%s %d' % (name, index))
+        if name.startswith('agl') or name in ES_68K or name in ES_WRAP:
+            table.append('    (APTR)es_%s,' % name)
+        else:
+            table.append('    (APTR)es_stub_%d,      /* %s */' % (index, name))
+            decl.append('void es_stub_%d(void);' % index)
+            stubs.append('\t.globl\t_es_stub_%d\n_es_stub_%d:\n\tmove.w\t#%d,%%d0\n\tbra.w\t_es_common_stub'
+                         % (index, index, index))
+        if name.startswith('agl') or name in ES_68K:
+            continue
+        gname = ES_ALIAS.get(name, name)
+        c = commands[gname]
+        disp.append('    case %d:  /* %s */' % (index, name))
+        offset = 4
+        for i, p in enumerate(c.params):
+            if not p.pointer and TYPES[p.base][1] in ('s64', 'u64'):
+                disp.append('        a[%d] = (uint64_t)gl_be32(args + %d) << 32 | gl_be32(args + %d);'
+                            % (i, offset, offset + 4))
+                offset += 8
+            else:
+                disp.append('        a[%d] = gl_be32(args + %d);' % (i, offset))
+                offset += 4
+        disp.append('        return gle_%s(a);' % gname)
+    table.append('#endif')
+    disp += ['    }', '    return 0;', '}', '']
+    decl.append('#else')
+    write(os.path.join(HERE, 'es_dispatch.auto.c'), '\n'.join(disp))
+    write(os.path.join(HERE, 'es_stubs.auto.s'), '\n'.join(stubs) + '\n')
+    write(os.path.join(HERE, 'es_table.auto.h'), '\n'.join(decl + table) + '\n#endif\n')
+
     # the renderer
     host = ['/* Generated by glgen.py from gl.xml: do not edit. */',
             '/* SPDX-License-Identifier: GPL-2.0-only */',
@@ -418,8 +534,8 @@ def main():
     host += ['    default:', '        return 1;', '    }', '    return 0;', '}', '']
     write(os.path.join(USERSPACE, 'gl_functions.auto.h'), '\n'.join(fns))
     write(os.path.join(USERSPACE, 'gl_decode.auto.c'), '\n'.join(host))
-    print('%d functions, %d generated encoders, %d with sizes by hand, agl: %d entries' %
-          (len(known), len(generated), len(compsize), len(agl)))
+    print('%d functions, %d generated encoders, %d with sizes by hand, agl: %d entries, ogles: %d entries' %
+          (len(known), len(generated), len(compsize), len(agl), len(es)))
     return 0
 
 

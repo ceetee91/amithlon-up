@@ -415,6 +415,307 @@ void gl_load(void *(*get)(const char *))
     gl.glBindRenderbuffer = (void (*)(GLenum, GLuint))get("glBindRenderbuffer");
     gl.glRenderbufferStorage = (void (*)(GLenum, GLenum, GLsizei, GLsizei))get("glRenderbufferStorage");
     gl.glCheckFramebufferStatus = (GLenum (*)(GLenum))get("glCheckFramebufferStatus");
+    gl.glActiveTexture = (void (*)(GLenum))get("glActiveTexture");
+    gl.glAttachShader = (void (*)(GLuint, GLuint))get("glAttachShader");
+    gl.glBindAttribLocation = (void (*)(GLuint, GLuint, const GLchar *))get("glBindAttribLocation");
+    gl.glBindBuffer = (void (*)(GLenum, GLuint))get("glBindBuffer");
+    gl.glBlendColor = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat))get("glBlendColor");
+    gl.glBlendEquation = (void (*)(GLenum))get("glBlendEquation");
+    gl.glBlendEquationSeparate = (void (*)(GLenum, GLenum))get("glBlendEquationSeparate");
+    gl.glBlendFuncSeparate = (void (*)(GLenum, GLenum, GLenum, GLenum))get("glBlendFuncSeparate");
+    gl.glBufferData = (void (*)(GLenum, GLsizeiptr, const void *, GLenum))get("glBufferData");
+    gl.glBufferSubData = (void (*)(GLenum, GLintptr, GLsizeiptr, const void *))get("glBufferSubData");
+    gl.glClearDepthf = (void (*)(GLfloat))get("glClearDepthf");
+    gl.glCompileShader = (void (*)(GLuint))get("glCompileShader");
+    gl.glCompressedTexImage2D = (void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *))get("glCompressedTexImage2D");
+    gl.glCompressedTexSubImage2D = (void (*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLsizei, const void *))get("glCompressedTexSubImage2D");
+    gl.glCreateProgram = (GLuint (*)(void))get("glCreateProgram");
+    gl.glCreateShader = (GLuint (*)(GLenum))get("glCreateShader");
+    gl.glDeleteBuffers = (void (*)(GLsizei, const GLuint *))get("glDeleteBuffers");
+    gl.glDeleteProgram = (void (*)(GLuint))get("glDeleteProgram");
+    gl.glDeleteShader = (void (*)(GLuint))get("glDeleteShader");
+    gl.glDepthRangef = (void (*)(GLfloat, GLfloat))get("glDepthRangef");
+    gl.glDetachShader = (void (*)(GLuint, GLuint))get("glDetachShader");
+    gl.glDisableVertexAttribArray = (void (*)(GLuint))get("glDisableVertexAttribArray");
+    gl.glEnableVertexAttribArray = (void (*)(GLuint))get("glEnableVertexAttribArray");
+    gl.glFramebufferTexture2D = (void (*)(GLenum, GLenum, GLenum, GLuint, GLint))get("glFramebufferTexture2D");
+    gl.glGenBuffers = (void (*)(GLsizei, GLuint *))get("glGenBuffers");
+    gl.glGenerateMipmap = (void (*)(GLenum))get("glGenerateMipmap");
+    gl.glGetActiveAttrib = (void (*)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, GLchar *))get("glGetActiveAttrib");
+    gl.glGetActiveUniform = (void (*)(GLuint, GLuint, GLsizei, GLsizei *, GLint *, GLenum *, GLchar *))get("glGetActiveUniform");
+    gl.glGetAttachedShaders = (void (*)(GLuint, GLsizei, GLsizei *, GLuint *))get("glGetAttachedShaders");
+    gl.glGetAttribLocation = (GLint (*)(GLuint, const GLchar *))get("glGetAttribLocation");
+    gl.glGetBufferParameteriv = (void (*)(GLenum, GLenum, GLint *))get("glGetBufferParameteriv");
+    gl.glGetFramebufferAttachmentParameteriv = (void (*)(GLenum, GLenum, GLenum, GLint *))get("glGetFramebufferAttachmentParameteriv");
+    gl.glGetProgramiv = (void (*)(GLuint, GLenum, GLint *))get("glGetProgramiv");
+    gl.glGetProgramInfoLog = (void (*)(GLuint, GLsizei, GLsizei *, GLchar *))get("glGetProgramInfoLog");
+    gl.glGetRenderbufferParameteriv = (void (*)(GLenum, GLenum, GLint *))get("glGetRenderbufferParameteriv");
+    gl.glGetShaderiv = (void (*)(GLuint, GLenum, GLint *))get("glGetShaderiv");
+    gl.glGetShaderInfoLog = (void (*)(GLuint, GLsizei, GLsizei *, GLchar *))get("glGetShaderInfoLog");
+    gl.glGetShaderPrecisionFormat = (void (*)(GLenum, GLenum, GLint *, GLint *))get("glGetShaderPrecisionFormat");
+    gl.glGetShaderSource = (void (*)(GLuint, GLsizei, GLsizei *, GLchar *))get("glGetShaderSource");
+    gl.glGetUniformfv = (void (*)(GLuint, GLint, GLfloat *))get("glGetUniformfv");
+    gl.glGetUniformiv = (void (*)(GLuint, GLint, GLint *))get("glGetUniformiv");
+    gl.glGetUniformLocation = (GLint (*)(GLuint, const GLchar *))get("glGetUniformLocation");
+    gl.glGetVertexAttribfv = (void (*)(GLuint, GLenum, GLfloat *))get("glGetVertexAttribfv");
+    gl.glGetVertexAttribiv = (void (*)(GLuint, GLenum, GLint *))get("glGetVertexAttribiv");
+    gl.glGetVertexAttribPointerv = (void (*)(GLuint, GLenum, void * *))get("glGetVertexAttribPointerv");
+    gl.glIsBuffer = (GLboolean (*)(GLuint))get("glIsBuffer");
+    gl.glIsFramebuffer = (GLboolean (*)(GLuint))get("glIsFramebuffer");
+    gl.glIsProgram = (GLboolean (*)(GLuint))get("glIsProgram");
+    gl.glIsRenderbuffer = (GLboolean (*)(GLuint))get("glIsRenderbuffer");
+    gl.glIsShader = (GLboolean (*)(GLuint))get("glIsShader");
+    gl.glLinkProgram = (void (*)(GLuint))get("glLinkProgram");
+    gl.glReleaseShaderCompiler = (void (*)(void))get("glReleaseShaderCompiler");
+    gl.glSampleCoverage = (void (*)(GLfloat, GLboolean))get("glSampleCoverage");
+    gl.glShaderBinary = (void (*)(GLsizei, const GLuint *, GLenum, const void *, GLsizei))get("glShaderBinary");
+    gl.glShaderSource = (void (*)(GLuint, GLsizei, const GLchar * *, const GLint *))get("glShaderSource");
+    gl.glStencilFuncSeparate = (void (*)(GLenum, GLenum, GLint, GLuint))get("glStencilFuncSeparate");
+    gl.glStencilMaskSeparate = (void (*)(GLenum, GLuint))get("glStencilMaskSeparate");
+    gl.glStencilOpSeparate = (void (*)(GLenum, GLenum, GLenum, GLenum))get("glStencilOpSeparate");
+    gl.glUniform1f = (void (*)(GLint, GLfloat))get("glUniform1f");
+    gl.glUniform1fv = (void (*)(GLint, GLsizei, const GLfloat *))get("glUniform1fv");
+    gl.glUniform1i = (void (*)(GLint, GLint))get("glUniform1i");
+    gl.glUniform1iv = (void (*)(GLint, GLsizei, const GLint *))get("glUniform1iv");
+    gl.glUniform2f = (void (*)(GLint, GLfloat, GLfloat))get("glUniform2f");
+    gl.glUniform2fv = (void (*)(GLint, GLsizei, const GLfloat *))get("glUniform2fv");
+    gl.glUniform2i = (void (*)(GLint, GLint, GLint))get("glUniform2i");
+    gl.glUniform2iv = (void (*)(GLint, GLsizei, const GLint *))get("glUniform2iv");
+    gl.glUniform3f = (void (*)(GLint, GLfloat, GLfloat, GLfloat))get("glUniform3f");
+    gl.glUniform3fv = (void (*)(GLint, GLsizei, const GLfloat *))get("glUniform3fv");
+    gl.glUniform3i = (void (*)(GLint, GLint, GLint, GLint))get("glUniform3i");
+    gl.glUniform3iv = (void (*)(GLint, GLsizei, const GLint *))get("glUniform3iv");
+    gl.glUniform4f = (void (*)(GLint, GLfloat, GLfloat, GLfloat, GLfloat))get("glUniform4f");
+    gl.glUniform4fv = (void (*)(GLint, GLsizei, const GLfloat *))get("glUniform4fv");
+    gl.glUniform4i = (void (*)(GLint, GLint, GLint, GLint, GLint))get("glUniform4i");
+    gl.glUniform4iv = (void (*)(GLint, GLsizei, const GLint *))get("glUniform4iv");
+    gl.glUniformMatrix2fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix2fv");
+    gl.glUniformMatrix3fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix3fv");
+    gl.glUniformMatrix4fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix4fv");
+    gl.glUseProgram = (void (*)(GLuint))get("glUseProgram");
+    gl.glValidateProgram = (void (*)(GLuint))get("glValidateProgram");
+    gl.glVertexAttrib1f = (void (*)(GLuint, GLfloat))get("glVertexAttrib1f");
+    gl.glVertexAttrib1fv = (void (*)(GLuint, const GLfloat *))get("glVertexAttrib1fv");
+    gl.glVertexAttrib2f = (void (*)(GLuint, GLfloat, GLfloat))get("glVertexAttrib2f");
+    gl.glVertexAttrib2fv = (void (*)(GLuint, const GLfloat *))get("glVertexAttrib2fv");
+    gl.glVertexAttrib3f = (void (*)(GLuint, GLfloat, GLfloat, GLfloat))get("glVertexAttrib3f");
+    gl.glVertexAttrib3fv = (void (*)(GLuint, const GLfloat *))get("glVertexAttrib3fv");
+    gl.glVertexAttrib4f = (void (*)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat))get("glVertexAttrib4f");
+    gl.glVertexAttrib4fv = (void (*)(GLuint, const GLfloat *))get("glVertexAttrib4fv");
+    gl.glVertexAttribPointer = (void (*)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *))get("glVertexAttribPointer");
+    gl.glDrawElementsBaseVertexOES = (void (*)(GLenum, GLsizei, GLenum, const void *, GLint))get("glDrawElementsBaseVertexOES");
+    gl.glDiscardFramebufferEXT = (void (*)(GLenum, GLsizei, const GLenum *))get("glDiscardFramebufferEXT");
+    gl.glGetProgramBinaryOES = (void (*)(GLuint, GLsizei, GLsizei *, GLenum *, void *))get("glGetProgramBinaryOES");
+    gl.glProgramBinaryOES = (void (*)(GLuint, GLenum, const void *, GLint))get("glProgramBinaryOES");
+    gl.glProvokingVertex = (void (*)(GLenum))get("glProvokingVertex");
+    gl.glInsertEventMarkerEXT = (void (*)(GLsizei, const GLchar *))get("glInsertEventMarkerEXT");
+    gl.glPushGroupMarkerEXT = (void (*)(GLsizei, const GLchar *))get("glPushGroupMarkerEXT");
+    gl.glPopGroupMarkerEXT = (void (*)(void))get("glPopGroupMarkerEXT");
+    gl.glClipControlEXT = (void (*)(GLenum, GLenum))get("glClipControlEXT");
+    gl.glDrawBuffersEXT = (void (*)(GLsizei, const GLenum *))get("glDrawBuffersEXT");
+    gl.glGetInteger64v = (void (*)(GLenum, GLint64 *))get("glGetInteger64v");
+    gl.glUniform1ui = (void (*)(GLint, GLuint))get("glUniform1ui");
+    gl.glUniform2ui = (void (*)(GLint, GLuint, GLuint))get("glUniform2ui");
+    gl.glUniform3ui = (void (*)(GLint, GLuint, GLuint, GLuint))get("glUniform3ui");
+    gl.glUniform4ui = (void (*)(GLint, GLuint, GLuint, GLuint, GLuint))get("glUniform4ui");
+    gl.glUniform1uiv = (void (*)(GLint, GLsizei, const GLuint *))get("glUniform1uiv");
+    gl.glUniform2uiv = (void (*)(GLint, GLsizei, const GLuint *))get("glUniform2uiv");
+    gl.glUniform3uiv = (void (*)(GLint, GLsizei, const GLuint *))get("glUniform3uiv");
+    gl.glUniform4uiv = (void (*)(GLint, GLsizei, const GLuint *))get("glUniform4uiv");
+    gl.glGetUniformuiv = (void (*)(GLuint, GLint, GLuint *))get("glGetUniformuiv");
+    gl.glUniformMatrix2x3fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix2x3fv");
+    gl.glUniformMatrix3x2fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix3x2fv");
+    gl.glUniformMatrix2x4fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix2x4fv");
+    gl.glUniformMatrix4x2fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix4x2fv");
+    gl.glUniformMatrix3x4fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix3x4fv");
+    gl.glUniformMatrix4x3fv = (void (*)(GLint, GLsizei, GLboolean, const GLfloat *))get("glUniformMatrix4x3fv");
+    gl.glGetFragDataLocation = (GLint (*)(GLuint, const GLchar *))get("glGetFragDataLocation");
+    gl.glGenSamplers = (void (*)(GLsizei, GLuint *))get("glGenSamplers");
+    gl.glDeleteSamplers = (void (*)(GLsizei, const GLuint *))get("glDeleteSamplers");
+    gl.glIsSampler = (GLboolean (*)(GLuint))get("glIsSampler");
+    gl.glBindSampler = (void (*)(GLuint, GLuint))get("glBindSampler");
+    gl.glSamplerParameteri = (void (*)(GLuint, GLenum, GLint))get("glSamplerParameteri");
+    gl.glSamplerParameteriv = (void (*)(GLuint, GLenum, const GLint *))get("glSamplerParameteriv");
+    gl.glSamplerParameterf = (void (*)(GLuint, GLenum, GLfloat))get("glSamplerParameterf");
+    gl.glSamplerParameterfv = (void (*)(GLuint, GLenum, const GLfloat *))get("glSamplerParameterfv");
+    gl.glGetSamplerParameteriv = (void (*)(GLuint, GLenum, GLint *))get("glGetSamplerParameteriv");
+    gl.glGetSamplerParameterfv = (void (*)(GLuint, GLenum, GLfloat *))get("glGetSamplerParameterfv");
+    gl.glBindBufferRange = (void (*)(GLenum, GLuint, GLuint, GLintptr, GLsizeiptr))get("glBindBufferRange");
+    gl.glBindBufferBase = (void (*)(GLenum, GLuint, GLuint))get("glBindBufferBase");
+    gl.glGetIntegeri_v = (void (*)(GLenum, GLuint, GLint *))get("glGetIntegeri_v");
+    gl.glGetInteger64i_v = (void (*)(GLenum, GLuint, GLint64 *))get("glGetInteger64i_v");
+    gl.glCopyBufferSubData = (void (*)(GLenum, GLenum, GLintptr, GLintptr, GLsizeiptr))get("glCopyBufferSubData");
+    gl.glGetQueryiv = (void (*)(GLenum, GLenum, GLint *))get("glGetQueryiv");
+    gl.glGetUniformBlockIndex = (GLuint (*)(GLuint, const GLchar *))get("glGetUniformBlockIndex");
+    gl.glGetActiveUniformBlockiv = (void (*)(GLuint, GLuint, GLenum, GLint *))get("glGetActiveUniformBlockiv");
+    gl.glGetActiveUniformBlockName = (void (*)(GLuint, GLuint, GLsizei, GLsizei *, GLchar *))get("glGetActiveUniformBlockName");
+    gl.glUniformBlockBinding = (void (*)(GLuint, GLuint, GLuint))get("glUniformBlockBinding");
+    gl.glGetUniformIndices = (void (*)(GLuint, GLsizei, const GLchar * *, GLuint *))get("glGetUniformIndices");
+    gl.glGetActiveUniformsiv = (void (*)(GLuint, GLsizei, const GLuint *, GLenum, GLint *))get("glGetActiveUniformsiv");
+    gl.glGetBufferParameteri64v = (void (*)(GLenum, GLenum, GLint64 *))get("glGetBufferParameteri64v");
+    gl.glGenVertexArrays = (void (*)(GLsizei, GLuint *))get("glGenVertexArrays");
+    gl.glDeleteVertexArrays = (void (*)(GLsizei, const GLuint *))get("glDeleteVertexArrays");
+    gl.glIsVertexArray = (GLboolean (*)(GLuint))get("glIsVertexArray");
+    gl.glBindVertexArray = (void (*)(GLuint))get("glBindVertexArray");
+    gl.glVertexAttribDivisor = (void (*)(GLuint, GLuint))get("glVertexAttribDivisor");
+    gl.glDrawArraysInstanced = (void (*)(GLenum, GLint, GLsizei, GLsizei))get("glDrawArraysInstanced");
+    gl.glDrawElementsInstanced = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei))get("glDrawElementsInstanced");
+    gl.glVertexAttribIPointer = (void (*)(GLuint, GLint, GLenum, GLsizei, const void *))get("glVertexAttribIPointer");
+    gl.glVertexAttribI4i = (void (*)(GLuint, GLint, GLint, GLint, GLint))get("glVertexAttribI4i");
+    gl.glVertexAttribI4ui = (void (*)(GLuint, GLuint, GLuint, GLuint, GLuint))get("glVertexAttribI4ui");
+    gl.glVertexAttribI4iv = (void (*)(GLuint, const GLint *))get("glVertexAttribI4iv");
+    gl.glVertexAttribI4uiv = (void (*)(GLuint, const GLuint *))get("glVertexAttribI4uiv");
+    gl.glGetVertexAttribIiv = (void (*)(GLuint, GLenum, GLint *))get("glGetVertexAttribIiv");
+    gl.glGetVertexAttribIuiv = (void (*)(GLuint, GLenum, GLuint *))get("glGetVertexAttribIuiv");
+    gl.glFenceSync = (GLsync (*)(GLenum, GLbitfield))get("glFenceSync");
+    gl.glIsSync = (GLboolean (*)(GLsync))get("glIsSync");
+    gl.glDeleteSync = (void (*)(GLsync))get("glDeleteSync");
+    gl.glClientWaitSync = (GLenum (*)(GLsync, GLbitfield, GLuint64))get("glClientWaitSync");
+    gl.glWaitSync = (void (*)(GLsync, GLbitfield, GLuint64))get("glWaitSync");
+    gl.glGetSynciv = (void (*)(GLsync, GLenum, GLsizei, GLsizei *, GLint *))get("glGetSynciv");
+    gl.glGenQueries = (void (*)(GLsizei, GLuint *))get("glGenQueries");
+    gl.glDeleteQueries = (void (*)(GLsizei, const GLuint *))get("glDeleteQueries");
+    gl.glIsQuery = (GLboolean (*)(GLuint))get("glIsQuery");
+    gl.glBeginQuery = (void (*)(GLenum, GLuint))get("glBeginQuery");
+    gl.glEndQuery = (void (*)(GLenum))get("glEndQuery");
+    gl.glGetQueryObjectuiv = (void (*)(GLuint, GLenum, GLuint *))get("glGetQueryObjectuiv");
+    gl.glDrawBuffers = (void (*)(GLsizei, const GLenum *))get("glDrawBuffers");
+    gl.glTexStorage2D = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei))get("glTexStorage2D");
+    gl.glTexStorage3D = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei))get("glTexStorage3D");
+    gl.glCompressedTexImage3D = (void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *))get("glCompressedTexImage3D");
+    gl.glCompressedTexSubImage3D = (void (*)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, const void *))get("glCompressedTexSubImage3D");
+    gl.glClearBufferiv = (void (*)(GLenum, GLint, const GLint *))get("glClearBufferiv");
+    gl.glClearBufferuiv = (void (*)(GLenum, GLint, const GLuint *))get("glClearBufferuiv");
+    gl.glClearBufferfv = (void (*)(GLenum, GLint, const GLfloat *))get("glClearBufferfv");
+    gl.glClearBufferfi = (void (*)(GLenum, GLint, GLfloat, GLint))get("glClearBufferfi");
+    gl.glRenderbufferStorageMultisample = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei))get("glRenderbufferStorageMultisample");
+    gl.glGetInternalformativ = (void (*)(GLenum, GLenum, GLenum, GLsizei, GLint *))get("glGetInternalformativ");
+    gl.glFramebufferTextureLayer = (void (*)(GLenum, GLenum, GLuint, GLint, GLint))get("glFramebufferTextureLayer");
+    gl.glInvalidateFramebuffer = (void (*)(GLenum, GLsizei, const GLenum *))get("glInvalidateFramebuffer");
+    gl.glInvalidateSubFramebuffer = (void (*)(GLenum, GLsizei, const GLenum *, GLint, GLint, GLsizei, GLsizei))get("glInvalidateSubFramebuffer");
+    gl.glBlitFramebuffer = (void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum))get("glBlitFramebuffer");
+    gl.glGenVertexArraysOES = (void (*)(GLsizei, GLuint *))get("glGenVertexArraysOES");
+    gl.glDeleteVertexArraysOES = (void (*)(GLsizei, const GLuint *))get("glDeleteVertexArraysOES");
+    gl.glIsVertexArrayOES = (GLboolean (*)(GLuint))get("glIsVertexArrayOES");
+    gl.glBindVertexArrayOES = (void (*)(GLuint))get("glBindVertexArrayOES");
+    gl.glDrawArraysInstancedEXT = (void (*)(GLenum, GLint, GLsizei, GLsizei))get("glDrawArraysInstancedEXT");
+    gl.glDrawElementsInstancedEXT = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei))get("glDrawElementsInstancedEXT");
+    gl.glVertexAttribDivisorEXT = (void (*)(GLuint, GLuint))get("glVertexAttribDivisorEXT");
+    gl.glTransformFeedbackVaryings = (void (*)(GLuint, GLsizei, const GLchar * *, GLenum))get("glTransformFeedbackVaryings");
+    gl.glGetTransformFeedbackVarying = (void (*)(GLuint, GLuint, GLsizei, GLsizei *, GLsizei *, GLenum *, GLchar *))get("glGetTransformFeedbackVarying");
+    gl.glBeginTransformFeedback = (void (*)(GLenum))get("glBeginTransformFeedback");
+    gl.glEndTransformFeedback = (void (*)(void))get("glEndTransformFeedback");
+    gl.glPauseTransformFeedback = (void (*)(void))get("glPauseTransformFeedback");
+    gl.glResumeTransformFeedback = (void (*)(void))get("glResumeTransformFeedback");
+    gl.glBindTransformFeedback = (void (*)(GLenum, GLuint))get("glBindTransformFeedback");
+    gl.glGenTransformFeedbacks = (void (*)(GLsizei, GLuint *))get("glGenTransformFeedbacks");
+    gl.glDeleteTransformFeedbacks = (void (*)(GLsizei, const GLuint *))get("glDeleteTransformFeedbacks");
+    gl.glIsTransformFeedback = (GLboolean (*)(GLuint))get("glIsTransformFeedback");
+    gl.glGetProgramBinary = (void (*)(GLuint, GLsizei, GLsizei *, GLenum *, void *))get("glGetProgramBinary");
+    gl.glProgramBinary = (void (*)(GLuint, GLenum, const void *, GLsizei))get("glProgramBinary");
+    gl.glProgramParameteri = (void (*)(GLuint, GLenum, GLint))get("glProgramParameteri");
+    gl.glSampleMaski = (void (*)(GLuint, GLbitfield))get("glSampleMaski");
+    gl.glBindImageTexture = (void (*)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum))get("glBindImageTexture");
+    gl.glGetBooleani_v = (void (*)(GLenum, GLuint, GLboolean *))get("glGetBooleani_v");
+    gl.glBindProgramPipeline = (void (*)(GLuint))get("glBindProgramPipeline");
+    gl.glBindVertexBuffer = (void (*)(GLuint, GLuint, GLintptr, GLsizei))get("glBindVertexBuffer");
+    gl.glVertexAttribFormat = (void (*)(GLuint, GLint, GLenum, GLboolean, GLuint))get("glVertexAttribFormat");
+    gl.glVertexAttribIFormat = (void (*)(GLuint, GLint, GLenum, GLuint))get("glVertexAttribIFormat");
+    gl.glVertexAttribBinding = (void (*)(GLuint, GLuint))get("glVertexAttribBinding");
+    gl.glVertexBindingDivisor = (void (*)(GLuint, GLuint))get("glVertexBindingDivisor");
+    gl.glFramebufferParameteri = (void (*)(GLenum, GLenum, GLint))get("glFramebufferParameteri");
+    gl.glGetFramebufferParameteriv = (void (*)(GLenum, GLenum, GLint *))get("glGetFramebufferParameteriv");
+    gl.glDispatchCompute = (void (*)(GLuint, GLuint, GLuint))get("glDispatchCompute");
+    gl.glDispatchComputeIndirect = (void (*)(GLintptr))get("glDispatchComputeIndirect");
+    gl.glMemoryBarrier = (void (*)(GLbitfield))get("glMemoryBarrier");
+    gl.glMemoryBarrierByRegion = (void (*)(GLbitfield))get("glMemoryBarrierByRegion");
+    gl.glGetProgramInterfaceiv = (void (*)(GLuint, GLenum, GLenum, GLint *))get("glGetProgramInterfaceiv");
+    gl.glGetProgramResourceIndex = (GLuint (*)(GLuint, GLenum, const GLchar *))get("glGetProgramResourceIndex");
+    gl.glGetProgramResourceName = (void (*)(GLuint, GLenum, GLuint, GLsizei, GLsizei *, GLchar *))get("glGetProgramResourceName");
+    gl.glGetProgramResourceiv = (void (*)(GLuint, GLenum, GLuint, GLsizei, const GLenum *, GLsizei, GLsizei *, GLint *))get("glGetProgramResourceiv");
+    gl.glGetProgramResourceLocation = (GLint (*)(GLuint, GLenum, const GLchar *))get("glGetProgramResourceLocation");
+    gl.glDrawArraysIndirect = (void (*)(GLenum, const void *))get("glDrawArraysIndirect");
+    gl.glDrawElementsIndirect = (void (*)(GLenum, GLenum, const void *))get("glDrawElementsIndirect");
+    gl.glProgramUniform1f = (void (*)(GLuint, GLint, GLfloat))get("glProgramUniform1f");
+    gl.glProgramUniform2f = (void (*)(GLuint, GLint, GLfloat, GLfloat))get("glProgramUniform2f");
+    gl.glProgramUniform3f = (void (*)(GLuint, GLint, GLfloat, GLfloat, GLfloat))get("glProgramUniform3f");
+    gl.glProgramUniform4f = (void (*)(GLuint, GLint, GLfloat, GLfloat, GLfloat, GLfloat))get("glProgramUniform4f");
+    gl.glProgramUniform1i = (void (*)(GLuint, GLint, GLint))get("glProgramUniform1i");
+    gl.glProgramUniform2i = (void (*)(GLuint, GLint, GLint, GLint))get("glProgramUniform2i");
+    gl.glProgramUniform3i = (void (*)(GLuint, GLint, GLint, GLint, GLint))get("glProgramUniform3i");
+    gl.glProgramUniform4i = (void (*)(GLuint, GLint, GLint, GLint, GLint, GLint))get("glProgramUniform4i");
+    gl.glProgramUniform1ui = (void (*)(GLuint, GLint, GLuint))get("glProgramUniform1ui");
+    gl.glProgramUniform2ui = (void (*)(GLuint, GLint, GLuint, GLuint))get("glProgramUniform2ui");
+    gl.glProgramUniform3ui = (void (*)(GLuint, GLint, GLuint, GLuint, GLuint))get("glProgramUniform3ui");
+    gl.glProgramUniform4ui = (void (*)(GLuint, GLint, GLuint, GLuint, GLuint, GLuint))get("glProgramUniform4ui");
+    gl.glProgramUniform1fv = (void (*)(GLuint, GLint, GLsizei, const GLfloat *))get("glProgramUniform1fv");
+    gl.glProgramUniform2fv = (void (*)(GLuint, GLint, GLsizei, const GLfloat *))get("glProgramUniform2fv");
+    gl.glProgramUniform3fv = (void (*)(GLuint, GLint, GLsizei, const GLfloat *))get("glProgramUniform3fv");
+    gl.glProgramUniform4fv = (void (*)(GLuint, GLint, GLsizei, const GLfloat *))get("glProgramUniform4fv");
+    gl.glProgramUniform1iv = (void (*)(GLuint, GLint, GLsizei, const GLint *))get("glProgramUniform1iv");
+    gl.glProgramUniform2iv = (void (*)(GLuint, GLint, GLsizei, const GLint *))get("glProgramUniform2iv");
+    gl.glProgramUniform3iv = (void (*)(GLuint, GLint, GLsizei, const GLint *))get("glProgramUniform3iv");
+    gl.glProgramUniform4iv = (void (*)(GLuint, GLint, GLsizei, const GLint *))get("glProgramUniform4iv");
+    gl.glProgramUniform1uiv = (void (*)(GLuint, GLint, GLsizei, const GLuint *))get("glProgramUniform1uiv");
+    gl.glProgramUniform2uiv = (void (*)(GLuint, GLint, GLsizei, const GLuint *))get("glProgramUniform2uiv");
+    gl.glProgramUniform3uiv = (void (*)(GLuint, GLint, GLsizei, const GLuint *))get("glProgramUniform3uiv");
+    gl.glProgramUniform4uiv = (void (*)(GLuint, GLint, GLsizei, const GLuint *))get("glProgramUniform4uiv");
+    gl.glProgramUniformMatrix2fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix2fv");
+    gl.glProgramUniformMatrix3fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix3fv");
+    gl.glProgramUniformMatrix4fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix4fv");
+    gl.glProgramUniformMatrix2x3fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix2x3fv");
+    gl.glProgramUniformMatrix3x2fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix3x2fv");
+    gl.glProgramUniformMatrix2x4fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix2x4fv");
+    gl.glProgramUniformMatrix4x2fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix4x2fv");
+    gl.glProgramUniformMatrix3x4fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix3x4fv");
+    gl.glProgramUniformMatrix4x3fv = (void (*)(GLuint, GLint, GLsizei, GLboolean, const GLfloat *))get("glProgramUniformMatrix4x3fv");
+    gl.glTexStorage2DMultisample = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLboolean))get("glTexStorage2DMultisample");
+    gl.glGetMultisamplefv = (void (*)(GLenum, GLuint, GLfloat *))get("glGetMultisamplefv");
+    gl.glGenProgramPipelines = (void (*)(GLsizei, GLuint *))get("glGenProgramPipelines");
+    gl.glDeleteProgramPipelines = (void (*)(GLsizei, const GLuint *))get("glDeleteProgramPipelines");
+    gl.glIsProgramPipeline = (GLboolean (*)(GLuint))get("glIsProgramPipeline");
+    gl.glUseProgramStages = (void (*)(GLuint, GLbitfield, GLuint))get("glUseProgramStages");
+    gl.glActiveShaderProgram = (void (*)(GLuint, GLuint))get("glActiveShaderProgram");
+    gl.glValidateProgramPipeline = (void (*)(GLuint))get("glValidateProgramPipeline");
+    gl.glGetProgramPipelineiv = (void (*)(GLuint, GLenum, GLint *))get("glGetProgramPipelineiv");
+    gl.glGetProgramPipelineInfoLog = (void (*)(GLuint, GLsizei, GLsizei *, GLchar *))get("glGetProgramPipelineInfoLog");
+    gl.glCreateShaderProgramv = (GLuint (*)(GLenum, GLsizei, const GLchar * *))get("glCreateShaderProgramv");
+    gl.glDebugMessageControlKHR = (void (*)(GLenum, GLenum, GLenum, GLsizei, const GLuint *, GLboolean))get("glDebugMessageControlKHR");
+    gl.glDebugMessageInsertKHR = (void (*)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *))get("glDebugMessageInsertKHR");
+    gl.glGetDebugMessageLogKHR = (GLuint (*)(GLuint, GLsizei, GLenum *, GLenum *, GLuint *, GLenum *, GLsizei *, GLchar *))get("glGetDebugMessageLogKHR");
+    gl.glPushDebugGroupKHR = (void (*)(GLenum, GLuint, GLsizei, const GLchar *))get("glPushDebugGroupKHR");
+    gl.glPopDebugGroupKHR = (void (*)(void))get("glPopDebugGroupKHR");
+    gl.glObjectLabelKHR = (void (*)(GLenum, GLuint, GLsizei, const GLchar *))get("glObjectLabelKHR");
+    gl.glGetObjectLabelKHR = (void (*)(GLenum, GLuint, GLsizei, GLsizei *, GLchar *))get("glGetObjectLabelKHR");
+    gl.glTexImage3DOES = (void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *))get("glTexImage3DOES");
+    gl.glTexSubImage3DOES = (void (*)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *))get("glTexSubImage3DOES");
+    gl.glCopyTexSubImage3DOES = (void (*)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei))get("glCopyTexSubImage3DOES");
+    gl.glCompressedTexImage3DOES = (void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *))get("glCompressedTexImage3DOES");
+    gl.glCompressedTexSubImage3DOES = (void (*)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, const void *))get("glCompressedTexSubImage3DOES");
+    gl.glFramebufferTexture3DOES = (void (*)(GLenum, GLenum, GLenum, GLuint, GLint, GLint))get("glFramebufferTexture3DOES");
+    gl.glTexStorage2DEXT = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei))get("glTexStorage2DEXT");
+    gl.glTexStorage3DEXT = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei))get("glTexStorage3DEXT");
+    gl.glGenQueriesEXT = (void (*)(GLsizei, GLuint *))get("glGenQueriesEXT");
+    gl.glDeleteQueriesEXT = (void (*)(GLsizei, const GLuint *))get("glDeleteQueriesEXT");
+    gl.glIsQueryEXT = (GLboolean (*)(GLuint))get("glIsQueryEXT");
+    gl.glBeginQueryEXT = (void (*)(GLenum, GLuint))get("glBeginQueryEXT");
+    gl.glEndQueryEXT = (void (*)(GLenum))get("glEndQueryEXT");
+    gl.glGetQueryivEXT = (void (*)(GLenum, GLenum, GLint *))get("glGetQueryivEXT");
+    gl.glGetQueryObjectuivEXT = (void (*)(GLuint, GLenum, GLuint *))get("glGetQueryObjectuivEXT");
+    gl.glMultiDrawArraysEXT = (void (*)(GLenum, const GLint *, const GLsizei *, GLsizei))get("glMultiDrawArraysEXT");
+    gl.glMultiDrawElementsEXT = (void (*)(GLenum, const GLsizei *, GLenum, const void * *, GLsizei))get("glMultiDrawElementsEXT");
+    gl.glDrawRangeElementsBaseVertexOES = (void (*)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *, GLint))get("glDrawRangeElementsBaseVertexOES");
+    gl.glDrawElementsInstancedBaseVertexOES = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint))get("glDrawElementsInstancedBaseVertexOES");
+    gl.glDrawElementsBaseVertexEXT = (void (*)(GLenum, GLsizei, GLenum, const void *, GLint))get("glDrawElementsBaseVertexEXT");
+    gl.glDrawRangeElementsBaseVertexEXT = (void (*)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *, GLint))get("glDrawRangeElementsBaseVertexEXT");
+    gl.glDrawElementsInstancedBaseVertexEXT = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint))get("glDrawElementsInstancedBaseVertexEXT");
+    gl.glMultiDrawElementsBaseVertexEXT = (void (*)(GLenum, const GLsizei *, GLenum, const void * *, GLsizei, const GLint *))get("glMultiDrawElementsBaseVertexEXT");
+    gl.glPrimitiveBoundingBoxOES = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat))get("glPrimitiveBoundingBoxOES");
+    gl.glPrimitiveBoundingBoxEXT = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat))get("glPrimitiveBoundingBoxEXT");
+    gl.glMapBufferRange = (void * (*)(GLenum, GLintptr, GLsizeiptr, GLbitfield))get("glMapBufferRange");
+    gl.glUnmapBuffer = (GLboolean (*)(GLenum))get("glUnmapBuffer");
+    gl.glDrawElementsBaseVertex = (void (*)(GLenum, GLsizei, GLenum, const void *, GLint))get("glDrawElementsBaseVertex");
+    gl.glDrawElementsInstancedBaseVertex = (void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint))get("glDrawElementsInstancedBaseVertex");
 }
 
 /* The names, by number (GLF_*), for logs */
@@ -831,6 +1132,309 @@ const char *const gl_function_names[GLF_COUNT] = {
     "glBindRenderbuffer",
     "glRenderbufferStorage",
     "glCheckFramebufferStatus",
+    "glActiveTexture",
+    "glAttachShader",
+    "glBindAttribLocation",
+    "glBindBuffer",
+    "glBlendColor",
+    "glBlendEquation",
+    "glBlendEquationSeparate",
+    "glBlendFuncSeparate",
+    "glBufferData",
+    "glBufferSubData",
+    "glClearDepthf",
+    "glCompileShader",
+    "glCompressedTexImage2D",
+    "glCompressedTexSubImage2D",
+    "glCreateProgram",
+    "glCreateShader",
+    "glDeleteBuffers",
+    "glDeleteProgram",
+    "glDeleteShader",
+    "glDepthRangef",
+    "glDetachShader",
+    "glDisableVertexAttribArray",
+    "glEnableVertexAttribArray",
+    "glFramebufferTexture2D",
+    "glGenBuffers",
+    "glGenerateMipmap",
+    "glGetActiveAttrib",
+    "glGetActiveUniform",
+    "glGetAttachedShaders",
+    "glGetAttribLocation",
+    "glGetBufferParameteriv",
+    "glGetFramebufferAttachmentParameteriv",
+    "glGetProgramiv",
+    "glGetProgramInfoLog",
+    "glGetRenderbufferParameteriv",
+    "glGetShaderiv",
+    "glGetShaderInfoLog",
+    "glGetShaderPrecisionFormat",
+    "glGetShaderSource",
+    "glGetUniformfv",
+    "glGetUniformiv",
+    "glGetUniformLocation",
+    "glGetVertexAttribfv",
+    "glGetVertexAttribiv",
+    "glGetVertexAttribPointerv",
+    "glIsBuffer",
+    "glIsFramebuffer",
+    "glIsProgram",
+    "glIsRenderbuffer",
+    "glIsShader",
+    "glLinkProgram",
+    "glReleaseShaderCompiler",
+    "glSampleCoverage",
+    "glShaderBinary",
+    "glShaderSource",
+    "glStencilFuncSeparate",
+    "glStencilMaskSeparate",
+    "glStencilOpSeparate",
+    "glUniform1f",
+    "glUniform1fv",
+    "glUniform1i",
+    "glUniform1iv",
+    "glUniform2f",
+    "glUniform2fv",
+    "glUniform2i",
+    "glUniform2iv",
+    "glUniform3f",
+    "glUniform3fv",
+    "glUniform3i",
+    "glUniform3iv",
+    "glUniform4f",
+    "glUniform4fv",
+    "glUniform4i",
+    "glUniform4iv",
+    "glUniformMatrix2fv",
+    "glUniformMatrix3fv",
+    "glUniformMatrix4fv",
+    "glUseProgram",
+    "glValidateProgram",
+    "glVertexAttrib1f",
+    "glVertexAttrib1fv",
+    "glVertexAttrib2f",
+    "glVertexAttrib2fv",
+    "glVertexAttrib3f",
+    "glVertexAttrib3fv",
+    "glVertexAttrib4f",
+    "glVertexAttrib4fv",
+    "glVertexAttribPointer",
+    "glDrawElementsBaseVertexOES",
+    "glDiscardFramebufferEXT",
+    "glGetProgramBinaryOES",
+    "glProgramBinaryOES",
+    "glProvokingVertex",
+    "glInsertEventMarkerEXT",
+    "glPushGroupMarkerEXT",
+    "glPopGroupMarkerEXT",
+    "glClipControlEXT",
+    "glDrawBuffersEXT",
+    "xAttribDraw",
+    "glGetInteger64v",
+    "glUniform1ui",
+    "glUniform2ui",
+    "glUniform3ui",
+    "glUniform4ui",
+    "glUniform1uiv",
+    "glUniform2uiv",
+    "glUniform3uiv",
+    "glUniform4uiv",
+    "glGetUniformuiv",
+    "glUniformMatrix2x3fv",
+    "glUniformMatrix3x2fv",
+    "glUniformMatrix2x4fv",
+    "glUniformMatrix4x2fv",
+    "glUniformMatrix3x4fv",
+    "glUniformMatrix4x3fv",
+    "glGetFragDataLocation",
+    "glGenSamplers",
+    "glDeleteSamplers",
+    "glIsSampler",
+    "glBindSampler",
+    "glSamplerParameteri",
+    "glSamplerParameteriv",
+    "glSamplerParameterf",
+    "glSamplerParameterfv",
+    "glGetSamplerParameteriv",
+    "glGetSamplerParameterfv",
+    "glBindBufferRange",
+    "glBindBufferBase",
+    "glGetIntegeri_v",
+    "glGetInteger64i_v",
+    "glCopyBufferSubData",
+    "glGetQueryiv",
+    "glGetUniformBlockIndex",
+    "glGetActiveUniformBlockiv",
+    "glGetActiveUniformBlockName",
+    "glUniformBlockBinding",
+    "glGetUniformIndices",
+    "glGetActiveUniformsiv",
+    "glGetBufferParameteri64v",
+    "glGenVertexArrays",
+    "glDeleteVertexArrays",
+    "glIsVertexArray",
+    "glBindVertexArray",
+    "glVertexAttribDivisor",
+    "glDrawArraysInstanced",
+    "glDrawElementsInstanced",
+    "glVertexAttribIPointer",
+    "glVertexAttribI4i",
+    "glVertexAttribI4ui",
+    "glVertexAttribI4iv",
+    "glVertexAttribI4uiv",
+    "glGetVertexAttribIiv",
+    "glGetVertexAttribIuiv",
+    "glFenceSync",
+    "glIsSync",
+    "glDeleteSync",
+    "glClientWaitSync",
+    "glWaitSync",
+    "glGetSynciv",
+    "glGenQueries",
+    "glDeleteQueries",
+    "glIsQuery",
+    "glBeginQuery",
+    "glEndQuery",
+    "glGetQueryObjectuiv",
+    "glDrawBuffers",
+    "glTexStorage2D",
+    "glTexStorage3D",
+    "glCompressedTexImage3D",
+    "glCompressedTexSubImage3D",
+    "glClearBufferiv",
+    "glClearBufferuiv",
+    "glClearBufferfv",
+    "glClearBufferfi",
+    "glRenderbufferStorageMultisample",
+    "glGetInternalformativ",
+    "glFramebufferTextureLayer",
+    "glInvalidateFramebuffer",
+    "glInvalidateSubFramebuffer",
+    "glBlitFramebuffer",
+    "glGenVertexArraysOES",
+    "glDeleteVertexArraysOES",
+    "glIsVertexArrayOES",
+    "glBindVertexArrayOES",
+    "glDrawArraysInstancedEXT",
+    "glDrawElementsInstancedEXT",
+    "glVertexAttribDivisorEXT",
+    "glTransformFeedbackVaryings",
+    "glGetTransformFeedbackVarying",
+    "glBeginTransformFeedback",
+    "glEndTransformFeedback",
+    "glPauseTransformFeedback",
+    "glResumeTransformFeedback",
+    "glBindTransformFeedback",
+    "glGenTransformFeedbacks",
+    "glDeleteTransformFeedbacks",
+    "glIsTransformFeedback",
+    "glGetProgramBinary",
+    "glProgramBinary",
+    "glProgramParameteri",
+    "glSampleMaski",
+    "glBindImageTexture",
+    "glGetBooleani_v",
+    "glBindProgramPipeline",
+    "glBindVertexBuffer",
+    "glVertexAttribFormat",
+    "glVertexAttribIFormat",
+    "glVertexAttribBinding",
+    "glVertexBindingDivisor",
+    "glFramebufferParameteri",
+    "glGetFramebufferParameteriv",
+    "glDispatchCompute",
+    "glDispatchComputeIndirect",
+    "glMemoryBarrier",
+    "glMemoryBarrierByRegion",
+    "glGetProgramInterfaceiv",
+    "glGetProgramResourceIndex",
+    "glGetProgramResourceName",
+    "glGetProgramResourceiv",
+    "glGetProgramResourceLocation",
+    "glDrawArraysIndirect",
+    "glDrawElementsIndirect",
+    "glProgramUniform1f",
+    "glProgramUniform2f",
+    "glProgramUniform3f",
+    "glProgramUniform4f",
+    "glProgramUniform1i",
+    "glProgramUniform2i",
+    "glProgramUniform3i",
+    "glProgramUniform4i",
+    "glProgramUniform1ui",
+    "glProgramUniform2ui",
+    "glProgramUniform3ui",
+    "glProgramUniform4ui",
+    "glProgramUniform1fv",
+    "glProgramUniform2fv",
+    "glProgramUniform3fv",
+    "glProgramUniform4fv",
+    "glProgramUniform1iv",
+    "glProgramUniform2iv",
+    "glProgramUniform3iv",
+    "glProgramUniform4iv",
+    "glProgramUniform1uiv",
+    "glProgramUniform2uiv",
+    "glProgramUniform3uiv",
+    "glProgramUniform4uiv",
+    "glProgramUniformMatrix2fv",
+    "glProgramUniformMatrix3fv",
+    "glProgramUniformMatrix4fv",
+    "glProgramUniformMatrix2x3fv",
+    "glProgramUniformMatrix3x2fv",
+    "glProgramUniformMatrix2x4fv",
+    "glProgramUniformMatrix4x2fv",
+    "glProgramUniformMatrix3x4fv",
+    "glProgramUniformMatrix4x3fv",
+    "glTexStorage2DMultisample",
+    "glGetMultisamplefv",
+    "glGenProgramPipelines",
+    "glDeleteProgramPipelines",
+    "glIsProgramPipeline",
+    "glUseProgramStages",
+    "glActiveShaderProgram",
+    "glValidateProgramPipeline",
+    "glGetProgramPipelineiv",
+    "glGetProgramPipelineInfoLog",
+    "glCreateShaderProgramv",
+    "glDebugMessageControlKHR",
+    "glDebugMessageInsertKHR",
+    "glGetDebugMessageLogKHR",
+    "glPushDebugGroupKHR",
+    "glPopDebugGroupKHR",
+    "glObjectLabelKHR",
+    "glGetObjectLabelKHR",
+    "glTexImage3DOES",
+    "glTexSubImage3DOES",
+    "glCopyTexSubImage3DOES",
+    "glCompressedTexImage3DOES",
+    "glCompressedTexSubImage3DOES",
+    "glFramebufferTexture3DOES",
+    "glTexStorage2DEXT",
+    "glTexStorage3DEXT",
+    "glGenQueriesEXT",
+    "glDeleteQueriesEXT",
+    "glIsQueryEXT",
+    "glBeginQueryEXT",
+    "glEndQueryEXT",
+    "glGetQueryivEXT",
+    "glGetQueryObjectuivEXT",
+    "glMultiDrawArraysEXT",
+    "glMultiDrawElementsEXT",
+    "glDrawRangeElementsBaseVertexOES",
+    "glDrawElementsInstancedBaseVertexOES",
+    "glDrawElementsBaseVertexEXT",
+    "glDrawRangeElementsBaseVertexEXT",
+    "glDrawElementsInstancedBaseVertexEXT",
+    "glMultiDrawElementsBaseVertexEXT",
+    "glPrimitiveBoundingBoxOES",
+    "glPrimitiveBoundingBoxEXT",
+    "xGetBufferData",
+    "glMapBufferRange",
+    "glUnmapBuffer",
+    "glDrawElementsBaseVertex",
+    "glDrawElementsInstancedBaseVertex",
 };
 
 /* One generated call; 1 if the function is not one of the generated ones. */
@@ -3495,6 +4099,2285 @@ int gl_decode(struct glstream_call *s, uint32_t function, const uint8_t *p)
         GLenum a0 = (GLenum)take_u32(&p);
         if (!gl.glCheckFramebufferStatus) break;
         result(s, (uint64_t)(uintptr_t)gl.glCheckFramebufferStatus(a0));
+        break;
+    }
+    case GLF_glActiveTexture: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glActiveTexture) gl.glActiveTexture(a0);
+        break;
+    }
+    case GLF_glAttachShader: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glAttachShader) gl.glAttachShader(a0, a1);
+        break;
+    }
+    case GLF_glBindAttribLocation: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        const GLchar * a2 = (const GLchar *)in_array(s, &p);
+        if (gl.glBindAttribLocation) gl.glBindAttribLocation(a0, a1, a2);
+        break;
+    }
+    case GLF_glBindBuffer: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glBindBuffer) gl.glBindBuffer(a0, a1);
+        break;
+    }
+    case GLF_glBlendColor: {
+        GLfloat a0 = take_f32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        if (gl.glBlendColor) gl.glBlendColor(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glBlendEquation: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glBlendEquation) gl.glBlendEquation(a0);
+        break;
+    }
+    case GLF_glBlendEquationSeparate: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        if (gl.glBlendEquationSeparate) gl.glBlendEquationSeparate(a0, a1);
+        break;
+    }
+    case GLF_glBlendFuncSeparate: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        if (gl.glBlendFuncSeparate) gl.glBlendFuncSeparate(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glBufferData: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizeiptr a1 = (GLsizeiptr)take_u32(&p);
+        const void * a2 = (const void *)in_array(s, &p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        if (gl.glBufferData) gl.glBufferData(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glBufferSubData: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLintptr a1 = (GLintptr)take_u32(&p);
+        GLsizeiptr a2 = (GLsizeiptr)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        if (gl.glBufferSubData) gl.glBufferSubData(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glClearDepthf: {
+        GLfloat a0 = take_f32(&p);
+        if (gl.glClearDepthf) gl.glClearDepthf(a0);
+        break;
+    }
+    case GLF_glCompileShader: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glCompileShader) gl.glCompileShader(a0);
+        break;
+    }
+    case GLF_glCompressedTexImage2D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        GLsizei a6 = (GLsizei)take_u32(&p);
+        const void * a7 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexImage2D) gl.glCompressedTexImage2D(a0, a1, a2, a3, a4, a5, a6, a7);
+        break;
+    }
+    case GLF_glCompressedTexSubImage2D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLenum a6 = (GLenum)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        const void * a8 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexSubImage2D) gl.glCompressedTexSubImage2D(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        break;
+    }
+    case GLF_glCreateProgram: {
+        if (!gl.glCreateProgram) break;
+        result(s, (uint64_t)(uintptr_t)gl.glCreateProgram());
+        break;
+    }
+    case GLF_glCreateShader: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (!gl.glCreateShader) break;
+        result(s, (uint64_t)(uintptr_t)gl.glCreateShader(a0));
+        break;
+    }
+    case GLF_glDeleteBuffers: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteBuffers) gl.glDeleteBuffers(a0, a1);
+        break;
+    }
+    case GLF_glDeleteProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glDeleteProgram) gl.glDeleteProgram(a0);
+        break;
+    }
+    case GLF_glDeleteShader: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glDeleteShader) gl.glDeleteShader(a0);
+        break;
+    }
+    case GLF_glDepthRangef: {
+        GLfloat a0 = take_f32(&p);
+        GLfloat a1 = take_f32(&p);
+        if (gl.glDepthRangef) gl.glDepthRangef(a0, a1);
+        break;
+    }
+    case GLF_glDetachShader: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glDetachShader) gl.glDetachShader(a0, a1);
+        break;
+    }
+    case GLF_glDisableVertexAttribArray: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glDisableVertexAttribArray) gl.glDisableVertexAttribArray(a0);
+        break;
+    }
+    case GLF_glEnableVertexAttribArray: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glEnableVertexAttribArray) gl.glEnableVertexAttribArray(a0);
+        break;
+    }
+    case GLF_glFramebufferTexture2D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glFramebufferTexture2D) gl.glFramebufferTexture2D(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glGenBuffers: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenBuffers) gl.glGenBuffers(a0, a1);
+        break;
+    }
+    case GLF_glGenerateMipmap: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glGenerateMipmap) gl.glGenerateMipmap(a0);
+        break;
+    }
+    case GLF_glGetActiveAttrib: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLint * a4 = (GLint *)out_array(s, &p);
+        GLenum * a5 = (GLenum *)out_array(s, &p);
+        GLchar * a6 = (GLchar *)out_array(s, &p);
+        if (gl.glGetActiveAttrib) gl.glGetActiveAttrib(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glGetActiveUniform: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLint * a4 = (GLint *)out_array(s, &p);
+        GLenum * a5 = (GLenum *)out_array(s, &p);
+        GLchar * a6 = (GLchar *)out_array(s, &p);
+        if (gl.glGetActiveUniform) gl.glGetActiveUniform(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glGetAttachedShaders: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLuint * a3 = (GLuint *)out_array(s, &p);
+        if (gl.glGetAttachedShaders) gl.glGetAttachedShaders(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetAttribLocation: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetAttribLocation) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetAttribLocation(a0, a1));
+        break;
+    }
+    case GLF_glGetBufferParameteriv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetBufferParameteriv) gl.glGetBufferParameteriv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetFramebufferAttachmentParameteriv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLint * a3 = (GLint *)out_array(s, &p);
+        if (gl.glGetFramebufferAttachmentParameteriv) gl.glGetFramebufferAttachmentParameteriv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetProgramiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetProgramiv) gl.glGetProgramiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetProgramInfoLog: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLchar * a3 = (GLchar *)out_array(s, &p);
+        if (gl.glGetProgramInfoLog) gl.glGetProgramInfoLog(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetRenderbufferParameteriv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetRenderbufferParameteriv) gl.glGetRenderbufferParameteriv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetShaderiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetShaderiv) gl.glGetShaderiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetShaderInfoLog: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLchar * a3 = (GLchar *)out_array(s, &p);
+        if (gl.glGetShaderInfoLog) gl.glGetShaderInfoLog(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetShaderPrecisionFormat: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        GLint * a3 = (GLint *)out_array(s, &p);
+        if (gl.glGetShaderPrecisionFormat) gl.glGetShaderPrecisionFormat(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetShaderSource: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLchar * a3 = (GLchar *)out_array(s, &p);
+        if (gl.glGetShaderSource) gl.glGetShaderSource(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetUniformfv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat * a2 = (GLfloat *)out_array(s, &p);
+        if (gl.glGetUniformfv) gl.glGetUniformfv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetUniformiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetUniformiv) gl.glGetUniformiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetUniformLocation: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetUniformLocation) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetUniformLocation(a0, a1));
+        break;
+    }
+    case GLF_glGetVertexAttribfv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLfloat * a2 = (GLfloat *)out_array(s, &p);
+        if (gl.glGetVertexAttribfv) gl.glGetVertexAttribfv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetVertexAttribiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetVertexAttribiv) gl.glGetVertexAttribiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetVertexAttribPointerv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        void * * a2 = (void * *)out_array(s, &p);
+        if (gl.glGetVertexAttribPointerv) gl.glGetVertexAttribPointerv(a0, a1, a2);
+        break;
+    }
+    case GLF_glIsBuffer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsBuffer) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsBuffer(a0));
+        break;
+    }
+    case GLF_glIsFramebuffer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsFramebuffer) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsFramebuffer(a0));
+        break;
+    }
+    case GLF_glIsProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsProgram) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsProgram(a0));
+        break;
+    }
+    case GLF_glIsRenderbuffer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsRenderbuffer) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsRenderbuffer(a0));
+        break;
+    }
+    case GLF_glIsShader: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsShader) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsShader(a0));
+        break;
+    }
+    case GLF_glLinkProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glLinkProgram) gl.glLinkProgram(a0);
+        break;
+    }
+    case GLF_glReleaseShaderCompiler: {
+        if (gl.glReleaseShaderCompiler) gl.glReleaseShaderCompiler();
+        break;
+    }
+    case GLF_glSampleCoverage: {
+        GLfloat a0 = take_f32(&p);
+        GLboolean a1 = (GLboolean)take_u32(&p);
+        if (gl.glSampleCoverage) gl.glSampleCoverage(a0, a1);
+        break;
+    }
+    case GLF_glShaderBinary: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glShaderBinary) gl.glShaderBinary(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glShaderSource: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLchar * * a2 = (const GLchar * *)in_array(s, &p);
+        const GLint * a3 = (const GLint *)in_array(s, &p);
+        if (gl.glShaderSource) gl.glShaderSource(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glStencilFuncSeparate: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        if (gl.glStencilFuncSeparate) gl.glStencilFuncSeparate(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glStencilMaskSeparate: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glStencilMaskSeparate) gl.glStencilMaskSeparate(a0, a1);
+        break;
+    }
+    case GLF_glStencilOpSeparate: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        if (gl.glStencilOpSeparate) gl.glStencilOpSeparate(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniform1f: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        if (gl.glUniform1f) gl.glUniform1f(a0, a1);
+        break;
+    }
+    case GLF_glUniform1fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniform1fv) gl.glUniform1fv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform1i: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        if (gl.glUniform1i) gl.glUniform1i(a0, a1);
+        break;
+    }
+    case GLF_glUniform1iv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glUniform1iv) gl.glUniform1iv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform2f: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        if (gl.glUniform2f) gl.glUniform2f(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform2fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniform2fv) gl.glUniform2fv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform2i: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        if (gl.glUniform2i) gl.glUniform2i(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform2iv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glUniform2iv) gl.glUniform2iv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform3f: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        if (gl.glUniform3f) gl.glUniform3f(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniform3fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniform3fv) gl.glUniform3fv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform3i: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        if (gl.glUniform3i) gl.glUniform3i(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniform3iv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glUniform3iv) gl.glUniform3iv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform4f: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        if (gl.glUniform4f) gl.glUniform4f(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glUniform4fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniform4fv) gl.glUniform4fv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform4i: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glUniform4i) gl.glUniform4i(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glUniform4iv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glUniform4iv) gl.glUniform4iv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniformMatrix2fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix2fv) gl.glUniformMatrix2fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix3fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix3fv) gl.glUniformMatrix3fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix4fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix4fv) gl.glUniformMatrix4fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUseProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glUseProgram) gl.glUseProgram(a0);
+        break;
+    }
+    case GLF_glValidateProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glValidateProgram) gl.glValidateProgram(a0);
+        break;
+    }
+    case GLF_glVertexAttrib1f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        if (gl.glVertexAttrib1f) gl.glVertexAttrib1f(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttrib1fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLfloat * a1 = (const GLfloat *)in_array(s, &p);
+        if (gl.glVertexAttrib1fv) gl.glVertexAttrib1fv(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttrib2f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        if (gl.glVertexAttrib2f) gl.glVertexAttrib2f(a0, a1, a2);
+        break;
+    }
+    case GLF_glVertexAttrib2fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLfloat * a1 = (const GLfloat *)in_array(s, &p);
+        if (gl.glVertexAttrib2fv) gl.glVertexAttrib2fv(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttrib3f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        if (gl.glVertexAttrib3f) gl.glVertexAttrib3f(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glVertexAttrib3fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLfloat * a1 = (const GLfloat *)in_array(s, &p);
+        if (gl.glVertexAttrib3fv) gl.glVertexAttrib3fv(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttrib4f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        if (gl.glVertexAttrib4f) gl.glVertexAttrib4f(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttrib4fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLfloat * a1 = (const GLfloat *)in_array(s, &p);
+        if (gl.glVertexAttrib4fv) gl.glVertexAttrib4fv(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttribPointer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        const void * a5 = (const void *)in_array(s, &p);
+        if (gl.glVertexAttribPointer) gl.glVertexAttribPointer(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glDrawElementsBaseVertexOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsBaseVertexOES) gl.glDrawElementsBaseVertexOES(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glDiscardFramebufferEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLenum * a2 = (const GLenum *)in_array(s, &p);
+        if (gl.glDiscardFramebufferEXT) gl.glDiscardFramebufferEXT(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetProgramBinaryOES: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLenum * a3 = (GLenum *)out_array(s, &p);
+        void * a4 = (void *)out_array(s, &p);
+        if (gl.glGetProgramBinaryOES) gl.glGetProgramBinaryOES(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramBinaryOES: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const void * a2 = (const void *)in_array(s, &p);
+        GLint a3 = (GLint)take_u32(&p);
+        if (gl.glProgramBinaryOES) gl.glProgramBinaryOES(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProvokingVertex: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glProvokingVertex) gl.glProvokingVertex(a0);
+        break;
+    }
+    case GLF_glInsertEventMarkerEXT: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (gl.glInsertEventMarkerEXT) gl.glInsertEventMarkerEXT(a0, a1);
+        break;
+    }
+    case GLF_glPushGroupMarkerEXT: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (gl.glPushGroupMarkerEXT) gl.glPushGroupMarkerEXT(a0, a1);
+        break;
+    }
+    case GLF_glPopGroupMarkerEXT: {
+        if (gl.glPopGroupMarkerEXT) gl.glPopGroupMarkerEXT();
+        break;
+    }
+    case GLF_glClipControlEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        if (gl.glClipControlEXT) gl.glClipControlEXT(a0, a1);
+        break;
+    }
+    case GLF_glDrawBuffersEXT: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLenum * a1 = (const GLenum *)in_array(s, &p);
+        if (gl.glDrawBuffersEXT) gl.glDrawBuffersEXT(a0, a1);
+        break;
+    }
+    case GLF_glGetInteger64v: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint64 * a1 = (GLint64 *)out_array(s, &p);
+        if (gl.glGetInteger64v) gl.glGetInteger64v(a0, a1);
+        break;
+    }
+    case GLF_glUniform1ui: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glUniform1ui) gl.glUniform1ui(a0, a1);
+        break;
+    }
+    case GLF_glUniform2ui: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glUniform2ui) gl.glUniform2ui(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform3ui: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        if (gl.glUniform3ui) gl.glUniform3ui(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniform4ui: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLuint a4 = (GLuint)take_u32(&p);
+        if (gl.glUniform4ui) gl.glUniform4ui(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glUniform1uiv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        if (gl.glUniform1uiv) gl.glUniform1uiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform2uiv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        if (gl.glUniform2uiv) gl.glUniform2uiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform3uiv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        if (gl.glUniform3uiv) gl.glUniform3uiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniform4uiv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        if (gl.glUniform4uiv) gl.glUniform4uiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetUniformuiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLuint * a2 = (GLuint *)out_array(s, &p);
+        if (gl.glGetUniformuiv) gl.glGetUniformuiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glUniformMatrix2x3fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix2x3fv) gl.glUniformMatrix2x3fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix3x2fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix3x2fv) gl.glUniformMatrix3x2fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix2x4fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix2x4fv) gl.glUniformMatrix2x4fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix4x2fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix4x2fv) gl.glUniformMatrix4x2fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix3x4fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix3x4fv) gl.glUniformMatrix3x4fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glUniformMatrix4x3fv: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLboolean a2 = (GLboolean)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glUniformMatrix4x3fv) gl.glUniformMatrix4x3fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetFragDataLocation: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetFragDataLocation) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetFragDataLocation(a0, a1));
+        break;
+    }
+    case GLF_glGenSamplers: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenSamplers) gl.glGenSamplers(a0, a1);
+        break;
+    }
+    case GLF_glDeleteSamplers: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteSamplers) gl.glDeleteSamplers(a0, a1);
+        break;
+    }
+    case GLF_glIsSampler: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsSampler) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsSampler(a0));
+        break;
+    }
+    case GLF_glBindSampler: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glBindSampler) gl.glBindSampler(a0, a1);
+        break;
+    }
+    case GLF_glSamplerParameteri: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        if (gl.glSamplerParameteri) gl.glSamplerParameteri(a0, a1, a2);
+        break;
+    }
+    case GLF_glSamplerParameteriv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glSamplerParameteriv) gl.glSamplerParameteriv(a0, a1, a2);
+        break;
+    }
+    case GLF_glSamplerParameterf: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        if (gl.glSamplerParameterf) gl.glSamplerParameterf(a0, a1, a2);
+        break;
+    }
+    case GLF_glSamplerParameterfv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glSamplerParameterfv) gl.glSamplerParameterfv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetSamplerParameteriv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetSamplerParameteriv) gl.glGetSamplerParameteriv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetSamplerParameterfv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLfloat * a2 = (GLfloat *)out_array(s, &p);
+        if (gl.glGetSamplerParameterfv) gl.glGetSamplerParameterfv(a0, a1, a2);
+        break;
+    }
+    case GLF_glBindBufferRange: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLintptr a3 = (GLintptr)take_u32(&p);
+        GLsizeiptr a4 = (GLsizeiptr)take_u32(&p);
+        if (gl.glBindBufferRange) gl.glBindBufferRange(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glBindBufferBase: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glBindBufferBase) gl.glBindBufferBase(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetIntegeri_v: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetIntegeri_v) gl.glGetIntegeri_v(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetInteger64i_v: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLint64 * a2 = (GLint64 *)out_array(s, &p);
+        if (gl.glGetInteger64i_v) gl.glGetInteger64i_v(a0, a1, a2);
+        break;
+    }
+    case GLF_glCopyBufferSubData: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLintptr a2 = (GLintptr)take_u32(&p);
+        GLintptr a3 = (GLintptr)take_u32(&p);
+        GLsizeiptr a4 = (GLsizeiptr)take_u32(&p);
+        if (gl.glCopyBufferSubData) gl.glCopyBufferSubData(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glGetQueryiv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetQueryiv) gl.glGetQueryiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetUniformBlockIndex: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLchar * a1 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetUniformBlockIndex) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetUniformBlockIndex(a0, a1));
+        break;
+    }
+    case GLF_glGetActiveUniformBlockiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLint * a3 = (GLint *)out_array(s, &p);
+        if (gl.glGetActiveUniformBlockiv) gl.glGetActiveUniformBlockiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetActiveUniformBlockName: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLchar * a4 = (GLchar *)out_array(s, &p);
+        if (gl.glGetActiveUniformBlockName) gl.glGetActiveUniformBlockName(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glUniformBlockBinding: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glUniformBlockBinding) gl.glUniformBlockBinding(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetUniformIndices: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLchar * * a2 = (const GLchar * *)in_array(s, &p);
+        GLuint * a3 = (GLuint *)out_array(s, &p);
+        if (gl.glGetUniformIndices) gl.glGetUniformIndices(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetActiveUniformsiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        GLint * a4 = (GLint *)out_array(s, &p);
+        if (gl.glGetActiveUniformsiv) gl.glGetActiveUniformsiv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glGetBufferParameteri64v: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint64 * a2 = (GLint64 *)out_array(s, &p);
+        if (gl.glGetBufferParameteri64v) gl.glGetBufferParameteri64v(a0, a1, a2);
+        break;
+    }
+    case GLF_glGenVertexArrays: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenVertexArrays) gl.glGenVertexArrays(a0, a1);
+        break;
+    }
+    case GLF_glDeleteVertexArrays: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteVertexArrays) gl.glDeleteVertexArrays(a0, a1);
+        break;
+    }
+    case GLF_glIsVertexArray: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsVertexArray) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsVertexArray(a0));
+        break;
+    }
+    case GLF_glBindVertexArray: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glBindVertexArray) gl.glBindVertexArray(a0);
+        break;
+    }
+    case GLF_glVertexAttribDivisor: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribDivisor) gl.glVertexAttribDivisor(a0, a1);
+        break;
+    }
+    case GLF_glDrawArraysInstanced: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        if (gl.glDrawArraysInstanced) gl.glDrawArraysInstanced(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glDrawElementsInstanced: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glDrawElementsInstanced) gl.glDrawElementsInstanced(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribIPointer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        const void * a4 = (const void *)in_array(s, &p);
+        if (gl.glVertexAttribIPointer) gl.glVertexAttribIPointer(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribI4i: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glVertexAttribI4i) gl.glVertexAttribI4i(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribI4ui: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLuint a4 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribI4ui) gl.glVertexAttribI4ui(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribI4iv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLint * a1 = (const GLint *)in_array(s, &p);
+        if (gl.glVertexAttribI4iv) gl.glVertexAttribI4iv(a0, a1);
+        break;
+    }
+    case GLF_glVertexAttribI4uiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glVertexAttribI4uiv) gl.glVertexAttribI4uiv(a0, a1);
+        break;
+    }
+    case GLF_glGetVertexAttribIiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetVertexAttribIiv) gl.glGetVertexAttribIiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetVertexAttribIuiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint * a2 = (GLuint *)out_array(s, &p);
+        if (gl.glGetVertexAttribIuiv) gl.glGetVertexAttribIuiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glFenceSync: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLbitfield a1 = (GLbitfield)take_u32(&p);
+        if (!gl.glFenceSync) break;
+        result(s, sync_id(s, gl.glFenceSync(a0, a1)));
+        break;
+    }
+    case GLF_glIsSync: {
+        GLsync a0 = sync_of(s, take_u32(&p));
+        if (!gl.glIsSync) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsSync(a0));
+        break;
+    }
+    case GLF_glDeleteSync: {
+        GLsync a0 = sync_of(s, take_u32(&p));
+        if (gl.glDeleteSync) gl.glDeleteSync(a0);
+        break;
+    }
+    case GLF_glClientWaitSync: {
+        GLsync a0 = sync_of(s, take_u32(&p));
+        GLbitfield a1 = (GLbitfield)take_u32(&p);
+        GLuint64 a2 = (GLuint64)take_u64(&p);
+        if (!gl.glClientWaitSync) break;
+        result(s, (uint64_t)(uintptr_t)gl.glClientWaitSync(a0, a1, a2));
+        break;
+    }
+    case GLF_glWaitSync: {
+        GLsync a0 = sync_of(s, take_u32(&p));
+        GLbitfield a1 = (GLbitfield)take_u32(&p);
+        GLuint64 a2 = (GLuint64)take_u64(&p);
+        if (gl.glWaitSync) gl.glWaitSync(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetSynciv: {
+        GLsync a0 = sync_of(s, take_u32(&p));
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLint * a4 = (GLint *)out_array(s, &p);
+        if (gl.glGetSynciv) gl.glGetSynciv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glGenQueries: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenQueries) gl.glGenQueries(a0, a1);
+        break;
+    }
+    case GLF_glDeleteQueries: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteQueries) gl.glDeleteQueries(a0, a1);
+        break;
+    }
+    case GLF_glIsQuery: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsQuery) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsQuery(a0));
+        break;
+    }
+    case GLF_glBeginQuery: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glBeginQuery) gl.glBeginQuery(a0, a1);
+        break;
+    }
+    case GLF_glEndQuery: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glEndQuery) gl.glEndQuery(a0);
+        break;
+    }
+    case GLF_glGetQueryObjectuiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint * a2 = (GLuint *)out_array(s, &p);
+        if (gl.glGetQueryObjectuiv) gl.glGetQueryObjectuiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glDrawBuffers: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLenum * a1 = (const GLenum *)in_array(s, &p);
+        if (gl.glDrawBuffers) gl.glDrawBuffers(a0, a1);
+        break;
+    }
+    case GLF_glTexStorage2D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glTexStorage2D) gl.glTexStorage2D(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glTexStorage3D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        if (gl.glTexStorage3D) gl.glTexStorage3D(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glCompressedTexImage3D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLint a6 = (GLint)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        const void * a8 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexImage3D) gl.glCompressedTexImage3D(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        break;
+    }
+    case GLF_glCompressedTexSubImage3D: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLsizei a6 = (GLsizei)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        GLenum a8 = (GLenum)take_u32(&p);
+        GLsizei a9 = (GLsizei)take_u32(&p);
+        const void * a10 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexSubImage3D) gl.glCompressedTexSubImage3D(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+        break;
+    }
+    case GLF_glClearBufferiv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        const GLint * a2 = (const GLint *)in_array(s, &p);
+        if (gl.glClearBufferiv) gl.glClearBufferiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glClearBufferuiv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        const GLuint * a2 = (const GLuint *)in_array(s, &p);
+        if (gl.glClearBufferuiv) gl.glClearBufferuiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glClearBufferfv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        const GLfloat * a2 = (const GLfloat *)in_array(s, &p);
+        if (gl.glClearBufferfv) gl.glClearBufferfv(a0, a1, a2);
+        break;
+    }
+    case GLF_glClearBufferfi: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        if (gl.glClearBufferfi) gl.glClearBufferfi(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glRenderbufferStorageMultisample: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glRenderbufferStorageMultisample) gl.glRenderbufferStorageMultisample(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glGetInternalformativ: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLint * a4 = (GLint *)out_array(s, &p);
+        if (gl.glGetInternalformativ) gl.glGetInternalformativ(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glFramebufferTextureLayer: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glFramebufferTextureLayer) gl.glFramebufferTextureLayer(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glInvalidateFramebuffer: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLenum * a2 = (const GLenum *)in_array(s, &p);
+        if (gl.glInvalidateFramebuffer) gl.glInvalidateFramebuffer(a0, a1, a2);
+        break;
+    }
+    case GLF_glInvalidateSubFramebuffer: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLenum * a2 = (const GLenum *)in_array(s, &p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLsizei a6 = (GLsizei)take_u32(&p);
+        if (gl.glInvalidateSubFramebuffer) gl.glInvalidateSubFramebuffer(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glBlitFramebuffer: {
+        GLint a0 = (GLint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        GLint a6 = (GLint)take_u32(&p);
+        GLint a7 = (GLint)take_u32(&p);
+        GLbitfield a8 = (GLbitfield)take_u32(&p);
+        GLenum a9 = (GLenum)take_u32(&p);
+        if (gl.glBlitFramebuffer) gl.glBlitFramebuffer(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+        break;
+    }
+    case GLF_glGenVertexArraysOES: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenVertexArraysOES) gl.glGenVertexArraysOES(a0, a1);
+        break;
+    }
+    case GLF_glDeleteVertexArraysOES: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteVertexArraysOES) gl.glDeleteVertexArraysOES(a0, a1);
+        break;
+    }
+    case GLF_glIsVertexArrayOES: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsVertexArrayOES) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsVertexArrayOES(a0));
+        break;
+    }
+    case GLF_glBindVertexArrayOES: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glBindVertexArrayOES) gl.glBindVertexArrayOES(a0);
+        break;
+    }
+    case GLF_glDrawArraysInstancedEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        if (gl.glDrawArraysInstancedEXT) gl.glDrawArraysInstancedEXT(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glDrawElementsInstancedEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glDrawElementsInstancedEXT) gl.glDrawElementsInstancedEXT(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribDivisorEXT: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribDivisorEXT) gl.glVertexAttribDivisorEXT(a0, a1);
+        break;
+    }
+    case GLF_glTransformFeedbackVaryings: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLchar * * a2 = (const GLchar * *)in_array(s, &p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        if (gl.glTransformFeedbackVaryings) gl.glTransformFeedbackVaryings(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetTransformFeedbackVarying: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLsizei * a4 = (GLsizei *)out_array(s, &p);
+        GLenum * a5 = (GLenum *)out_array(s, &p);
+        GLchar * a6 = (GLchar *)out_array(s, &p);
+        if (gl.glGetTransformFeedbackVarying) gl.glGetTransformFeedbackVarying(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glBeginTransformFeedback: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glBeginTransformFeedback) gl.glBeginTransformFeedback(a0);
+        break;
+    }
+    case GLF_glEndTransformFeedback: {
+        if (gl.glEndTransformFeedback) gl.glEndTransformFeedback();
+        break;
+    }
+    case GLF_glPauseTransformFeedback: {
+        if (gl.glPauseTransformFeedback) gl.glPauseTransformFeedback();
+        break;
+    }
+    case GLF_glResumeTransformFeedback: {
+        if (gl.glResumeTransformFeedback) gl.glResumeTransformFeedback();
+        break;
+    }
+    case GLF_glBindTransformFeedback: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glBindTransformFeedback) gl.glBindTransformFeedback(a0, a1);
+        break;
+    }
+    case GLF_glGenTransformFeedbacks: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenTransformFeedbacks) gl.glGenTransformFeedbacks(a0, a1);
+        break;
+    }
+    case GLF_glDeleteTransformFeedbacks: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteTransformFeedbacks) gl.glDeleteTransformFeedbacks(a0, a1);
+        break;
+    }
+    case GLF_glIsTransformFeedback: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsTransformFeedback) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsTransformFeedback(a0));
+        break;
+    }
+    case GLF_glGetProgramBinary: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLenum * a3 = (GLenum *)out_array(s, &p);
+        void * a4 = (void *)out_array(s, &p);
+        if (gl.glGetProgramBinary) gl.glGetProgramBinary(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramBinary: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const void * a2 = (const void *)in_array(s, &p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        if (gl.glProgramBinary) gl.glProgramBinary(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramParameteri: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        if (gl.glProgramParameteri) gl.glProgramParameteri(a0, a1, a2);
+        break;
+    }
+    case GLF_glSampleMaski: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLbitfield a1 = (GLbitfield)take_u32(&p);
+        if (gl.glSampleMaski) gl.glSampleMaski(a0, a1);
+        break;
+    }
+    case GLF_glBindImageTexture: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLenum a5 = (GLenum)take_u32(&p);
+        GLenum a6 = (GLenum)take_u32(&p);
+        if (gl.glBindImageTexture) gl.glBindImageTexture(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glGetBooleani_v: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLboolean * a2 = (GLboolean *)out_array(s, &p);
+        if (gl.glGetBooleani_v) gl.glGetBooleani_v(a0, a1, a2);
+        break;
+    }
+    case GLF_glBindProgramPipeline: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glBindProgramPipeline) gl.glBindProgramPipeline(a0);
+        break;
+    }
+    case GLF_glBindVertexBuffer: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLintptr a2 = (GLintptr)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        if (gl.glBindVertexBuffer) gl.glBindVertexBuffer(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glVertexAttribFormat: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        GLuint a4 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribFormat) gl.glVertexAttribFormat(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glVertexAttribIFormat: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribIFormat) gl.glVertexAttribIFormat(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glVertexAttribBinding: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glVertexAttribBinding) gl.glVertexAttribBinding(a0, a1);
+        break;
+    }
+    case GLF_glVertexBindingDivisor: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glVertexBindingDivisor) gl.glVertexBindingDivisor(a0, a1);
+        break;
+    }
+    case GLF_glFramebufferParameteri: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        if (gl.glFramebufferParameteri) gl.glFramebufferParameteri(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetFramebufferParameteriv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetFramebufferParameteriv) gl.glGetFramebufferParameteriv(a0, a1, a2);
+        break;
+    }
+    case GLF_glDispatchCompute: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glDispatchCompute) gl.glDispatchCompute(a0, a1, a2);
+        break;
+    }
+    case GLF_glDispatchComputeIndirect: {
+        GLintptr a0 = (GLintptr)take_u32(&p);
+        if (gl.glDispatchComputeIndirect) gl.glDispatchComputeIndirect(a0);
+        break;
+    }
+    case GLF_glMemoryBarrier: {
+        GLbitfield a0 = (GLbitfield)take_u32(&p);
+        if (gl.glMemoryBarrier) gl.glMemoryBarrier(a0);
+        break;
+    }
+    case GLF_glMemoryBarrierByRegion: {
+        GLbitfield a0 = (GLbitfield)take_u32(&p);
+        if (gl.glMemoryBarrierByRegion) gl.glMemoryBarrierByRegion(a0);
+        break;
+    }
+    case GLF_glGetProgramInterfaceiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLint * a3 = (GLint *)out_array(s, &p);
+        if (gl.glGetProgramInterfaceiv) gl.glGetProgramInterfaceiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetProgramResourceIndex: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const GLchar * a2 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetProgramResourceIndex) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetProgramResourceIndex(a0, a1, a2));
+        break;
+    }
+    case GLF_glGetProgramResourceName: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei * a4 = (GLsizei *)out_array(s, &p);
+        GLchar * a5 = (GLchar *)out_array(s, &p);
+        if (gl.glGetProgramResourceName) gl.glGetProgramResourceName(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glGetProgramResourceiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        const GLenum * a4 = (const GLenum *)in_array(s, &p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLsizei * a6 = (GLsizei *)out_array(s, &p);
+        GLint * a7 = (GLint *)out_array(s, &p);
+        if (gl.glGetProgramResourceiv) gl.glGetProgramResourceiv(a0, a1, a2, a3, a4, a5, a6, a7);
+        break;
+    }
+    case GLF_glGetProgramResourceLocation: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const GLchar * a2 = (const GLchar *)in_array(s, &p);
+        if (!gl.glGetProgramResourceLocation) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetProgramResourceLocation(a0, a1, a2));
+        break;
+    }
+    case GLF_glDrawArraysIndirect: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        const void * a1 = (const void *)(uintptr_t)take_u32(&p);
+        if (gl.glDrawArraysIndirect) gl.glDrawArraysIndirect(a0, a1);
+        break;
+    }
+    case GLF_glDrawElementsIndirect: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        const void * a2 = (const void *)(uintptr_t)take_u32(&p);
+        if (gl.glDrawElementsIndirect) gl.glDrawElementsIndirect(a0, a1, a2);
+        break;
+    }
+    case GLF_glProgramUniform1f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        if (gl.glProgramUniform1f) gl.glProgramUniform1f(a0, a1, a2);
+        break;
+    }
+    case GLF_glProgramUniform2f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        if (gl.glProgramUniform2f) gl.glProgramUniform2f(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        if (gl.glProgramUniform3f) gl.glProgramUniform3f(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniform4f: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        GLfloat a5 = take_f32(&p);
+        if (gl.glProgramUniform4f) gl.glProgramUniform4f(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glProgramUniform1i: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        if (gl.glProgramUniform1i) gl.glProgramUniform1i(a0, a1, a2);
+        break;
+    }
+    case GLF_glProgramUniform2i: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        if (gl.glProgramUniform2i) gl.glProgramUniform2i(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3i: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glProgramUniform3i) gl.glProgramUniform3i(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniform4i: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        if (gl.glProgramUniform4i) gl.glProgramUniform4i(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glProgramUniform1ui: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glProgramUniform1ui) gl.glProgramUniform1ui(a0, a1, a2);
+        break;
+    }
+    case GLF_glProgramUniform2ui: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        if (gl.glProgramUniform2ui) gl.glProgramUniform2ui(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3ui: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLuint a4 = (GLuint)take_u32(&p);
+        if (gl.glProgramUniform3ui) gl.glProgramUniform3ui(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniform4ui: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLuint a4 = (GLuint)take_u32(&p);
+        GLuint a5 = (GLuint)take_u32(&p);
+        if (gl.glProgramUniform4ui) gl.glProgramUniform4ui(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glProgramUniform1fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniform1fv) gl.glProgramUniform1fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform2fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniform2fv) gl.glProgramUniform2fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniform3fv) gl.glProgramUniform3fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform4fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLfloat * a3 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniform4fv) gl.glProgramUniform4fv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform1iv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLint * a3 = (const GLint *)in_array(s, &p);
+        if (gl.glProgramUniform1iv) gl.glProgramUniform1iv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform2iv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLint * a3 = (const GLint *)in_array(s, &p);
+        if (gl.glProgramUniform2iv) gl.glProgramUniform2iv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3iv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLint * a3 = (const GLint *)in_array(s, &p);
+        if (gl.glProgramUniform3iv) gl.glProgramUniform3iv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform4iv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLint * a3 = (const GLint *)in_array(s, &p);
+        if (gl.glProgramUniform4iv) gl.glProgramUniform4iv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform1uiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLuint * a3 = (const GLuint *)in_array(s, &p);
+        if (gl.glProgramUniform1uiv) gl.glProgramUniform1uiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform2uiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLuint * a3 = (const GLuint *)in_array(s, &p);
+        if (gl.glProgramUniform2uiv) gl.glProgramUniform2uiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform3uiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLuint * a3 = (const GLuint *)in_array(s, &p);
+        if (gl.glProgramUniform3uiv) gl.glProgramUniform3uiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniform4uiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLuint * a3 = (const GLuint *)in_array(s, &p);
+        if (gl.glProgramUniform4uiv) gl.glProgramUniform4uiv(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glProgramUniformMatrix2fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix2fv) gl.glProgramUniformMatrix2fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix3fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix3fv) gl.glProgramUniformMatrix3fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix4fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix4fv) gl.glProgramUniformMatrix4fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix2x3fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix2x3fv) gl.glProgramUniformMatrix2x3fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix3x2fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix3x2fv) gl.glProgramUniformMatrix3x2fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix2x4fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix2x4fv) gl.glProgramUniformMatrix2x4fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix4x2fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix4x2fv) gl.glProgramUniformMatrix4x2fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix3x4fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix3x4fv) gl.glProgramUniformMatrix3x4fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glProgramUniformMatrix4x3fv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLboolean a3 = (GLboolean)take_u32(&p);
+        const GLfloat * a4 = (const GLfloat *)in_array(s, &p);
+        if (gl.glProgramUniformMatrix4x3fv) gl.glProgramUniformMatrix4x3fv(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glTexStorage2DMultisample: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLboolean a5 = (GLboolean)take_u32(&p);
+        if (gl.glTexStorage2DMultisample) gl.glTexStorage2DMultisample(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glGetMultisamplefv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLfloat * a2 = (GLfloat *)out_array(s, &p);
+        if (gl.glGetMultisamplefv) gl.glGetMultisamplefv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGenProgramPipelines: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenProgramPipelines) gl.glGenProgramPipelines(a0, a1);
+        break;
+    }
+    case GLF_glDeleteProgramPipelines: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteProgramPipelines) gl.glDeleteProgramPipelines(a0, a1);
+        break;
+    }
+    case GLF_glIsProgramPipeline: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsProgramPipeline) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsProgramPipeline(a0));
+        break;
+    }
+    case GLF_glUseProgramStages: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLbitfield a1 = (GLbitfield)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        if (gl.glUseProgramStages) gl.glUseProgramStages(a0, a1, a2);
+        break;
+    }
+    case GLF_glActiveShaderProgram: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glActiveShaderProgram) gl.glActiveShaderProgram(a0, a1);
+        break;
+    }
+    case GLF_glValidateProgramPipeline: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (gl.glValidateProgramPipeline) gl.glValidateProgramPipeline(a0);
+        break;
+    }
+    case GLF_glGetProgramPipelineiv: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetProgramPipelineiv) gl.glGetProgramPipelineiv(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetProgramPipelineInfoLog: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLsizei * a2 = (GLsizei *)out_array(s, &p);
+        GLchar * a3 = (GLchar *)out_array(s, &p);
+        if (gl.glGetProgramPipelineInfoLog) gl.glGetProgramPipelineInfoLog(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glCreateShaderProgramv: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        const GLchar * * a2 = (const GLchar * *)in_array(s, &p);
+        if (!gl.glCreateShaderProgramv) break;
+        result(s, (uint64_t)(uintptr_t)gl.glCreateShaderProgramv(a0, a1, a2));
+        break;
+    }
+    case GLF_glDebugMessageControlKHR: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        const GLuint * a4 = (const GLuint *)in_array(s, &p);
+        GLboolean a5 = (GLboolean)take_u32(&p);
+        if (gl.glDebugMessageControlKHR) gl.glDebugMessageControlKHR(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glDebugMessageInsertKHR: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLenum a3 = (GLenum)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        const GLchar * a5 = (const GLchar *)in_array(s, &p);
+        if (gl.glDebugMessageInsertKHR) gl.glDebugMessageInsertKHR(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glGetDebugMessageLogKHR: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum * a2 = (GLenum *)out_array(s, &p);
+        GLenum * a3 = (GLenum *)out_array(s, &p);
+        GLuint * a4 = (GLuint *)out_array(s, &p);
+        GLenum * a5 = (GLenum *)out_array(s, &p);
+        GLsizei * a6 = (GLsizei *)out_array(s, &p);
+        GLchar * a7 = (GLchar *)out_array(s, &p);
+        if (!gl.glGetDebugMessageLogKHR) break;
+        result(s, (uint64_t)(uintptr_t)gl.glGetDebugMessageLogKHR(a0, a1, a2, a3, a4, a5, a6, a7));
+        break;
+    }
+    case GLF_glPushDebugGroupKHR: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLchar * a3 = (const GLchar *)in_array(s, &p);
+        if (gl.glPushDebugGroupKHR) gl.glPushDebugGroupKHR(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glPopDebugGroupKHR: {
+        if (gl.glPopDebugGroupKHR) gl.glPopDebugGroupKHR();
+        break;
+    }
+    case GLF_glObjectLabelKHR: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        const GLchar * a3 = (const GLchar *)in_array(s, &p);
+        if (gl.glObjectLabelKHR) gl.glObjectLabelKHR(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glGetObjectLabelKHR: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLsizei a2 = (GLsizei)take_u32(&p);
+        GLsizei * a3 = (GLsizei *)out_array(s, &p);
+        GLchar * a4 = (GLchar *)out_array(s, &p);
+        if (gl.glGetObjectLabelKHR) gl.glGetObjectLabelKHR(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glTexImage3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLint a6 = (GLint)take_u32(&p);
+        GLenum a7 = (GLenum)take_u32(&p);
+        GLenum a8 = (GLenum)take_u32(&p);
+        const void * a9 = (const void *)in_array(s, &p);
+        if (gl.glTexImage3DOES) gl.glTexImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+        break;
+    }
+    case GLF_glTexSubImage3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLsizei a6 = (GLsizei)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        GLenum a8 = (GLenum)take_u32(&p);
+        GLenum a9 = (GLenum)take_u32(&p);
+        const void * a10 = (const void *)in_array(s, &p);
+        if (gl.glTexSubImage3DOES) gl.glTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+        break;
+    }
+    case GLF_glCopyTexSubImage3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        GLint a6 = (GLint)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        GLsizei a8 = (GLsizei)take_u32(&p);
+        if (gl.glCopyTexSubImage3DOES) gl.glCopyTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        break;
+    }
+    case GLF_glCompressedTexImage3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLint a6 = (GLint)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        const void * a8 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexImage3DOES) gl.glCompressedTexImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        break;
+    }
+    case GLF_glCompressedTexSubImage3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLint a1 = (GLint)take_u32(&p);
+        GLint a2 = (GLint)take_u32(&p);
+        GLint a3 = (GLint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        GLsizei a6 = (GLsizei)take_u32(&p);
+        GLsizei a7 = (GLsizei)take_u32(&p);
+        GLenum a8 = (GLenum)take_u32(&p);
+        GLsizei a9 = (GLsizei)take_u32(&p);
+        const void * a10 = (const void *)in_array(s, &p);
+        if (gl.glCompressedTexSubImage3DOES) gl.glCompressedTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+        break;
+    }
+    case GLF_glFramebufferTexture3DOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLuint a3 = (GLuint)take_u32(&p);
+        GLint a4 = (GLint)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        if (gl.glFramebufferTexture3DOES) gl.glFramebufferTexture3DOES(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glTexStorage2DEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glTexStorage2DEXT) gl.glTexStorage2DEXT(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glTexStorage3DEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLsizei a5 = (GLsizei)take_u32(&p);
+        if (gl.glTexStorage3DEXT) gl.glTexStorage3DEXT(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glGenQueriesEXT: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        GLuint * a1 = (GLuint *)out_array(s, &p);
+        if (gl.glGenQueriesEXT) gl.glGenQueriesEXT(a0, a1);
+        break;
+    }
+    case GLF_glDeleteQueriesEXT: {
+        GLsizei a0 = (GLsizei)take_u32(&p);
+        const GLuint * a1 = (const GLuint *)in_array(s, &p);
+        if (gl.glDeleteQueriesEXT) gl.glDeleteQueriesEXT(a0, a1);
+        break;
+    }
+    case GLF_glIsQueryEXT: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        if (!gl.glIsQueryEXT) break;
+        result(s, (uint64_t)(uintptr_t)gl.glIsQueryEXT(a0));
+        break;
+    }
+    case GLF_glBeginQueryEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        if (gl.glBeginQueryEXT) gl.glBeginQueryEXT(a0, a1);
+        break;
+    }
+    case GLF_glEndQueryEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (gl.glEndQueryEXT) gl.glEndQueryEXT(a0);
+        break;
+    }
+    case GLF_glGetQueryivEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLint * a2 = (GLint *)out_array(s, &p);
+        if (gl.glGetQueryivEXT) gl.glGetQueryivEXT(a0, a1, a2);
+        break;
+    }
+    case GLF_glGetQueryObjectuivEXT: {
+        GLuint a0 = (GLuint)take_u32(&p);
+        GLenum a1 = (GLenum)take_u32(&p);
+        GLuint * a2 = (GLuint *)out_array(s, &p);
+        if (gl.glGetQueryObjectuivEXT) gl.glGetQueryObjectuivEXT(a0, a1, a2);
+        break;
+    }
+    case GLF_glMultiDrawArraysEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        const GLint * a1 = (const GLint *)in_array(s, &p);
+        const GLsizei * a2 = (const GLsizei *)in_array(s, &p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        if (gl.glMultiDrawArraysEXT) gl.glMultiDrawArraysEXT(a0, a1, a2, a3);
+        break;
+    }
+    case GLF_glMultiDrawElementsEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        const GLsizei * a1 = (const GLsizei *)in_array(s, &p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * * a3 = (const void * *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        if (gl.glMultiDrawElementsEXT) gl.glMultiDrawElementsEXT(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glDrawRangeElementsBaseVertexOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLenum a4 = (GLenum)take_u32(&p);
+        const void * a5 = (const void *)in_array(s, &p);
+        GLint a6 = (GLint)take_u32(&p);
+        if (gl.glDrawRangeElementsBaseVertexOES) gl.glDrawRangeElementsBaseVertexOES(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glDrawElementsInstancedBaseVertexOES: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsInstancedBaseVertexOES) gl.glDrawElementsInstancedBaseVertexOES(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glDrawElementsBaseVertexEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsBaseVertexEXT) gl.glDrawElementsBaseVertexEXT(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glDrawRangeElementsBaseVertexEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLuint a1 = (GLuint)take_u32(&p);
+        GLuint a2 = (GLuint)take_u32(&p);
+        GLsizei a3 = (GLsizei)take_u32(&p);
+        GLenum a4 = (GLenum)take_u32(&p);
+        const void * a5 = (const void *)in_array(s, &p);
+        GLint a6 = (GLint)take_u32(&p);
+        if (gl.glDrawRangeElementsBaseVertexEXT) gl.glDrawRangeElementsBaseVertexEXT(a0, a1, a2, a3, a4, a5, a6);
+        break;
+    }
+    case GLF_glDrawElementsInstancedBaseVertexEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsInstancedBaseVertexEXT) gl.glDrawElementsInstancedBaseVertexEXT(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glMultiDrawElementsBaseVertexEXT: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        const GLsizei * a1 = (const GLsizei *)in_array(s, &p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * * a3 = (const void * *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        const GLint * a5 = (const GLint *)in_array(s, &p);
+        if (gl.glMultiDrawElementsBaseVertexEXT) gl.glMultiDrawElementsBaseVertexEXT(a0, a1, a2, a3, a4, a5);
+        break;
+    }
+    case GLF_glPrimitiveBoundingBoxOES: {
+        GLfloat a0 = take_f32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        GLfloat a5 = take_f32(&p);
+        GLfloat a6 = take_f32(&p);
+        GLfloat a7 = take_f32(&p);
+        if (gl.glPrimitiveBoundingBoxOES) gl.glPrimitiveBoundingBoxOES(a0, a1, a2, a3, a4, a5, a6, a7);
+        break;
+    }
+    case GLF_glPrimitiveBoundingBoxEXT: {
+        GLfloat a0 = take_f32(&p);
+        GLfloat a1 = take_f32(&p);
+        GLfloat a2 = take_f32(&p);
+        GLfloat a3 = take_f32(&p);
+        GLfloat a4 = take_f32(&p);
+        GLfloat a5 = take_f32(&p);
+        GLfloat a6 = take_f32(&p);
+        GLfloat a7 = take_f32(&p);
+        if (gl.glPrimitiveBoundingBoxEXT) gl.glPrimitiveBoundingBoxEXT(a0, a1, a2, a3, a4, a5, a6, a7);
+        break;
+    }
+    case GLF_glMapBufferRange: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLintptr a1 = (GLintptr)take_u32(&p);
+        GLsizeiptr a2 = (GLsizeiptr)take_u32(&p);
+        GLbitfield a3 = (GLbitfield)take_u32(&p);
+        if (!gl.glMapBufferRange) break;
+        result(s, (uint64_t)(uintptr_t)gl.glMapBufferRange(a0, a1, a2, a3));
+        break;
+    }
+    case GLF_glUnmapBuffer: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        if (!gl.glUnmapBuffer) break;
+        result(s, (uint64_t)(uintptr_t)gl.glUnmapBuffer(a0));
+        break;
+    }
+    case GLF_glDrawElementsBaseVertex: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLint a4 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsBaseVertex) gl.glDrawElementsBaseVertex(a0, a1, a2, a3, a4);
+        break;
+    }
+    case GLF_glDrawElementsInstancedBaseVertex: {
+        GLenum a0 = (GLenum)take_u32(&p);
+        GLsizei a1 = (GLsizei)take_u32(&p);
+        GLenum a2 = (GLenum)take_u32(&p);
+        const void * a3 = (const void *)in_array(s, &p);
+        GLsizei a4 = (GLsizei)take_u32(&p);
+        GLint a5 = (GLint)take_u32(&p);
+        if (gl.glDrawElementsInstancedBaseVertex) gl.glDrawElementsInstancedBaseVertex(a0, a1, a2, a3, a4, a5);
         break;
     }
     default:

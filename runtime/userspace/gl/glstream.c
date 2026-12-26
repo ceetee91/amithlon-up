@@ -26,7 +26,16 @@
 
 #define CONTEXTS 33
 
+struct es_state;
+struct glcontext;
+static void es_free(struct glcontext *c);
+static struct es_state *es_new(void);
+static const void *es_pixel_offset(struct glstream_call *s, int pack, uint32_t unit, uint32_t offset, uint32_t bytes);
+static void sync_forget(struct glstream_call *s, uint32_t id);
+static void outs_done(struct glstream_call *s);
+
 struct glcontext {
+    struct es_state *es;            /* OpenGL ES contexts: buffers and attributes */
     EGLContext egl;
     uint32_t api, flags;
     GLuint framebuffer, color, depth_stencil;
@@ -42,6 +51,7 @@ struct glstream {
     EGLContext home;
     struct glcontext contexts[CONTEXTS];
     struct glcontext *current;      /* the context of the R3D_GL_CALLs */
+    GLsync syncs[GLSTREAM_SYNCS];   /* by number - 1 */
     int away;                       /* a GL context is current, not home */
     void *blocks[64];
     int n_blocks;
@@ -83,6 +93,7 @@ static void context_end(struct glstream *gs, struct glcontext *c)
     eglMakeCurrent(gs->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(gs->display, c->egl);
     free(c->select);
+    es_free(c);
     memset(c, 0, sizeof(*c));
     gs->away = 1;
 }
@@ -163,6 +174,8 @@ const void *in_array(struct glstream_call *s, const uint8_t **p)
 {
     uint32_t bytes = take_u32(p), unit = take_u32(p);
 
+    if ((bytes & R3D_GL_OFFSET) == R3D_GL_OFFSET)
+        return es_pixel_offset(s, 0, unit, take_u32(p), bytes & R3D_GL_BYTES);
     if (bytes & R3D_GL_NULL)
         return 0;
     if (bytes & R3D_GL_BY_ADDRESS) {
@@ -196,6 +209,8 @@ void *out_array(struct glstream_call *s, const uint8_t **p)
     struct glstream_out *o;
     size_t room;
 
+    if ((bytes & R3D_GL_OFFSET) == R3D_GL_OFFSET)
+        return (void *)es_pixel_offset(s, 1, unit, where, bytes & R3D_GL_BYTES);
     if (bytes & R3D_GL_NULL)
         return 0;
     if (s->n_outs == GLSTREAM_OUTS) {
@@ -247,7 +262,6 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
 {
     struct glcontext *c, *share = 0;
     EGLint compat[] = {EGL_NONE};
-    EGLint es2[] = {EGL_CONTEXT_MAJOR_VERSION, 2, EGL_NONE};
     EGLint es3[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
 
     if (k->id == 0 || k->id >= CONTEXTS)
@@ -268,7 +282,7 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
         return -1;
     }
     c->egl = eglCreateContext(gs->display, EGL_NO_CONFIG_KHR, share ? share->egl : EGL_NO_CONTEXT,
-                              k->api == R3D_GL_API_COMPAT ? compat : k->api == R3D_GL_API_ES2 ? es2 : es3);
+                              k->api == R3D_GL_API_COMPAT ? compat : es3);    /* ES 2 programs too: ES 3 has all of ES 2 */
     eglBindAPI(EGL_OPENGL_ES_API);  /* as the Warp3D renderer has it */
     if (!c->egl) {
         render3d_log("GL: no context for API %u (0x%x)\n", k->api, eglGetError());
@@ -276,6 +290,8 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
     }
     c->api = k->api;
     c->flags = k->flags;
+    if (c->api != R3D_GL_API_COMPAT && !(c->es = es_new()))
+        return -1;
     if (enter(gs, c))
         return -1;
     if (!gs->loaded) {
@@ -486,6 +502,881 @@ static GLenum fbo_buffer(GLenum mode)
     }
 }
 
+
+/* ---- OpenGL ES: buffers and vertex attributes ---- */
+
+/* A buffer's contents come as the program wrote them, big-endian, and have
+ * no type until something reads them: the renderer keeps them so (the
+ * shadow) and gives GL a copy with the values of each way they are read
+ * (offset, stride, size of a value, values a vertex; a count of 0: to the
+ * end) turned round. What the GPU writes into a buffer (transform feedback,
+ * shaders' storage, pixels read) is taken back into the shadow before the
+ * buffer is changed or read. */
+#define ES_ATTRIBS 16
+#define ES_SWAPS 16
+#define ES_INDEXED 16
+
+struct es_swap {
+    uint32_t offset, stride, unit, count;
+};
+
+struct es_buffer {
+    struct es_buffer *next;
+    GLuint name;
+    uint8_t *shadow;
+    size_t size;
+    int dirty;                  /* GL's copy is not the shadow's */
+    int gpu_written;            /* the GPU may have written GL's copy */
+    struct es_swap swaps[ES_SWAPS];
+    int n_swaps;
+};
+
+struct es_attrib {
+    int enabled, integer;
+    GLint size;
+    GLenum type;
+    GLboolean normalized;
+    GLsizei stride;
+    uint32_t offset, divisor;
+    GLuint buffer;
+};
+
+struct es_vao {
+    struct es_vao *next;
+    GLuint name;
+    GLuint element_buffer;
+    struct es_attrib attribs[ES_ATTRIBS];
+};
+
+/* the buffer bindings the renderer follows */
+enum es_target {
+    T_ARRAY, T_PACK, T_UNPACK, T_UNIFORM, T_COPY_READ, T_COPY_WRITE, T_FEEDBACK, T_DRAW_INDIRECT,
+    T_DISPATCH_INDIRECT, T_STORAGE, T_ATOMIC, T_COUNT
+};
+
+/* the indexed ones */
+enum es_indexed { I_UNIFORM, I_FEEDBACK, I_STORAGE, I_ATOMIC, I_COUNT };
+
+struct es_state {
+    GLuint bound[T_COUNT];
+    GLuint indexed[I_COUNT][ES_INDEXED];
+    struct es_vao vao0, *vao, *vaos;
+    struct es_buffer *buffers[64];
+    GLuint scratch[ES_ATTRIBS], scratch_elements;
+    GLuint draw_framebuffer, read_framebuffer;      /* the program's: 0 the picture */
+};
+
+static int es_target_of(GLenum target)
+{
+    switch (target) {
+    case GL_ARRAY_BUFFER: return T_ARRAY;
+    case GL_PIXEL_PACK_BUFFER: return T_PACK;
+    case GL_PIXEL_UNPACK_BUFFER: return T_UNPACK;
+    case GL_UNIFORM_BUFFER: return T_UNIFORM;
+    case GL_COPY_READ_BUFFER: return T_COPY_READ;
+    case GL_COPY_WRITE_BUFFER: return T_COPY_WRITE;
+    case GL_TRANSFORM_FEEDBACK_BUFFER: return T_FEEDBACK;
+    case GL_DRAW_INDIRECT_BUFFER: return T_DRAW_INDIRECT;
+    case GL_DISPATCH_INDIRECT_BUFFER: return T_DISPATCH_INDIRECT;
+    case GL_SHADER_STORAGE_BUFFER: return T_STORAGE;
+    case GL_ATOMIC_COUNTER_BUFFER: return T_ATOMIC;
+    default: return -1;
+    }
+}
+
+static int es_indexed_of(GLenum target)
+{
+    switch (target) {
+    case GL_UNIFORM_BUFFER: return I_UNIFORM;
+    case GL_TRANSFORM_FEEDBACK_BUFFER: return I_FEEDBACK;
+    case GL_SHADER_STORAGE_BUFFER: return I_STORAGE;
+    case GL_ATOMIC_COUNTER_BUFFER: return I_ATOMIC;
+    default: return -1;
+    }
+}
+
+static void vao_init(struct es_vao *v, GLuint name)
+{
+    memset(v, 0, sizeof(*v));
+    v->name = name;
+    for (int i = 0; i < ES_ATTRIBS; ++i) {
+        v->attribs[i].size = 4;
+        v->attribs[i].type = GL_FLOAT;
+    }
+}
+
+static struct es_state *es_new(void)
+{
+    struct es_state *es = calloc(1, sizeof(struct es_state));
+
+    if (es) {
+        vao_init(&es->vao0, 0);
+        es->vao = &es->vao0;
+    }
+    return es;
+}
+
+static void es_free(struct glcontext *c)
+{
+    struct es_state *es = c->es;
+
+    if (!es)
+        return;
+    for (int i = 0; i < 64; ++i)
+        while (es->buffers[i]) {
+            struct es_buffer *b = es->buffers[i];
+
+            es->buffers[i] = b->next;
+            free(b->shadow);
+            free(b);
+        }
+    while (es->vaos) {
+        struct es_vao *v = es->vaos;
+
+        es->vaos = v->next;
+        free(v);
+    }
+    free(es);
+    c->es = 0;
+}
+
+static struct es_buffer *es_buffer(struct es_state *es, GLuint name, int make)
+{
+    struct es_buffer **slot = &es->buffers[name % 64], *b;
+
+    if (!name)
+        return 0;
+    for (b = *slot; b; b = b->next)
+        if (b->name == name)
+            return b;
+    if (!make || !(b = calloc(1, sizeof(*b))))
+        return 0;
+    b->name = name;
+    b->next = *slot;
+    *slot = b;
+    return b;
+}
+
+static GLuint es_bound(struct es_state *es, GLenum target)
+{
+    int t = es_target_of(target);
+
+    if (target == GL_ELEMENT_ARRAY_BUFFER)
+        return es->vao->element_buffer;
+    return t < 0 ? 0 : es->bound[t];
+}
+
+static unsigned int es_type_bytes(GLenum type)
+{
+    switch (type) {
+    case GL_BYTE: case GL_UNSIGNED_BYTE: return 1;
+    case GL_SHORT: case GL_UNSIGNED_SHORT: case GL_HALF_FLOAT: case 0x8D61: return 2;     /* HALF_FLOAT_OES */
+    default: return 4;  /* int, unsigned int, float, fixed, 2_10_10_10 */
+    }
+}
+
+static void es_swap_all(struct es_buffer *b, uint8_t *data)
+{
+    for (int i = 0; i < b->n_swaps; ++i) {
+        const struct es_swap *w = &b->swaps[i];
+        size_t run = w->count ? (size_t)w->count * w->unit : (b->size > w->offset ? b->size - w->offset : 0);
+
+        if (!w->stride || !w->count) {
+            if (w->offset + run <= b->size)
+                swap_values(data + w->offset, (uint32_t)run, w->unit);
+            continue;
+        }
+        for (size_t at = w->offset; at + run <= b->size; at += w->stride)
+            swap_values(data + at, (uint32_t)run, w->unit);
+    }
+}
+
+/* What the GPU wrote, back into the shadow (big-endian again) */
+static void es_refresh(struct es_buffer *b)
+{
+    const uint8_t *gpu;
+
+    if (!b || !b->gpu_written || !b->size)
+        return;
+    b->gpu_written = 0;
+    gl.glBindBuffer(GL_COPY_READ_BUFFER, b->name);
+    gpu = gl.glMapBufferRange ? gl.glMapBufferRange(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)b->size, GL_MAP_READ_BIT) : 0;
+    if (gpu) {
+        memcpy(b->shadow, gpu, b->size);
+        gl.glUnmapBuffer(GL_COPY_READ_BUFFER);
+        es_swap_all(b, b->shadow);
+    }
+    gl.glBindBuffer(GL_COPY_READ_BUFFER, 0);
+}
+
+/* a way to read the buffer: values to turn round when it goes to GL */
+static void es_need(struct es_buffer *b, uint32_t offset, uint32_t stride, uint32_t unit, uint32_t count)
+{
+    struct es_swap w = {offset, count ? (stride ? stride : unit * count) : 0, unit, count};
+
+    if (!b || unit < 2)
+        return;
+    for (int i = 0; i < b->n_swaps; ++i)
+        if (!memcmp(&b->swaps[i], &w, sizeof(w)))
+            return;
+    es_refresh(b);
+    if (b->n_swaps == ES_SWAPS)
+        memmove(b->swaps, b->swaps + 1, sizeof(w) * (ES_SWAPS - 1)), b->n_swaps--;
+    b->swaps[b->n_swaps++] = w;
+    b->dirty = 1;
+}
+
+/* GL's copy of the buffer, if the shadow or the ways it is read changed */
+static void es_upload(struct es_buffer *b)
+{
+    uint8_t *copy;
+
+    if (!b || !b->dirty || !b->size)
+        return;
+    b->dirty = 0;
+    copy = malloc(b->size);
+    if (!copy)
+        return;
+    memcpy(copy, b->shadow, b->size);
+    es_swap_all(b, copy);
+    gl.glBindBuffer(GL_COPY_WRITE_BUFFER, b->name);
+    gl.glBufferSubData(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)b->size, copy);
+    gl.glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    free(copy);
+}
+
+/* The buffers that shaders write may have changed after a draw or a dispatch */
+static void es_after_gpu(struct es_state *es)
+{
+    for (int k = I_STORAGE; k <= I_ATOMIC; ++k)
+        for (int i = 0; i < ES_INDEXED; ++i) {
+            struct es_buffer *b = es_buffer(es, es->indexed[k][i], 0);
+
+            if (b)
+                b->gpu_written = 1;
+        }
+}
+
+/* An image call's pixel buffer: its values swapped as the image's type says
+ * (packing: the GPU writes it); the offset as GL takes it */
+static const void *es_pixel_offset(struct glstream_call *s, int pack, uint32_t unit, uint32_t offset, uint32_t bytes)
+{
+    struct glcontext *c = s->gs->current;
+    struct es_buffer *b;
+
+    if (!c || !c->es)
+        return (const void *)(uintptr_t)offset;
+    b = es_buffer(c->es, c->es->bound[pack ? T_PACK : T_UNPACK], 0);
+    if (b) {
+        es_need(b, offset, 0, unit, unit > 1 ? bytes / unit : 0);
+        if (pack) {
+            es_upload(b);
+            b->gpu_written = 1;
+        } else {
+            es_upload(b);
+        }
+    }
+    return (const void *)(uintptr_t)offset;
+}
+
+/* the range of indices of a draw out of the element buffer's shadow */
+static int es_index_range(struct es_state *es, uint32_t offset, uint32_t count, GLenum type, uint32_t *low,
+                          uint32_t *high)
+{
+    struct es_buffer *b = es_buffer(es, es->vao->element_buffer, 0);
+    unsigned int size = type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : 1;
+
+    if (!b || (size_t)offset + (size_t)count * size > b->size)
+        return -1;
+    es_refresh(b);
+    *low = 0xffffffffu, *high = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t *q = b->shadow + offset + (size_t)i * size;
+        uint32_t v = size == 1 ? q[0] : size == 2 ? (uint32_t)q[0] << 8 | q[1]
+                                                  : (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
+
+        *low = v < *low ? v : *low;
+        *high = v > *high ? v : *high;
+    }
+    return 0;
+}
+
+/* the attributes in buffers, and the element buffer, ready for a draw */
+static void es_prepare(struct es_state *es, int elements, GLenum type, uint32_t offset)
+{
+    for (int i = 0; i < ES_ATTRIBS; ++i) {
+        const struct es_attrib *v = &es->vao->attribs[i];
+
+        if (v->enabled && v->buffer) {
+            struct es_buffer *b = es_buffer(es, v->buffer, 0);
+            unsigned int unit = es_type_bytes(v->type);
+
+            es_need(b, v->offset, v->stride ? (uint32_t)v->stride : (uint32_t)v->size * unit, unit, (uint32_t)v->size);
+            es_upload(b);
+        }
+    }
+    if (elements) {
+        struct es_buffer *b = es_buffer(es, es->vao->element_buffer, 0);
+        unsigned int size = type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : 1;
+
+        es_need(b, offset, size, size, 1);
+        es_upload(b);
+    }
+}
+
+/* xAttribDraw (amiga/gl/gl_client.c, es_draw) */
+#define ES_NORMALIZED 1
+#define ES_INTEGER 2
+
+static void es_draw(struct glstream_call *s, struct glcontext *c, const uint8_t *p)
+{
+    struct es_state *es = c->es;
+    uint32_t kind = take_u32(&p), mode = take_u32(&p), first = take_u32(&p), count = take_u32(&p);
+    uint32_t type = take_u32(&p), basevertex = take_u32(&p), instances = take_u32(&p), client_indices = take_u32(&p);
+    uint32_t n;
+    const void *indices = 0;
+    uintptr_t offset = 0;
+
+    if (kind == 1) {
+        if (client_indices)
+            indices = in_array(s, &p);
+        else
+            offset = take_u32(&p);
+    }
+    es_prepare(es, kind == 1 && !client_indices, type, (uint32_t)offset);
+    /* the attributes in the program's memory */
+    n = take_u32(&p);
+    for (uint32_t k = 0; k < n && !s->bad; ++k) {
+        uint32_t index = take_u32(&p), size = take_u32(&p), atype = take_u32(&p), flags = take_u32(&p);
+        uint32_t stride = take_u32(&p), divisor = take_u32(&p), how = take_u32(&p), low, high, bytes = 0;
+        const void *data;
+        void *read = 0;
+
+        (void)divisor;
+        if (how == 0) {
+            /* from element low on, as many bytes as the array's header says */
+            low = take_u32(&p);
+            memcpy(&bytes, p, 4);
+            bytes &= R3D_GL_BYTES;
+            data = in_array(s, &p);
+        } else {
+            uint32_t address = take_u32(&p);
+            unsigned int unit = es_type_bytes(atype);
+
+            if (es_index_range(es, (uint32_t)offset, count, type, &low, &high))
+                continue;
+            low += basevertex, high += basevertex;
+            bytes = (high - low) * stride + size * unit;
+            read = malloc(bytes);
+            if (!read || s->memory->read(s->memory->self, address + low * stride, read, bytes)) {
+                free(read);
+                continue;
+            }
+            swap_values(read, bytes, unit);
+            data = read;
+        }
+        if (index >= ES_ATTRIBS || !data) {
+            free(read);
+            continue;
+        }
+        if (!es->scratch[index])
+            gl.glGenBuffers(1, &es->scratch[index]);
+        gl.glBindBuffer(GL_ARRAY_BUFFER, es->scratch[index]);
+        gl.glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)low * stride + bytes, 0, GL_STREAM_DRAW);
+        gl.glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)low * stride, bytes, data);
+        if (flags & ES_INTEGER)
+            gl.glVertexAttribIPointer(index, (GLint)size, atype, (GLsizei)stride, 0);
+        else
+            gl.glVertexAttribPointer(index, (GLint)size, atype, (GLboolean)(flags & ES_NORMALIZED), (GLsizei)stride, 0);
+        free(read);
+    }
+    gl.glBindBuffer(GL_ARRAY_BUFFER, es->bound[T_ARRAY]);
+    if (s->bad)
+        return;
+    if (kind == 0) {
+        if (instances > 1)
+            gl.glDrawArraysInstanced(mode, (GLint)first, (GLsizei)count, (GLsizei)instances);
+        else
+            gl.glDrawArrays(mode, (GLint)first, (GLsizei)count);
+    } else {
+        if (client_indices) {
+            unsigned int size = type == GL_UNSIGNED_INT ? 4 : type == GL_UNSIGNED_SHORT ? 2 : 1;
+
+            if (!indices)
+                return;
+            if (!es->scratch_elements)
+                gl.glGenBuffers(1, &es->scratch_elements);
+            gl.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, es->scratch_elements);
+            gl.glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)count * size, indices, GL_STREAM_DRAW);
+            offset = 0;
+        }
+        if (basevertex && instances > 1)
+            gl.glDrawElementsInstancedBaseVertex(mode, (GLsizei)count, type, (const void *)offset, (GLsizei)instances,
+                                                 (GLint)basevertex);
+        else if (basevertex)
+            gl.glDrawElementsBaseVertex(mode, (GLsizei)count, type, (const void *)offset, (GLint)basevertex);
+        else if (instances > 1)
+            gl.glDrawElementsInstanced(mode, (GLsizei)count, type, (const void *)offset, (GLsizei)instances);
+        else
+            gl.glDrawElements(mode, (GLsizei)count, type, (const void *)offset);
+        if (client_indices)
+            gl.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, es->vao->element_buffer);
+    }
+    /* attributes from the program's memory point into the scratch buffers
+     * now: the program sets them again before it draws from them otherwise */
+    es_after_gpu(es);
+}
+
+static void es_forget_buffer(struct es_state *es, GLuint name)
+{
+    struct es_buffer **slot = &es->buffers[name % 64];
+
+    while (*slot && (*slot)->name != name)
+        slot = &(*slot)->next;
+    if (*slot) {
+        struct es_buffer *b = *slot;
+
+        *slot = b->next;
+        free(b->shadow);
+        free(b);
+    }
+    for (int t = 0; t < T_COUNT; ++t)
+        if (es->bound[t] == name)
+            es->bound[t] = 0;
+    for (int k = 0; k < I_COUNT; ++k)
+        for (int i = 0; i < ES_INDEXED; ++i)
+            if (es->indexed[k][i] == name)
+                es->indexed[k][i] = 0;
+    if (es->vao->element_buffer == name)
+        es->vao->element_buffer = 0;
+    for (int k = 0; k < ES_ATTRIBS; ++k)
+        if (es->vao->attribs[k].buffer == name)
+            es->vao->attribs[k].buffer = 0;
+}
+
+/* GL_BACK, GL_COLOR, GL_DEPTH, GL_STENCIL of the program's framebuffer 0, as the picture's framebuffer has them */
+static GLenum es_default_attachment(GLenum a)
+{
+    switch (a) {
+    case GL_BACK: case 0x1800: return GL_COLOR_ATTACHMENT0;     /* GL_COLOR */
+    case 0x1801: return GL_DEPTH_ATTACHMENT;                    /* GL_DEPTH */
+    case 0x1802: return GL_STENCIL_ATTACHMENT;                  /* GL_STENCIL */
+    default: return a;
+    }
+}
+
+static int es_default_framebuffer(struct es_state *es, GLenum target)
+{
+    return target == GL_READ_FRAMEBUFFER ? !es->read_framebuffer : !es->draw_framebuffer;
+}
+
+/* The calls the renderer does itself for OpenGL ES; 1 if it did */
+static int es_call(struct glstream_call *s, struct glcontext *c, uint32_t function, const uint8_t *p)
+{
+    struct es_state *es = c->es;
+
+    switch (function) {
+    case GLF_glBindBuffer: {
+        GLenum target = take_u32(&p);
+        GLuint name = take_u32(&p);
+        int t = es_target_of(target);
+
+        if (target == GL_ELEMENT_ARRAY_BUFFER)
+            es->vao->element_buffer = name;
+        else if (t >= 0)
+            es->bound[t] = name;
+        es_buffer(es, name, 1);
+        gl.glBindBuffer(target, name);
+        return 1;
+    }
+    case GLF_glBindBufferBase:
+    case GLF_glBindBufferRange: {
+        GLenum target = take_u32(&p);
+        GLuint index = take_u32(&p), name = take_u32(&p);
+        int t = es_target_of(target), k = es_indexed_of(target);
+        struct es_buffer *b = es_buffer(es, name, 1);
+
+        if (t >= 0)
+            es->bound[t] = name;
+        if (k >= 0 && index < ES_INDEXED)
+            es->indexed[k][index] = name;
+        /* what shaders read and write there: 32-bit values */
+        es_need(b, 0, 0, 4, 0);
+        es_upload(b);
+        if (function == GLF_glBindBufferBase) {
+            gl.glBindBufferBase(target, index, name);
+        } else {
+            uint32_t offset = take_u32(&p), size = take_u32(&p);
+
+            gl.glBindBufferRange(target, index, name, offset, size);
+        }
+        if (target == GL_TRANSFORM_FEEDBACK_BUFFER && b)
+            b->gpu_written = 1;
+        return 1;
+    }
+    case GLF_glBufferData: {
+        GLenum target = take_u32(&p);
+        uint32_t size = take_u32(&p);
+        const void *data = in_array(s, &p);
+        GLenum usage = take_u32(&p);
+        struct es_buffer *b = es_buffer(es, es_bound(es, target), 1);
+
+        if (s->bad)
+            return 1;
+        if (b) {
+            uint8_t *shadow = realloc(b->shadow, size ? size : 1);
+
+            if (shadow) {
+                b->shadow = shadow;
+                b->size = size;
+                if (data)
+                    memcpy(shadow, data, size);
+                else
+                    memset(shadow, 0, size);
+                b->gpu_written = 0;
+                b->dirty = b->n_swaps > 0;
+            }
+        }
+        gl.glBufferData(target, size, data, usage);     /* as it is, until something says how to read it */
+        if (b && b->dirty)
+            es_upload(b);
+        return 1;
+    }
+    case GLF_glBufferSubData: {
+        GLenum target = take_u32(&p);
+        uint32_t offset = take_u32(&p), size = take_u32(&p);
+        const void *data = in_array(s, &p);
+        struct es_buffer *b = es_buffer(es, es_bound(es, target), 0);
+
+        if (s->bad || !data)
+            return 1;
+        if (b && (size_t)offset + size <= b->size) {
+            es_refresh(b);
+            memcpy(b->shadow + offset, data, size);
+            b->dirty = 1;
+            es_upload(b);
+        } else {
+            gl.glBufferSubData(target, offset, size, data);
+        }
+        return 1;
+    }
+    case GLF_glCopyBufferSubData: {
+        GLenum from_target = take_u32(&p), to_target = take_u32(&p);
+        uint32_t from_offset = take_u32(&p), to_offset = take_u32(&p), size = take_u32(&p);
+        struct es_buffer *from = es_buffer(es, es_bound(es, from_target), 0);
+        struct es_buffer *to = es_buffer(es, es_bound(es, to_target), 0);
+
+        if (from && to && (size_t)from_offset + size <= from->size && (size_t)to_offset + size <= to->size) {
+            es_refresh(from);
+            es_refresh(to);
+            memmove(to->shadow + to_offset, from->shadow + from_offset, size);
+            to->dirty = 1;
+            es_upload(to);
+        } else {
+            gl.glCopyBufferSubData(from_target, to_target, from_offset, to_offset, size);
+        }
+        return 1;
+    }
+    case GLF_glDeleteBuffers: {
+        GLsizei n = (GLsizei)take_u32(&p);
+        const GLuint *names = in_array(s, &p);
+
+        if (s->bad || !names)
+            return 1;
+        for (GLsizei i = 0; i < n; ++i)
+            es_forget_buffer(es, names[i]);
+        gl.glDeleteBuffers(n, names);
+        return 1;
+    }
+    case GLF_xGetBufferData: {
+        GLenum target = take_u32(&p);
+        uint32_t offset = take_u32(&p), size = take_u32(&p);
+        uint8_t *to = out_array(s, &p);
+        struct es_buffer *b = es_buffer(es, es_bound(es, target), 0);
+
+        if (s->bad || !to)
+            return 1;
+        if (b && (size_t)offset + size <= b->size) {
+            es_refresh(b);
+            memcpy(to, b->shadow + offset, size);
+            result(s, 1);
+        }
+        outs_done(s);
+        return 1;
+    }
+    case GLF_glVertexAttribPointer:
+    case GLF_glVertexAttribIPointer: {
+        uint32_t index = take_u32(&p);
+        struct es_attrib v = {0};
+
+        v.integer = function == GLF_glVertexAttribIPointer;
+        v.size = (GLint)take_u32(&p);
+        v.type = take_u32(&p);
+        v.normalized = v.integer ? GL_FALSE : (GLboolean)take_u32(&p);
+        v.stride = (GLsizei)take_u32(&p);
+        v.offset = take_u32(&p);
+        v.buffer = es->bound[T_ARRAY];
+        if (index >= ES_ATTRIBS)
+            return 1;
+        v.enabled = es->vao->attribs[index].enabled;
+        v.divisor = es->vao->attribs[index].divisor;
+        es->vao->attribs[index] = v;
+        if (v.integer)
+            gl.glVertexAttribIPointer(index, v.size, v.type, v.stride, (const void *)(uintptr_t)v.offset);
+        else
+            gl.glVertexAttribPointer(index, v.size, v.type, v.normalized, v.stride, (const void *)(uintptr_t)v.offset);
+        return 1;
+    }
+    case GLF_glVertexAttribDivisor:
+    case GLF_glVertexAttribDivisorEXT: {
+        uint32_t index = take_u32(&p), divisor = take_u32(&p);
+
+        if (index < ES_ATTRIBS)
+            es->vao->attribs[index].divisor = divisor;
+        gl.glVertexAttribDivisor(index, divisor);
+        return 1;
+    }
+    case GLF_glEnableVertexAttribArray:
+    case GLF_glDisableVertexAttribArray: {
+        uint32_t index = take_u32(&p);
+
+        if (index < ES_ATTRIBS)
+            es->vao->attribs[index].enabled = function == GLF_glEnableVertexAttribArray;
+        if (function == GLF_glEnableVertexAttribArray)
+            gl.glEnableVertexAttribArray(index);
+        else
+            gl.glDisableVertexAttribArray(index);
+        return 1;
+    }
+    case GLF_glBindVertexArray:
+    case GLF_glBindVertexArrayOES: {
+        GLuint name = take_u32(&p);
+        struct es_vao *v = &es->vao0;
+
+        if (name) {
+            for (v = es->vaos; v && v->name != name; v = v->next)
+                ;
+            if (!v) {
+                v = malloc(sizeof(*v));
+                if (!v)
+                    return 1;
+                vao_init(v, name);
+                v->next = es->vaos;
+                es->vaos = v;
+            }
+        }
+        es->vao = v;
+        gl.glBindVertexArray(name);
+        return 1;
+    }
+    case GLF_glDeleteVertexArrays:
+    case GLF_glDeleteVertexArraysOES: {
+        GLsizei n = (GLsizei)take_u32(&p);
+        const GLuint *names = in_array(s, &p);
+
+        if (s->bad || !names)
+            return 1;
+        for (GLsizei i = 0; i < n; ++i) {
+            struct es_vao **v = &es->vaos;
+
+            while (*v && (*v)->name != names[i])
+                v = &(*v)->next;
+            if (*v) {
+                struct es_vao *gone = *v;
+
+                *v = gone->next;
+                if (es->vao == gone)
+                    es->vao = &es->vao0;
+                free(gone);
+            }
+        }
+        gl.glDeleteVertexArrays(n, names);
+        return 1;
+    }
+    case GLF_glShaderSource: {
+        GLuint shader = take_u32(&p);
+        uint32_t bytes = take_u32(&p);
+        const GLchar *text = (const GLchar *)p;
+        GLint length = (GLint)bytes;
+
+        if (p + bytes > s->end)
+            return 1;
+        gl.glShaderSource(shader, 1, &text, &length);
+        return 1;
+    }
+    case GLF_glCreateShaderProgramv: {
+        GLenum type = take_u32(&p);
+        uint32_t bytes = take_u32(&p);
+        char *text;
+
+        if (p + bytes > s->end || !(text = arena_take(s->gs, bytes + 1)))
+            return 1;
+        memcpy(text, p, bytes);
+        text[bytes] = 0;
+        result(s, gl.glCreateShaderProgramv(type, 1, (const GLchar **)&text));
+        return 1;
+    }
+    case GLF_glTransformFeedbackVaryings:
+    case GLF_glGetUniformIndices: {
+        GLuint program = take_u32(&p);
+        uint32_t count = take_u32(&p);
+        GLenum mode = function == GLF_glTransformFeedbackVaryings ? take_u32(&p) : 0;
+        uint32_t bytes = take_u32(&p);
+        const char *text = (const char *)p, **names;
+
+        if (p + bytes > s->end || count > 4096 || !(names = arena_take(s->gs, sizeof(char *) * (count + 1))))
+            return 1;
+        for (uint32_t i = 0; i < count; ++i) {
+            names[i] = text;
+            text += strnlen(text, (size_t)((const char *)p + bytes - text)) + 1;
+        }
+        p += (bytes + 3) & ~3u;
+        if (function == GLF_glTransformFeedbackVaryings) {
+            gl.glTransformFeedbackVaryings(program, (GLsizei)count, names, mode);
+        } else {
+            GLuint *indices = out_array(s, &p);
+
+            if (!s->bad && indices) {
+                gl.glGetUniformIndices(program, (GLsizei)count, names, indices);
+                outs_done(s);
+            }
+        }
+        return 1;
+    }
+    case GLF_glDrawArraysIndirect:
+    case GLF_glDrawElementsIndirect: {
+        GLenum mode = take_u32(&p);
+        GLenum type = function == GLF_glDrawElementsIndirect ? take_u32(&p) : 0;
+        uint32_t offset = take_u32(&p);
+        struct es_buffer *b = es_buffer(es, es->bound[T_DRAW_INDIRECT], 0);
+
+        es_prepare(es, function == GLF_glDrawElementsIndirect, type, 0);
+        es_need(b, offset, 0, 4, function == GLF_glDrawElementsIndirect ? 5 : 4);
+        es_upload(b);
+        if (function == GLF_glDrawArraysIndirect)
+            gl.glDrawArraysIndirect(mode, (const void *)(uintptr_t)offset);
+        else
+            gl.glDrawElementsIndirect(mode, type, (const void *)(uintptr_t)offset);
+        es_after_gpu(es);
+        return 1;
+    }
+    case GLF_glDispatchCompute:
+        return 0;   /* drawn as generated; es_after_gpu below */
+    case GLF_glDispatchComputeIndirect: {
+        uint32_t offset = take_u32(&p);
+        struct es_buffer *b = es_buffer(es, es->bound[T_DISPATCH_INDIRECT], 0);
+
+        es_need(b, offset, 0, 4, 3);
+        es_upload(b);
+        gl.glDispatchComputeIndirect((GLintptr)offset);
+        es_after_gpu(es);
+        return 1;
+    }
+    case GLF_glEndTransformFeedback:
+        gl.glEndTransformFeedback();
+        for (int i = 0; i < ES_INDEXED; ++i) {
+            struct es_buffer *b = es_buffer(es, es->indexed[I_FEEDBACK][i], 0);
+
+            if (b)
+                b->gpu_written = 1;
+        }
+        return 1;
+    case GLF_glBindFramebuffer: {
+        /* the program's framebuffer 0 is the picture's */
+        GLenum target = take_u32(&p);
+        GLuint name = take_u32(&p);
+
+        if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER)
+            es->draw_framebuffer = name;
+        if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER)
+            es->read_framebuffer = name;
+        gl.glBindFramebuffer(target, name ? name : c->framebuffer);
+        return 1;
+    }
+    case GLF_glDrawBuffers:
+    case GLF_glDrawBuffersEXT: {
+        GLsizei n = (GLsizei)take_u32(&p);
+        GLenum *buffers = (GLenum *)in_array(s, &p);
+
+        if (s->bad || !buffers || n < 0)
+            return 1;
+        if (!es->draw_framebuffer)
+            for (GLsizei i = 0; i < n; ++i)
+                buffers[i] = buffers[i] == GL_BACK ? GL_COLOR_ATTACHMENT0 : buffers[i];
+        gl.glDrawBuffers(n, buffers);
+        return 1;
+    }
+    case GLF_glReadBuffer: {
+        GLenum buffer = take_u32(&p);
+
+        gl.glReadBuffer(!es->read_framebuffer && buffer == GL_BACK ? GL_COLOR_ATTACHMENT0 : buffer);
+        return 1;
+    }
+    case GLF_glInvalidateFramebuffer:
+    case GLF_glInvalidateSubFramebuffer:
+    case GLF_glDiscardFramebufferEXT: {
+        GLenum target = take_u32(&p);
+        GLsizei n = (GLsizei)take_u32(&p);
+        GLenum *attachments = (GLenum *)in_array(s, &p);
+
+        if (s->bad || !attachments || n < 0)
+            return 1;
+        if (es_default_framebuffer(es, target))
+            for (GLsizei i = 0; i < n; ++i)
+                attachments[i] = es_default_attachment(attachments[i]);
+        if (function == GLF_glInvalidateSubFramebuffer) {
+            GLint x = (GLint)take_u32(&p), y = (GLint)take_u32(&p);
+            GLsizei w = (GLsizei)take_u32(&p), h = (GLsizei)take_u32(&p);
+
+            gl.glInvalidateSubFramebuffer(target, n, attachments, x, y, w, h);
+        } else {
+            gl.glInvalidateFramebuffer(target, n, attachments);
+        }
+        return 1;
+    }
+    case GLF_glDeleteSync: {
+        uint32_t id = take_u32(&p);
+        GLsync sync = sync_of(s, id);
+
+        if (sync)
+            gl.glDeleteSync(sync);
+        sync_forget(s, id);
+        return 1;
+    }
+    case GLF_xAttribDraw:
+        es_draw(s, c, p);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* ---- sync objects: GLsync are the PC's pointers, the Amiga has numbers for them ---- */
+
+GLsync sync_of(struct glstream_call *s, uint32_t id)
+{
+    return id >= 1 && id <= GLSTREAM_SYNCS ? s->gs->syncs[id - 1] : 0;
+}
+
+uint64_t sync_id(struct glstream_call *s, GLsync sync)
+{
+    if (!sync)
+        return 0;
+    for (int i = 0; i < GLSTREAM_SYNCS; ++i)
+        if (!s->gs->syncs[i]) {
+            s->gs->syncs[i] = sync;
+            return (uint64_t)i + 1;
+        }
+    gl.glDeleteSync(sync);
+    return 0;
+}
+
+static void sync_forget(struct glstream_call *s, uint32_t id)
+{
+    if (id >= 1 && id <= GLSTREAM_SYNCS)
+        s->gs->syncs[id - 1] = 0;
+}
+
 static int call_command(struct glstream *gs, const struct r3d_memory *memory, const uint8_t *body, size_t bytes)
 {
     struct glstream_call s = {0};
@@ -523,7 +1414,19 @@ static int call_command(struct glstream *gs, const struct r3d_memory *memory, co
                          w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], (unsigned)(bytes - sizeof(k)));
         }
     }
+    if (c->es && es_call(&s, c, k.function, p))
+        return s.bad ? -1 : 0;
+    if (c->es && k.function == GLF_glDispatchCompute)
+        es_after_gpu(c->es);
     switch (k.function) {
+    case GLF_glBindFramebuffer: {
+        /* the program's framebuffer 0 is the picture's */
+        GLenum target = take_u32(&p);
+        GLuint name = take_u32(&p);
+
+        gl.glBindFramebuffer(target, name ? name : c->framebuffer);
+        return 0;
+    }
     case GLF_xDrawArrays:
         pseudo_draw_arrays(&s, c, p);
         return s.bad ? -1 : 0;

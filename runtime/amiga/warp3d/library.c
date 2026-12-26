@@ -165,6 +165,7 @@ static int native_ready(void)
     native_state = 1;
     base->gl.control = (void *)native.gln_control;
     base->gl.agl = (void *)native.gln_agl;
+    base->gl.es = (void *)native.gln_es;
     base->gl.version = AMITHLON_GL_VERSION;
     base->gl.magic = AMITHLON_GL_MAGIC;
     return 1;

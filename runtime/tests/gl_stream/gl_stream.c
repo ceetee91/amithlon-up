@@ -28,6 +28,7 @@ uint8_t *host_amiga;
 uint32_t w3dn_init(uint32_t block, uint32_t size);
 uint32_t gln_control(uint32_t op, uint32_t args);
 uint32_t gln_agl(uint32_t number, uint32_t frame);
+uint32_t gln_es(uint32_t number, uint32_t args);
 
 static int failures, checks;
 
@@ -303,6 +304,378 @@ static void quad(double x0, double y0, double x1, double y1)
     agl("glEnd");
 }
 
+
+/* ---- ogles2.library's entries, by name, from ogles2.order ---- */
+
+static char es_names[400][48];
+static int es_entries;
+
+static void read_order(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    char line[128];
+
+    if (!f) {
+        perror(path);
+        exit(2);
+    }
+    while (fgets(line, sizeof(line), f) && es_entries < 400) {
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        line[strcspn(line, "\n")] = 0;
+        strcpy(es_names[es_entries++], line);
+    }
+    fclose(f);
+}
+
+static uint32_t es_ctx;     /* Amiga memory: the context's first longword, its number */
+
+/* an entry with its arguments as the 68k stack has them: the context, then
+ * a longword each ('f' in the format: a float) */
+static uint32_t es(const char *name, const char *format, ...)
+{
+    int n = -1;
+    va_list list;
+    uint32_t args = frame + 120;
+
+    for (int i = 0; i < es_entries; ++i)
+        if (!strcmp(es_names[i], name))
+            n = i;
+    if (n < 0) {
+        fprintf(stderr, "gl_stream: %s is not in ogles.order\n", name);
+        exit(2);
+    }
+    put32(args, es_ctx);
+    va_start(list, format);
+    for (int i = 0; format[i]; ++i)
+        put32(args + 4 + 4 * (uint32_t)i, format[i] == 'f' ? f32_bits((float)va_arg(list, double)) : va_arg(list, uint32_t));
+    va_end(list);
+    return gln_es((uint32_t)n, args);
+}
+
+static uint32_t amiga_string(const char *text)
+{
+    uint32_t at = amiga_alloc((uint32_t)strlen(text) + 1);
+
+    strcpy((char *)host_amiga + at, text);
+    return at;
+}
+
+static uint32_t shader(uint32_t type, const char *text)
+{
+    uint32_t name = es("glCreateShader", "u", type), strings = amiga_alloc(8), status = amiga_alloc(4);
+
+    /* two pieces, to see them put together */
+    size_t half = strlen(text) / 2;
+    char first[512];
+
+    memcpy(first, text, half);
+    first[half] = 0;
+    put32(strings, amiga_string(first));
+    put32(strings + 4, amiga_string(text + half));
+    es("glShaderSource", "uuuu", name, 2u, strings, 0u);
+    es("glCompileShader", "u", name);
+    es("glGetShaderiv", "uuu", name, 0x8B81u, status);     /* GL_COMPILE_STATUS */
+    if (!get32(status)) {
+        uint32_t log = amiga_alloc(1024);
+
+        es("glGetShaderInfoLog", "uuuu", name, 1024u, 0u, log);
+        printf("gl_stream: shader: %s\n", (char *)host_amiga + log);
+    }
+    CHECK("an ES shader compiles", get32(status) == 1);
+    return name;
+}
+
+static void es2_tests(void)
+{
+    uint32_t id, prog, status = amiga_alloc(4), loc, names = amiga_alloc(8), vbo, ebo;
+
+    read_order("../../amiga/gl/ogles.order");
+    id = control(1, 3, (uint32_t)R3D_GL_API_ES2, (uint32_t)(R3D_GL_DEPTH | R3D_GL_STENCIL), 0u);
+    CHECK("an ES 2 context", id != 0);
+    es_ctx = amiga_alloc(16);
+    put32(es_ctx, id);
+    CHECK("made current", control(3, 3, id, (uint32_t)W, (uint32_t)H) == 1);
+
+    prog = es("glCreateProgram", "");
+    es("glAttachShader", "uu", prog, shader(0x8B31, "attribute vec2 pos; attribute vec4 col; varying vec4 v;\n"
+                                                     "void main() { v = col; gl_Position = vec4(pos, 0.0, 1.0); }\n"));
+    es("glAttachShader", "uu", prog, shader(0x8B30, "precision mediump float; varying vec4 v; uniform vec4 tint;\n"
+                                                     "void main() { gl_FragColor = v * tint; }\n"));
+    es("glBindAttribLocation", "uuu", prog, 0u, amiga_string("pos"));
+    es("glBindAttribLocation", "uuu", prog, 1u, amiga_string("col"));
+    es("glLinkProgram", "u", prog);
+    es("glGetProgramiv", "uuu", prog, 0x8B82u, status);    /* GL_LINK_STATUS */
+    CHECK("the program links", get32(status) == 1);
+    es("glUseProgram", "u", prog);
+    loc = es("glGetUniformLocation", "uu", prog, amiga_string("tint"));
+    CHECK("glGetUniformLocation by a string", loc != 0xffffffffu);
+    es("glUniform4f", "uffff", loc, 1.0, 1.0, 1.0, 1.0);
+    es("glClearColor", "ffff", 0.0, 0.0, 0.0, 1.0);
+    es("glClear", "u", 0x4100u);
+
+    /* a buffer of interleaved vertices, big-endian: x, y (floats), then r, g, b, a (bytes):
+     * the bottom left quarter in green */
+    {
+        static const float q[4][2] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+        uint32_t data = amiga_alloc(48);
+
+        for (int i = 0; i < 4; ++i) {
+            putf(data + 12 * (uint32_t)i, q[i][0]);
+            putf(data + 12 * (uint32_t)i + 4, q[i][1]);
+            host_amiga[data + 12 * i + 8] = 0, host_amiga[data + 12 * i + 9] = 255;
+            host_amiga[data + 12 * i + 10] = 0, host_amiga[data + 12 * i + 11] = 255;
+        }
+        es("glGenBuffers", "uu", 2u, names);
+        vbo = get32(names), ebo = get32(names + 4);
+        CHECK("glGenBuffers", vbo && ebo && vbo != ebo);
+        es("glBindBuffer", "uu", 0x8892u, vbo);
+        es("glBufferData", "uuuu", 0x8892u, 48u, data, 0x88E4u);
+        es("glVertexAttribPointer", "uuuuuu", 0u, 2u, 0x1406u, 0u, 12u, 0u);
+        es("glVertexAttribPointer", "uuuuuu", 1u, 4u, 0x1401u, 1u, 12u, 8u);
+        es("glEnableVertexAttribArray", "u", 0u);
+        es("glEnableVertexAttribArray", "u", 1u);
+        es("glDrawArrays", "uuu", 5u, 0u, 4u);     /* GL_TRIANGLE_STRIP */
+    }
+    /* the program's framebuffer 0 is the picture */
+    es("glBindFramebuffer", "uu", 0x8D40u, 0u);
+    /* arrays in the program's memory: the bottom right quarter in red, tinted to half */
+    {
+        static const float q[4][2] = {{0, -1}, {1, -1}, {0, 0}, {1, 0}};
+        uint32_t pos = amiga_alloc(32), col = amiga_alloc(16);
+
+        for (int i = 0; i < 4; ++i) {
+            putf(pos + 8 * (uint32_t)i, q[i][0]);
+            putf(pos + 8 * (uint32_t)i + 4, q[i][1]);
+            put32(col + 4 * (uint32_t)i, 0xff0000ffu);
+        }
+        es("glBindBuffer", "uu", 0x8892u, 0u);
+        es("glVertexAttribPointer", "uuuuuu", 0u, 2u, 0x1406u, 0u, 0u, pos);
+        es("glVertexAttribPointer", "uuuuuu", 1u, 4u, 0x1401u, 1u, 0u, col);
+        es("glUniform4f", "uffff", loc, 0.5, 1.0, 1.0, 1.0);
+        es("glDrawArrays", "uuu", 5u, 0u, 4u);
+        /* indices in the program's memory (16 bits, big-endian): the top left quarter in blue */
+        {
+            static const float t[4][2] = {{-1, 0}, {0, 0}, {-1, 1}, {0, 1}};
+            uint32_t idx = amiga_alloc(12);
+            static const uint16_t order[6] = {0, 1, 2, 2, 1, 3};
+
+            for (int i = 0; i < 4; ++i) {
+                putf(pos + 8 * (uint32_t)i, t[i][0]);
+                putf(pos + 8 * (uint32_t)i + 4, t[i][1]);
+                put32(col + 4 * (uint32_t)i, 0x0000ffffu);
+            }
+            for (int i = 0; i < 6; ++i)
+                put16(idx + 2 * (uint32_t)i, order[i]);
+            es("glUniform4f", "uffff", loc, 1.0, 1.0, 1.0, 1.0);
+            es("glDrawElements", "uuuu", 4u, 6u, 0x1403u, idx);
+            /* the same indices in an element buffer, the vertices still in the program's
+             * memory: the top right quarter in yellow */
+            for (int i = 0; i < 4; ++i) {
+                putf(pos + 8 * (uint32_t)i, t[i][0] + 1.0f);
+                put32(col + 4 * (uint32_t)i, 0xffff00ffu);
+            }
+            es("glBindBuffer", "uu", 0x8893u, ebo);
+            es("glBufferData", "uuuu", 0x8893u, 12u, idx, 0x88E4u);
+            es("glDrawElements", "uuuu", 4u, 6u, 0x1403u, 0u);
+        }
+    }
+    CHECK("ES: glGetError is GL_NO_ERROR", es("glGetError", "") == 0);
+    swap();
+    printf("gl_stream: ES picture: %06x %06x %06x %06x\n", pixel(16, 48), pixel(48, 48), pixel(16, 16), pixel(48, 16));
+    CHECK("ES: a buffer of big-endian floats and bytes (green)", near(pixel(16, 48), 0x00ff00));
+    CHECK("ES: arrays in the program's memory, a uniform (dark red)", near(pixel(48, 48), 0x800000));
+    CHECK("ES: indices in the program's memory (blue)", near(pixel(16, 16), 0x0000ff));
+    CHECK("ES: an element buffer, vertices read by the renderer (yellow)", near(pixel(48, 16), 0xffff00));
+    {
+        uint32_t px = amiga_alloc(4);
+
+        es("glReadPixels", "uuuuuuu", 16u, 16u, 1u, 1u, 0x1908u, 0x1401u, px);
+        CHECK("ES: glReadPixels", host_amiga[px] == 0 && host_amiga[px + 1] == 255 && host_amiga[px + 2] == 0);
+    }
+    control(2, 1, id);
+}
+
+
+static uint32_t program_of(const char *vs, const char *fs)
+{
+    uint32_t prog = es("glCreateProgram", ""), status = amiga_alloc(4);
+
+    es("glAttachShader", "uu", prog, shader(0x8B31, vs));
+    es("glAttachShader", "uu", prog, shader(0x8B30, fs));
+    es("glLinkProgram", "u", prog);
+    es("glGetProgramiv", "uuu", prog, 0x8B82u, status);
+    if (!get32(status)) {
+        uint32_t log = amiga_alloc(1024);
+
+        es("glGetProgramInfoLog", "uuuu", prog, 1024u, 0u, log);
+        printf("gl_stream: link: %s\n", (char *)host_amiga + log);
+    }
+    CHECK("an ES 3 program links", get32(status) == 1);
+    return prog;
+}
+
+/* what a buffer bound to target holds, through ogles3's private entry */
+static void get_buffer(uint32_t target, uint32_t offset, uint32_t size, uint32_t to)
+{
+    uint32_t args = frame + 200;
+
+    put32(args, es_ctx);
+    put32(args + 4, target);
+    put32(args + 8, offset);
+    put32(args + 12, size);
+    put32(args + 16, to);
+    gln_es(0x8000, args);
+}
+
+static void es3_tests(void)
+{
+    uint32_t id, prog, names = amiga_alloc(16), vao, vbo, ubo, ssbo, loc;
+
+    id = control(1, 3, (uint32_t)R3D_GL_API_ES3, (uint32_t)(R3D_GL_DEPTH | R3D_GL_STENCIL), 0u);
+    CHECK("an ES 3 context", id != 0);
+    put32(es_ctx, id);
+    CHECK("made current", control(3, 3, id, (uint32_t)W, (uint32_t)H) == 1);
+
+    /* framebuffer 0's names: GL_BACK, GL_COLOR */
+    {
+        uint32_t list = amiga_alloc(4);
+
+        put32(list, 0x0405u);   /* GL_BACK */
+        es("glDrawBuffers", "uu", 1u, list);
+        put32(list, 0x1800u);   /* GL_COLOR */
+        es("glInvalidateFramebuffer", "uuu", 0x8D40u, 1u, list);
+        es("glReadBuffer", "u", 0x0405u);
+        CHECK("ES 3: GL_BACK and GL_COLOR of framebuffer 0", es("glGetError", "") == 0);
+    }
+
+    /* a uniform block (big-endian floats in a buffer), a vertex array object,
+     * per-instance offsets from the program's memory */
+    prog = program_of("#version 300 es\n"
+                      "layout(location = 0) in vec2 pos; layout(location = 1) in vec2 shift;\n"
+                      "void main() { gl_Position = vec4(pos + shift, 0.0, 1.0); }\n",
+                      "#version 300 es\nprecision mediump float;\n"
+                      "layout(std140) uniform Colours { vec4 colour; };\n"
+                      "out vec4 result; void main() { result = colour; }\n");
+    es("glUseProgram", "u", prog);
+    es("glClearColor", "ffff", 0.0, 0.0, 0.0, 1.0);
+    es("glClear", "u", 0x4100u);
+    es("glGenBuffers", "uu", 3u, names);
+    vbo = get32(names), ubo = get32(names + 4), ssbo = get32(names + 8);
+    es("glGenVertexArrays", "uu", 1u, names + 12);
+    vao = get32(names + 12);
+    {
+        static const float q[4][2] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+        uint32_t data = amiga_alloc(32), colour = amiga_alloc(16), shifts = amiga_alloc(16);
+
+        for (int i = 0; i < 4; ++i) {
+            putf(data + 8 * (uint32_t)i, q[i][0]);
+            putf(data + 8 * (uint32_t)i + 4, q[i][1]);
+        }
+        putf(colour, 1.0f), putf(colour + 4, 0.0f), putf(colour + 8, 1.0f), putf(colour + 12, 1.0f);
+        es("glBindVertexArray", "u", vao);
+        es("glBindBuffer", "uu", 0x8892u, vbo);
+        es("glBufferData", "uuuu", 0x8892u, 32u, data, 0x88E4u);
+        es("glVertexAttribPointer", "uuuuuu", 0u, 2u, 0x1406u, 0u, 0u, 0u);
+        es("glEnableVertexAttribArray", "u", 0u);
+        es("glBindBuffer", "uu", 0x8892u, 0u);
+        /* attribute 1: two instances, the second a quarter up (the program's memory) */
+        putf(shifts, 0.0f), putf(shifts + 4, 0.0f), putf(shifts + 8, 0.0f), putf(shifts + 12, 1.0f);
+        es("glVertexAttribPointer", "uuuuuu", 1u, 2u, 0x1406u, 0u, 0u, shifts);
+        es("glVertexAttribDivisor", "uu", 1u, 1u);
+        es("glEnableVertexAttribArray", "u", 1u);
+        /* another vertex array object between: drawing goes by the bound one */
+        es("glBindVertexArray", "u", 0u);
+        es("glBindVertexArray", "u", vao);
+        es("glBindBuffer", "uu", 0x8A11u, ubo);
+        es("glBufferData", "uuuu", 0x8A11u, 16u, colour, 0x88E4u);
+        loc = es("glGetUniformBlockIndex", "uu", prog, amiga_string("Colours"));
+        CHECK("glGetUniformBlockIndex", loc != 0xffffffffu);
+        es("glUniformBlockBinding", "uuu", prog, loc, 2u);
+        es("glBindBufferBase", "uuu", 0x8A11u, 2u, ubo);
+        es("glDrawArraysInstanced", "uuuu", 5u, 0u, 4u, 2u);
+    }
+    CHECK("ES 3: glGetError", es("glGetError", "") == 0);
+
+    /* a compute shader writes a storage buffer; it is read back big-endian */
+    {
+        uint32_t cs = es("glCreateShader", "u", 0x91B9u), strings = amiga_alloc(4), back = amiga_alloc(16);
+        uint32_t cprog = es("glCreateProgram", ""), status = amiga_alloc(4), init = amiga_alloc(16);
+
+        put32(strings, amiga_string("#version 310 es\nlayout(local_size_x = 4) in;\n"
+                                    "layout(std430, binding = 3) buffer Out { uint v[4]; };\n"
+                                    "void main() { v[gl_LocalInvocationID.x] = v[gl_LocalInvocationID.x] * 2u + 1u; }\n"));
+        es("glShaderSource", "uuuu", cs, 1u, strings, 0u);
+        es("glCompileShader", "u", cs);
+        es("glAttachShader", "uu", cprog, cs);
+        es("glLinkProgram", "u", cprog);
+        es("glGetProgramiv", "uuu", cprog, 0x8B82u, status);
+        CHECK("ES 3.1: a compute program links", get32(status) == 1);
+        for (int i = 0; i < 4; ++i)
+            put32(init + 4 * (uint32_t)i, 0x01000000u + (uint32_t)i);     /* big-endian */
+        es("glBindBuffer", "uu", 0x90D2u, ssbo);
+        es("glBufferData", "uuuu", 0x90D2u, 16u, init, 0x88E8u);   /* GL_DYNAMIC_COPY */
+        es("glBindBufferBase", "uuu", 0x90D2u, 3u, ssbo);
+        es("glUseProgram", "u", cprog);
+        es("glDispatchCompute", "uuu", 1u, 1u, 1u);
+        es("glMemoryBarrier", "u", 0xffffffffu);
+        get_buffer(0x90D2u, 0, 16, back);
+        printf("gl_stream: storage buffer: %08x %08x %08x %08x\n", get32(back), get32(back + 4), get32(back + 8),
+               get32(back + 12));
+        CHECK("ES 3.1: what a compute shader wrote, read back big-endian",
+              get32(back) == 0x02000001u && get32(back + 12) == 0x02000007u);
+        es("glUseProgram", "u", prog);
+    }
+
+    /* sync objects: numbers for the PC's pointers, a 64-bit timeout */
+    {
+        uint32_t sync = es("glFenceSync", "uu", 0x9117u, 0u);      /* GL_SYNC_GPU_COMMANDS_COMPLETE */
+        uint32_t r;
+
+        CHECK("ES 3: glFenceSync gives a number", sync != 0);
+        r = es("glClientWaitSync", "uuuu", sync, 1u, 0u, 1000000000u);  /* flush, 1 s: two longwords */
+        CHECK("ES 3: glClientWaitSync with a 64-bit timeout", r == 0x911A || r == 0x911C);
+        CHECK("ES 3: glIsSync", es("glIsSync", "u", sync) == 1);
+        es("glDeleteSync", "u", sync);
+    }
+
+    /* pixel buffers: a texture from an unpack buffer, its pixels into a pack buffer */
+    {
+        uint32_t tex = amiga_alloc(4), fbo = amiga_alloc(4), pbos = amiga_alloc(8), texels = amiga_alloc(16);
+        uint32_t back = amiga_alloc(16);
+
+        for (int i = 0; i < 16; ++i)
+            host_amiga[texels + i] = (uint8_t)(0x10 * i + 1);
+        es("glGenBuffers", "uu", 2u, pbos);
+        es("glBindBuffer", "uu", 0x88ECu, get32(pbos));
+        es("glBufferData", "uuuu", 0x88ECu, 16u, texels, 0x88E4u);
+        es("glGenTextures", "uu", 1u, tex);
+        es("glBindTexture", "uu", 0x0DE1u, get32(tex));
+        es("glTexImage2D", "uuuuuuuuu", 0x0DE1u, 0u, 0x8058u, 2u, 2u, 0u, 0x1908u, 0x1401u, 0u);  /* RGBA8, offset 0 */
+        es("glBindBuffer", "uu", 0x88ECu, 0u);
+        es("glGenFramebuffers", "uu", 1u, fbo);
+        es("glBindFramebuffer", "uu", 0x8D40u, get32(fbo));
+        es("glFramebufferTexture2D", "uuuuu", 0x8D40u, 0x8CE0u, 0x0DE1u, get32(tex), 0u);
+        es("glBindBuffer", "uu", 0x88EBu, get32(pbos + 4));
+        es("glBufferData", "uuuu", 0x88EBu, 16u, 0u, 0x88E9u);     /* GL_STREAM_READ */
+        es("glReadPixels", "uuuuuuu", 0u, 0u, 2u, 2u, 0x1908u, 0x1401u, 0u);
+        get_buffer(0x88EBu, 0, 16, back);
+        CHECK("ES 3: pixel buffers, unpack and pack",
+              !memcmp(host_amiga + back, host_amiga + texels, 16));
+        es("glBindBuffer", "uu", 0x88EBu, 0u);
+        es("glBindFramebuffer", "uu", 0x8D40u, 0u);
+    }
+    CHECK("ES 3: glGetError at the end", es("glGetError", "") == 0);
+    swap();
+    printf("gl_stream: ES 3 picture: %06x %06x %06x\n", pixel(16, 48), pixel(16, 16), pixel(48, 48));
+    CHECK("ES 3: instance 1 from a vertex array object, the colour from a uniform buffer",
+          near(pixel(16, 48), 0xff00ff));
+    CHECK("ES 3: instance 2, shifted by a per-instance attribute from the program's memory",
+          near(pixel(16, 16), 0xff00ff));
+    CHECK("ES 3: nothing where no instance is", near(pixel(48, 48), 0x000000));
+    control(2, 1, id);
+}
+
 int main(int argc, char **argv)
 {
     EGLDisplay display;
@@ -490,6 +863,8 @@ int main(int argc, char **argv)
     }
 
     control(2, 1, id);
+    es2_tests();
+    es3_tests();
     printf("gl_stream: %d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

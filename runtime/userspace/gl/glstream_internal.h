@@ -73,6 +73,11 @@ const void *in_array(struct glstream_call *s, const uint8_t **p);
 void *out_array(struct glstream_call *s, const uint8_t **p);
 void result(struct glstream_call *s, uint64_t value);
 
+/* sync objects by the numbers the Amiga knows them by */
+#define GLSTREAM_SYNCS 256
+GLsync sync_of(struct glstream_call *s, uint32_t id);
+uint64_t sync_id(struct glstream_call *s, GLsync sync);
+
 void gl_load(void *(*get)(const char *));
 extern const char *const gl_function_names[];
 int gl_decode(struct glstream_call *s, uint32_t function, const uint8_t *p);

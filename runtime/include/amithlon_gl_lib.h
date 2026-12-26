@@ -21,7 +21,8 @@ struct amithlon_gl_entry {
     unsigned long magic, version;
     void *control;      /* gln_control(op, address of longwords) */
     void *agl;          /* gln_agl(number of the entry, address of the 68k stub's frame) */
-    void *reserved[4];
+    void *es;           /* gln_es(place in ogles2/3's dispatch table, address of the arguments on the stack) */
+    void *reserved[3];
 };
 
 /* gln_control's operations (amiga/gl/gl_client.c) */

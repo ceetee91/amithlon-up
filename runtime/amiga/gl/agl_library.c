@@ -34,6 +34,7 @@
 #include "../../include/amithlon_gl_lib.h"
 #include "../../include/amithlon_gl_ring.h"
 #include "../../include/amithlon_warp3d.h"
+#include "gl_surface.h"
 #include "agl_table.auto.h"     /* first: the stubs' declarations, AGL_NUMBER_* */
 
 #define VERSION 4
@@ -66,8 +67,6 @@ struct AglBase {
 #define FAILED_MAGIC 2          /* a Warp3D.library that is not Amithlon's */
 #define FAILED_RASTPORT 3
 #define FAILED_SIZE 4
-#define FAILED_BITMAP 5         /* no Picasso96 bitmap like the rastport's */
-#define FAILED_FORMAT 6
 #define FAILED_CONTEXT 7        /* the renderer made none */
 static struct AglBase *base;
 
@@ -114,56 +113,6 @@ static ULONG control(ULONG op, const ULONG *args)
 {
     return native_control(op, (ULONG)args, 0);
 }
-
-/* ---- Picasso96 ---- */
-
-#define P96BMA_MEMORY 3
-#define P96BMA_BYTESPERROW 4
-#define P96BMA_RGBFORMAT 7
-#define P96BMA_ISP96 8
-
-struct RenderInfo {
-    APTR Memory;
-    WORD BytesPerRow, pad;
-    ULONG RGBFormat;
-};
-
-static ULONG p96GetBitMapAttr(struct BitMap *bitmap, ULONG attribute)
-{
-    register ULONG d0 __asm("d0") = attribute;
-    register struct BitMap *a0 __asm("a0") = bitmap;
-    register struct Library *a6 __asm("a6") = P96Base;
-
-    __asm volatile("jsr -42(%%a6)" : "+r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
-    return d0;
-}
-
-static ULONG p96LockBitMap(struct BitMap *bitmap, struct RenderInfo *info)
-{
-    register ULONG d0 __asm("d0") = sizeof(*info);
-    register struct BitMap *a0 __asm("a0") = bitmap;
-    register struct RenderInfo *a1 __asm("a1") = info;
-    register struct Library *a6 __asm("a6") = P96Base;
-
-    __asm volatile("jsr -48(%%a6)" : "+r"(d0), "+r"(a0), "+r"(a1) : "r"(a6) : "d1", "cc", "memory");
-    return d0;
-}
-
-static void p96UnlockBitMap(struct BitMap *bitmap, ULONG held)
-{
-    register ULONG d0 __asm("d0") = held;
-    register struct BitMap *a0 __asm("a0") = bitmap;
-    register struct Library *a6 __asm("a6") = P96Base;
-
-    __asm volatile("jsr -54(%%a6)" : "+r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
-}
-
-/* RGBFB_* (Picasso96's pixel formats, 1 .. 13) as W3D_FMT_* */
-static const ULONG formats[14] = {
-    0, W3D_FMT_CLUT, W3D_FMT_R8G8B8, W3D_FMT_B8G8R8, W3D_FMT_R5G6B5PC, W3D_FMT_R5G5B5PC, W3D_FMT_A8R8G8B8,
-    W3D_FMT_A8B8G8R8, W3D_FMT_R8G8B8A8, W3D_FMT_B8G8R8A8, W3D_FMT_R5G6B5, W3D_FMT_R5G5B5, W3D_FMT_B5G6R5PC,
-    W3D_FMT_B5G5R5PC,
-};
 
 /* ---- StormMESA's structures (GL/Amigamesa.h); programs read ->buffer ---- */
 
@@ -236,18 +185,7 @@ struct amigamesa_context {
     struct RastPort *rp;
     /* ours */
     struct amigamesa_buffer own_buffer;
-    ULONG id;
-    LONG left, bottom, width, height;   /* the drawing area in the rastport, from its bottom left */
-    BOOL fixed_size;                    /* the program gave the size */
-    struct Screen *screen;              /* AMA_Screen */
-    struct BitMap *bitmap;              /* the picture, before it goes into the rastport */
-    ULONG format;                       /* the bitmap's W3D_FMT_* */
-    /* on a colour-mapped screen, the picture as pens instead: */
-    struct ColorMap *colormap;          /* whose pens */
-    UBYTE pens[256];                    /* for RGB 3-3-2 */
-    BOOL have_pens;
-    UBYTE *argb, *chunky;               /* AllocVec'ed */
-    ULONG chunky_row;
+    struct gl_surface s;
 };
 
 #define FLAG_OWNVISUAL 0x01
@@ -257,208 +195,7 @@ struct amigamesa_context {
 
 static struct amigamesa_context *current;
 
-/* ---- sizes and bitmaps ---- */
-
-/* The rastport's height, for turning AMA_Bottom into a row */
-static LONG rastport_height(struct amigamesa_context *c)
-{
-    if (c->window)
-        return (c->window->Flags & WFLG_GIMMEZEROZERO) ? c->window->GZZHeight : c->window->Height;
-    if (c->rp && c->rp->BitMap)
-        return c->rp->BitMap->Rows;
-    return c->height;
-}
-
-/* Left, bottom, width and height from a window, when the program does not give them */
-static void window_area(struct amigamesa_context *c)
-{
-    struct Window *w = c->window;
-
-    if (!w || c->fixed_size)
-        return;
-    if (w->Flags & WFLG_GIMMEZEROZERO) {
-        c->left = 0;
-        c->bottom = 0;
-        c->width = w->GZZWidth;
-        c->height = w->GZZHeight;
-    } else {
-        c->left = w->BorderLeft;
-        c->bottom = w->BorderBottom;
-        c->width = w->Width - w->BorderLeft - w->BorderRight;
-        c->height = w->Height - w->BorderTop - w->BorderBottom;
-    }
-    if (c->width < 1)
-        c->width = 1;
-    if (c->height < 1)
-        c->height = 1;
-}
-
-static void free_bitmap(struct amigamesa_context *c)
-{
-    if (c->bitmap) {
-        WaitBlit();
-        FreeBitMap(c->bitmap);
-    }
-    c->bitmap = 0;
-    if (c->argb)
-        FreeVec(c->argb);
-    if (c->chunky)
-        FreeVec(c->chunky);
-    c->argb = c->chunky = 0;
-}
-
-static void free_pens(struct amigamesa_context *c)
-{
-    if (c->have_pens)
-        for (int i = 0; i < 256; ++i)
-            ReleasePen(c->colormap, c->pens[i]);
-    c->have_pens = FALSE;
-}
-
-/* The screen's colour map, for a rastport of 8 bits or fewer */
-static struct ColorMap *colormap_of(struct amigamesa_context *c)
-{
-    if (c->window)
-        return c->window->WScreen->ViewPort.ColorMap;
-    if (c->screen)
-        return c->screen->ViewPort.ColorMap;
-    return 0;
-}
-
-/* Pens for 256 colours, RGB 3-3-2, the nearest the screen has or can give */
-static int get_pens(struct amigamesa_context *c)
-{
-    static const struct TagItem tags[] = {{OBP_Precision, PRECISION_IMAGE}, {TAG_DONE, 0}};
-    struct ColorMap *map = colormap_of(c);
-
-    if (c->have_pens && map == c->colormap)
-        return 1;
-    free_pens(c);
-    if (!map)
-        return 0;
-    c->colormap = map;
-    for (int i = 0; i < 256; ++i) {
-        ULONG r = (ULONG)((i >> 5) * 255 / 7), g = (ULONG)((i >> 2 & 7) * 255 / 7), b = (ULONG)((i & 3) * 255 / 3);
-        LONG pen = ObtainBestPenA(map, r * 0x01010101u, g * 0x01010101u, b * 0x01010101u, (struct TagItem *)tags);
-
-        if (pen < 0) {
-            while (--i >= 0)
-                ReleasePen(map, c->pens[i]);
-            return 0;
-        }
-        c->pens[i] = (UBYTE)pen;
-    }
-    c->have_pens = TRUE;
-    return 1;
-}
-
-/* Buffers for the picture as pens */
-static int make_chunky(struct amigamesa_context *c)
-{
-    free_bitmap(c);
-    if (!get_pens(c)) {
-        base->failed = FAILED_BITMAP;
-        return 0;
-    }
-    c->chunky_row = ((ULONG)c->width + 15) & ~15u;
-    c->argb = AllocVec((ULONG)c->width * (ULONG)c->height * 4, MEMF_PUBLIC);
-    c->chunky = AllocVec(c->chunky_row * (ULONG)c->height, MEMF_PUBLIC);
-    if (!c->argb || !c->chunky) {
-        free_bitmap(c);
-        base->failed = FAILED_BITMAP;
-        return 0;
-    }
-    c->format = W3D_FMT_CLUT;
-    return 1;
-}
-
-/* The context's bitmap, the size of its area, like the rastport's (in
- * video memory, a friend of its bitmap); 0 if it cannot be had. */
-static int make_bitmap(struct amigamesa_context *c)
-{
-    struct BitMap *friend = c->rp ? c->rp->BitMap : 0;
-    ULONG depth = friend ? GetBitMapAttr(friend, BMA_DEPTH) : 16, rgb;
-
-    if (depth <= 8)
-        return make_chunky(c);
-    free_bitmap(c);
-    c->bitmap = AllocBitMap((ULONG)c->width, (ULONG)c->height, depth, BMF_MINPLANES | BMF_DISPLAYABLE, friend);
-    if (!c->bitmap) {
-        base->failed = FAILED_BITMAP;
-        return 0;
-    }
-    if (!P96Base || !p96GetBitMapAttr(c->bitmap, P96BMA_ISP96)) {
-        base->failed = FAILED_BITMAP;
-        free_bitmap(c);
-        return 0;
-    }
-    rgb = p96GetBitMapAttr(c->bitmap, P96BMA_RGBFORMAT);
-    c->format = rgb < 14 ? formats[rgb] : 0;
-    if (!c->format || c->format == W3D_FMT_CLUT) {
-        base->failed = FAILED_FORMAT;
-        free_bitmap(c);
-        return 0;
-    }
-    return 1;
-}
-
-static void make_current_size(struct amigamesa_context *c)
-{
-    ULONG args[3] = {c->id, (ULONG)c->width, (ULONG)c->height};
-
-    control(GLN_CURRENT, args);
-}
-
-/* The picture into the rastport */
-static void present(struct amigamesa_context *c)
-{
-    struct RenderInfo info;
-    ULONG lock, args[9];
-    LONG top;
-
-    if (!c->rp)
-        return;
-    if (c->window && !c->fixed_size) {
-        LONG w = c->width, h = c->height;
-
-        window_area(c);
-        if (w != c->width || h != c->height) {
-            /* the window changed its size: a new picture, as StormMESA's
-             * buffers follow the window */
-            if (!make_bitmap(c))
-                return;
-            make_current_size(c);
-        }
-    }
-    top = rastport_height(c) - c->bottom - c->height;
-    if (c->chunky) {
-        args[0] = (ULONG)c->argb;
-        args[1] = (ULONG)c->chunky;
-        args[2] = c->chunky_row;
-        args[3] = (ULONG)c->pens;
-        args[4] = (ULONG)c->width;
-        args[5] = (ULONG)c->height;
-        if (control(GLN_SWAP_PENS, args))
-            WriteChunkyPixels(c->rp, (ULONG)c->left, (ULONG)top, (ULONG)(c->left + c->width - 1),
-                              (ULONG)(top + c->height - 1), c->chunky, (LONG)c->chunky_row);
-        return;
-    }
-    if (!c->bitmap)
-        return;
-    lock = p96LockBitMap(c->bitmap, &info);
-    args[0] = (ULONG)info.Memory;
-    args[1] = (ULONG)(UWORD)info.BytesPerRow;
-    args[2] = c->format;
-    args[3] = 0;
-    args[4] = 0;
-    args[5] = (ULONG)c->width;
-    args[6] = (ULONG)c->height;
-    args[7] = 0;
-    args[8] = 0;
-    control(GLN_SWAP, args);
-    p96UnlockBitMap(c->bitmap, lock);
-    BltBitMapRastPort(c->bitmap, 0, 0, c->rp, c->left, top, c->width, c->height, 0xc0);
-}
+#include "gl_surface.c"
 
 /* ---- the AmigaMesa functions ---- */
 
@@ -505,12 +242,11 @@ static void AmigaMesaDestroyContext(struct amigamesa_context *c R(a0))
         control(GLN_CURRENT, none);
         current = 0;
     }
-    if (c->id) {
-        args[0] = c->id;
+    if (c->s.id) {
+        args[0] = c->s.id;
         control(GLN_FREE, args);
     }
-    free_bitmap(c);
-    free_pens(c);
+    free_surface(&c->s);
     if (c->flags & FLAG_OWNVISUAL)
         AmigaMesaDestroyVisual(c->visual);
     FreeVec(c);
@@ -521,8 +257,8 @@ static void set_rast(struct amigamesa_context *c, struct TagItem *tags)
     struct Window *w = (struct Window *)GetTagData(AMA_Window, 0, tags);
     struct RastPort *rp = (struct RastPort *)GetTagData(AMA_RastPort, 0, tags);
 
-    c->window = w;
-    c->rp = w ? w->RPort : rp;
+    c->window = c->s.window = w;
+    c->rp = c->s.rp = w ? w->RPort : rp;
 }
 
 static struct amigamesa_context *AmigaMesaCreateContext(struct TagItem *tags R(a0))
@@ -537,9 +273,9 @@ static struct amigamesa_context *AmigaMesaCreateContext(struct TagItem *tags R(a
         goto fail;
     set_rast(c, tags);
     screen = (struct Screen *)GetTagData(AMA_Screen, 0, tags);
-    c->screen = screen;
+    c->s.screen = screen;
     if (!c->rp && screen)
-        c->rp = &screen->RastPort;
+        c->rp = c->s.rp = &screen->RastPort;
     if (!c->rp) {
         base->failed = FAILED_RASTPORT;
         goto fail;
@@ -556,25 +292,25 @@ static struct amigamesa_context *AmigaMesaCreateContext(struct TagItem *tags R(a
     c->buffer = &c->own_buffer;
     c->own_buffer.gl_buffer = c;
     c->front_rp = c->rp;
-    window_area(c);
+    window_area(&c->s);
     if (!c->window) {
-        c->left = 0;
-        c->bottom = 0;
-        c->width = c->rp->BitMap ? (LONG)GetBitMapAttr(c->rp->BitMap, BMA_WIDTH) : 320;
-        c->height = c->rp->BitMap ? c->rp->BitMap->Rows : 200;
+        c->s.left = 0;
+        c->s.bottom = 0;
+        c->s.width = c->rp->BitMap ? (LONG)GetBitMapAttr(c->rp->BitMap, BMA_WIDTH) : 320;
+        c->s.height = c->rp->BitMap ? c->rp->BitMap->Rows : 200;
     }
-    c->left = (LONG)GetTagData(AMA_Left, (ULONG)c->left, tags);
-    c->bottom = (LONG)GetTagData(AMA_Bottom, (ULONG)c->bottom, tags);
+    c->s.left = (LONG)GetTagData(AMA_Left, (ULONG)c->s.left, tags);
+    c->s.bottom = (LONG)GetTagData(AMA_Bottom, (ULONG)c->s.bottom, tags);
     if (GetTagData(AMA_Width, 0, tags) || GetTagData(AMA_Height, 0, tags)) {
-        c->width = (LONG)GetTagData(AMA_Width, (ULONG)c->width, tags);
-        c->height = (LONG)GetTagData(AMA_Height, (ULONG)c->height, tags);
-        c->fixed_size = TRUE;
+        c->s.width = (LONG)GetTagData(AMA_Width, (ULONG)c->s.width, tags);
+        c->s.height = (LONG)GetTagData(AMA_Height, (ULONG)c->s.height, tags);
+        c->s.fixed_size = TRUE;
     }
-    if (c->width < 1 || c->height < 1) {
+    if (c->s.width < 1 || c->s.height < 1) {
         base->failed = FAILED_SIZE;
         goto fail;
     }
-    if (!make_bitmap(c))
+    if (!make_bitmap(&c->s))
         goto fail;
     if (c->visual->depth)
         flags |= R3D_GL_DEPTH;
@@ -590,13 +326,13 @@ static struct amigamesa_context *AmigaMesaCreateContext(struct TagItem *tags R(a
 
         (void)share;
     }
-    c->id = control(GLN_NEW, args);
-    if (!c->id) {
+    c->s.id = control(GLN_NEW, args);
+    if (!c->s.id) {
         base->failed = FAILED_CONTEXT;
         goto fail;
     }
     base->failed = 0;
-    c->gl_ctx = (void *)c->id;
+    c->gl_ctx = (void *)c->s.id;
     return c;
 fail:
     AmigaMesaDestroyContext(c);
@@ -608,7 +344,7 @@ static void AmigaMesaMakeCurrent(struct amigamesa_context *c R(a0), struct amiga
     (void)b;
     current = c;
     if (c) {
-        make_current_size(c);
+        make_current_size(&c->s);
     } else {
         ULONG none[3] = {0, 0, 0};
 
@@ -622,7 +358,7 @@ static void AmigaMesaSwapBuffers(struct amigamesa_context *c R(a0))
         return;
     if (c != current)
         AmigaMesaMakeCurrent(c, c->buffer);
-    present(c);
+    present(&c->s);
 }
 
 static void AmigaMesaSetOneColor(struct amigamesa_context *c R(a0), LONG index R(d0))
@@ -641,9 +377,9 @@ static void AmigaMesaSetRast(struct amigamesa_context *c R(a0), struct TagItem *
     if (!c->rp)
         return;
     if (c->window)
-        window_area(c);
-    if (make_bitmap(c) && current == c)
-        make_current_size(c);
+        window_area(&c->s);
+    if (make_bitmap(&c->s) && current == c)
+        make_current_size(&c->s);
 }
 
 static void AmigaMesaGetConfig(struct amigamesa_visual *v R(a0), ULONG what R(d0), LONG *value R(a1))
@@ -694,7 +430,7 @@ static void agl_glFinish(void)
 {
     agl_native(AGL_NUMBER_glFinish, (ULONG)empty_frame, 0);
     if (current && !current->visual->db_flag)
-        present(current);
+        present(&current->s);
     else {
         ULONG none[1] = {0};
 
@@ -706,7 +442,7 @@ static void agl_glFlush(void)
 {
     agl_native(AGL_NUMBER_glFlush, (ULONG)empty_frame, 0);
     if (current && !current->visual->db_flag)
-        present(current);
+        present(&current->s);
 }
 
 /* ---- the library ---- */
@@ -801,6 +537,7 @@ static struct Library *LibInit(struct AglBase *b R(d0), BPTR segments R(a0), str
 {
     SysBase = exec;
     base = b;
+    surface_failed = &b->failed;
     b->segments = segments;
     b->library.lib_Node.ln_Type = NT_LIBRARY;
     b->library.lib_Node.ln_Name = (char *)name;

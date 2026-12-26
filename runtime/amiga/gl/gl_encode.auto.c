@@ -4724,3 +4724,3894 @@ uint32_t gle_glCheckFramebufferStatus(const uint64_t *a)
         return 0;
     return glc_result();
 }
+
+uint32_t gle_glActiveTexture(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glActiveTexture, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glAttachShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glAttachShader, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBindAttribLocation(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(gl_strlen((uint32_t)a[2]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glBindAttribLocation, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glBlendColor(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBlendColor, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBlendEquation(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBlendEquation, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBlendEquationSeparate(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBlendEquationSeparate, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBlendFuncSeparate(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBlendFuncSeparate, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBufferData(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glBufferData, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 0);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBufferSubData(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glBufferSubData, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glClearDepthf(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glClearDepthf, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompileShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glCompileShader, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexImage2D(const uint64_t *a)
+{
+    uint32_t b7 = (uint32_t)((int32_t)a[6]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexImage2D, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[7], b7), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_in_array(&p, (uint32_t)a[7], b7, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexSubImage2D(const uint64_t *a)
+{
+    uint32_t b8 = (uint32_t)((int32_t)a[7]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexSubImage2D, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[8], b8), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_in_array(&p, (uint32_t)a[8], b8, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glCreateProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glCreateProgram, 0, 1);
+
+    if (!p)
+        return 0;
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glCreateShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glCreateShader, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glDeleteBuffers(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteBuffers, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glDeleteProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDeleteProgram, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDeleteShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDeleteShader, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDepthRangef(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDepthRangef, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDetachShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDetachShader, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glFramebufferTexture2D(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glFramebufferTexture2D, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGenBuffers(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenBuffers, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGenerateMipmap(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glGenerateMipmap, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetActiveAttrib(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)(1) * 4;
+    uint32_t b5 = (uint32_t)(1) * 4;
+    uint32_t b6 = (uint32_t)((int32_t)a[2]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetActiveAttrib, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+    uint32_t o5;
+    uint32_t o6;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    o5 = glc_out_array(&p, (uint32_t)a[5], b5, 4);
+    o6 = glc_out_array(&p, (uint32_t)a[6], b6, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    glc_copy_out((uint32_t)a[5], o5, b5, 4);
+    glc_copy_out((uint32_t)a[6], o6, b6, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetActiveUniform(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)(1) * 4;
+    uint32_t b5 = (uint32_t)(1) * 4;
+    uint32_t b6 = (uint32_t)((int32_t)a[2]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetActiveUniform, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+    uint32_t o5;
+    uint32_t o6;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    o5 = glc_out_array(&p, (uint32_t)a[5], b5, 4);
+    o6 = glc_out_array(&p, (uint32_t)a[6], b6, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    glc_copy_out((uint32_t)a[5], o5, b5, 4);
+    glc_copy_out((uint32_t)a[6], o6, b6, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetAttachedShaders(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[1]) * 4;
+    uint8_t *p = glc_begin(GLF_glGetAttachedShaders, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetAttribLocation(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetAttribLocation, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetBufferParameteriv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetBufferParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetBufferParameteriv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetFramebufferAttachmentParameteriv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(cs_glGetFramebufferAttachmentParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetFramebufferAttachmentParameteriv, 0 + 4 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetProgramiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetProgramiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramInfoLog(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[1]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetProgramInfoLog, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetRenderbufferParameteriv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetRenderbufferParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetRenderbufferParameteriv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetShaderiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetShaderiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetShaderiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetShaderInfoLog(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[1]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetShaderInfoLog, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetShaderPrecisionFormat(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(2) * 4;
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint8_t *p = glc_begin(GLF_glGetShaderPrecisionFormat, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetShaderSource(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[1]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetShaderSource, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetUniformfv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetUniformfv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetUniformfv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetUniformiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetUniformiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetUniformiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetUniformLocation(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetUniformLocation, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetVertexAttribfv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(4) * 4;
+    uint8_t *p = glc_begin(GLF_glGetVertexAttribfv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetVertexAttribiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(4) * 4;
+    uint8_t *p = glc_begin(GLF_glGetVertexAttribiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glIsBuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsBuffer, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glIsFramebuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsFramebuffer, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glIsProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsProgram, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glIsRenderbuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsRenderbuffer, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glIsShader(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsShader, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glLinkProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glLinkProgram, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glReleaseShaderCompiler(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glReleaseShaderCompiler, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glSampleCoverage(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glSampleCoverage, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glShaderBinary(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[4]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glShaderBinary, 0 + 4 + glc_in_size((uint32_t)a[1], b1) + 4 + glc_in_size((uint32_t)a[3], b3) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 0);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glStencilFuncSeparate(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glStencilFuncSeparate, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glStencilMaskSeparate(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glStencilMaskSeparate, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glStencilOpSeparate(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glStencilOpSeparate, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform1f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform1f, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform1fv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*1) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform1fv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform1i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform1i, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform1iv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*1) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform1iv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform2f, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2fv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform2fv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform2i, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2iv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform2iv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform3f, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3fv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform3fv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform3i, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3iv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform3iv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform4f, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4fv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform4fv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform4i, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4iv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform4iv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix2fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix2fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix3fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*9) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix3fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix4fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*16) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix4fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUseProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUseProgram, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glValidateProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glValidateProgram, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib1f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttrib1f, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib1fv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(1) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttrib1fv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib2f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttrib2f, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib2fv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(2) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttrib2fv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib3f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttrib3f, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib3fv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(3) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttrib3fv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib4f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttrib4f, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttrib4fv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(4) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttrib4fv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glDiscardFramebufferEXT(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]) * 4;
+    uint8_t *p = glc_begin(GLF_glDiscardFramebufferEXT, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetProgramBinaryOES(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[1]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glGetProgramBinaryOES, 0 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 0);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 0);
+    return glc_result();
+}
+
+uint32_t gle_glProgramBinaryOES(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[3]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glProgramBinaryOES, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 0);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProvokingVertex(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProvokingVertex, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glInsertEventMarkerEXT(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glInsertEventMarkerEXT, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glPushGroupMarkerEXT(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glPushGroupMarkerEXT, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glPopGroupMarkerEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glPopGroupMarkerEXT, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glClipControlEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glClipControlEXT, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDrawBuffersEXT(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDrawBuffersEXT, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetInteger64v(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(cs_glGetInteger64v(a)) * 8;
+    uint8_t *p = glc_begin(GLF_glGetInteger64v, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 8);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 8);
+    return glc_result();
+}
+
+uint32_t gle_glUniform1ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform1ui, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform2ui, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform3ui, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniform4ui, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform1uiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*1) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform1uiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform2uiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform2uiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform3uiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform3uiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniform4uiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glUniform4uiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetUniformuiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetUniformuiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetUniformuiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glUniformMatrix2x3fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*6) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix2x3fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix3x2fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*6) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix3x2fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix2x4fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*8) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix2x4fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix4x2fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*8) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix4x2fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix3x4fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*12) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix3x4fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glUniformMatrix4x3fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[1]*12) * 4;
+    uint8_t *p = glc_begin(GLF_glUniformMatrix4x3fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetFragDataLocation(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetFragDataLocation, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGenSamplers(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenSamplers, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDeleteSamplers(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteSamplers, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glIsSampler(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsSampler, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glBindSampler(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindSampler, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glSamplerParameteri(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glSamplerParameteri, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glSamplerParameteriv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glSamplerParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glSamplerParameteriv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glSamplerParameterf(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glSamplerParameterf, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glSamplerParameterfv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glSamplerParameterfv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glSamplerParameterfv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetSamplerParameteriv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetSamplerParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetSamplerParameteriv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetSamplerParameterfv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetSamplerParameterfv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetSamplerParameterfv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glBindBufferRange(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindBufferRange, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBindBufferBase(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindBufferBase, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetIntegeri_v(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetIntegeri_v(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetIntegeri_v, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetInteger64i_v(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetInteger64i_v(a)) * 8;
+    uint8_t *p = glc_begin(GLF_glGetInteger64i_v, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 8);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 8);
+    return glc_result();
+}
+
+uint32_t gle_glCopyBufferSubData(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glCopyBufferSubData, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetQueryiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetQueryiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetQueryiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetUniformBlockIndex(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(gl_strlen((uint32_t)a[1]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetUniformBlockIndex, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetActiveUniformBlockiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(cs_glGetActiveUniformBlockiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetActiveUniformBlockiv, 0 + 4 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetActiveUniformBlockName(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[2]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetActiveUniformBlockName, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 1);
+    return glc_result();
+}
+
+uint32_t gle_glUniformBlockBinding(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUniformBlockBinding, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetActiveUniformsiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]) * 4;
+    uint32_t b4 = (uint32_t)(cs_glGetActiveUniformsiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetActiveUniformsiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2) + 4 + glc_out_size(), 1);
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    glc_put32(&p, (uint32_t)a[3]);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetBufferParameteri64v(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetBufferParameteri64v(a)) * 8;
+    uint8_t *p = glc_begin(GLF_glGetBufferParameteri64v, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 8);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 8);
+    return glc_result();
+}
+
+uint32_t gle_glGenVertexArrays(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenVertexArrays, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glIsVertexArray(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsVertexArray, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glVertexAttribI4i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttribI4i, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribI4ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttribI4ui, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribI4iv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(4) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttribI4iv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribI4uiv(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)(4) * 4;
+    uint8_t *p = glc_begin(GLF_glVertexAttribI4uiv, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetVertexAttribIiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint8_t *p = glc_begin(GLF_glGetVertexAttribIiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetVertexAttribIuiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint8_t *p = glc_begin(GLF_glGetVertexAttribIuiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glFenceSync(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glFenceSync, 0 + 4 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glIsSync(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsSync, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glDeleteSync(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDeleteSync, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glClientWaitSync(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glClientWaitSync, 0 + 4 + 4 + 8, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put64(&p, a[2]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glWaitSync(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glWaitSync, 0 + 4 + 4 + 8, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put64(&p, a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetSynciv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[2]) * 4;
+    uint8_t *p = glc_begin(GLF_glGetSynciv, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGenQueries(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenQueries, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDeleteQueries(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteQueries, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glIsQuery(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsQuery, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glBeginQuery(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBeginQuery, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glEndQuery(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glEndQuery, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetQueryObjectuiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetQueryObjectuiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetQueryObjectuiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDrawBuffers(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDrawBuffers, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexStorage2D(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glTexStorage2D, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexStorage3D(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glTexStorage3D, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexImage3D(const uint64_t *a)
+{
+    uint32_t b8 = (uint32_t)((int32_t)a[7]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexImage3D, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[8], b8), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_in_array(&p, (uint32_t)a[8], b8, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexSubImage3D(const uint64_t *a)
+{
+    uint32_t b10 = (uint32_t)((int32_t)a[9]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexSubImage3D, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[10], b10), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    glc_put32(&p, (uint32_t)a[9]);
+    glc_in_array(&p, (uint32_t)a[10], b10, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glClearBufferiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glClearBufferiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glClearBufferiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glClearBufferuiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glClearBufferuiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glClearBufferuiv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glClearBufferfv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glClearBufferfv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glClearBufferfv, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glClearBufferfi(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glClearBufferfi, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glRenderbufferStorageMultisample(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glRenderbufferStorageMultisample, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetInternalformativ(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[3]) * 4;
+    uint8_t *p = glc_begin(GLF_glGetInternalformativ, 0 + 4 + 4 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    return glc_result();
+}
+
+uint32_t gle_glFramebufferTextureLayer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glFramebufferTextureLayer, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glInvalidateFramebuffer(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]) * 4;
+    uint8_t *p = glc_begin(GLF_glInvalidateFramebuffer, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glInvalidateSubFramebuffer(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[1]) * 4;
+    uint8_t *p = glc_begin(GLF_glInvalidateSubFramebuffer, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2) + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 4);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBlitFramebuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBlitFramebuffer, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    glc_put32(&p, (uint32_t)a[9]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGenVertexArraysOES(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenVertexArraysOES, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glIsVertexArrayOES(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsVertexArrayOES, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetTransformFeedbackVarying(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)(1) * 4;
+    uint32_t b5 = (uint32_t)(1) * 4;
+    uint32_t b6 = (uint32_t)((int32_t)a[2]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetTransformFeedbackVarying, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+    uint32_t o5;
+    uint32_t o6;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    o5 = glc_out_array(&p, (uint32_t)a[5], b5, 4);
+    o6 = glc_out_array(&p, (uint32_t)a[6], b6, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    glc_copy_out((uint32_t)a[5], o5, b5, 4);
+    glc_copy_out((uint32_t)a[6], o6, b6, 1);
+    return glc_result();
+}
+
+uint32_t gle_glBeginTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBeginTransformFeedback, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glEndTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glEndTransformFeedback, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glPauseTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glPauseTransformFeedback, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glResumeTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glResumeTransformFeedback, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glBindTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindTransformFeedback, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGenTransformFeedbacks(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenTransformFeedbacks, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDeleteTransformFeedbacks(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteTransformFeedbacks, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glIsTransformFeedback(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsTransformFeedback, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramBinary(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[1]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glGetProgramBinary, 0 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 0);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 0);
+    return glc_result();
+}
+
+uint32_t gle_glProgramBinary(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[3]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glProgramBinary, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 0);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramParameteri(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramParameteri, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glSampleMaski(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glSampleMaski, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBindImageTexture(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindImageTexture, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetBooleani_v(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetBooleani_v(a)) * 1;
+    uint8_t *p = glc_begin(GLF_glGetBooleani_v, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 1);
+    return glc_result();
+}
+
+uint32_t gle_glBindProgramPipeline(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindProgramPipeline, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBindVertexBuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBindVertexBuffer, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribFormat(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttribFormat, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribIFormat(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttribIFormat, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexAttribBinding(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexAttribBinding, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glVertexBindingDivisor(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glVertexBindingDivisor, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glFramebufferParameteri(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glFramebufferParameteri, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetFramebufferParameteriv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetFramebufferParameteriv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetFramebufferParameteriv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDispatchCompute(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDispatchCompute, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDispatchComputeIndirect(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDispatchComputeIndirect, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glMemoryBarrier(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glMemoryBarrier, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glMemoryBarrierByRegion(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glMemoryBarrierByRegion, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetProgramInterfaceiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(cs_glGetProgramInterfaceiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetProgramInterfaceiv, 0 + 4 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramResourceIndex(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(gl_strlen((uint32_t)a[2]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetProgramResourceIndex, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramResourceName(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)(1) * 4;
+    uint32_t b5 = (uint32_t)((int32_t)a[3]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetProgramResourceName, 0 + 4 + 4 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o4;
+    uint32_t o5;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    o5 = glc_out_array(&p, (uint32_t)a[5], b5, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    glc_copy_out((uint32_t)a[5], o5, b5, 1);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramResourceiv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[3]) * 4;
+    uint32_t b6 = (uint32_t)(1) * 4;
+    uint32_t b7 = (uint32_t)((int32_t)a[5]) * 4;
+    uint8_t *p = glc_begin(GLF_glGetProgramResourceiv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4) + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o6;
+    uint32_t o7;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    glc_put32(&p, (uint32_t)a[5]);
+    o6 = glc_out_array(&p, (uint32_t)a[6], b6, 4);
+    o7 = glc_out_array(&p, (uint32_t)a[7], b7, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[6], o6, b6, 4);
+    glc_copy_out((uint32_t)a[7], o7, b7, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramResourceLocation(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(gl_strlen((uint32_t)a[2]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glGetProgramResourceLocation, 0 + 4 + 4 + glc_in_size((uint32_t)a[2], b2), 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_in_array(&p, (uint32_t)a[2], b2, 1);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glDrawArraysIndirect(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDrawArraysIndirect, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);  /* an offset */
+    return glc_end(0);
+}
+
+uint32_t gle_glDrawElementsIndirect(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glDrawElementsIndirect, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);  /* an offset */
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform1f, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform2f, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform3f, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4f(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform4f, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform1i, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform2i, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform3i, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4i(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform4i, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform1ui, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform2ui, 0 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform3ui, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4ui(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glProgramUniform4ui, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform1fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform2fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform3fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4fv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform4fv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1iv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform1iv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2iv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform2iv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3iv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform3iv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4iv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform4iv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform1uiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform1uiv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform2uiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*2) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform2uiv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform3uiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*3) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform3uiv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniform4uiv(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)((int32_t)a[2]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniform4uiv, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix2fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*4) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix2fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix3fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*9) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix3fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix4fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*16) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix4fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix2x3fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*6) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix2x3fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix3x2fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*6) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix3x2fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix2x4fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*8) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix2x4fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix4x2fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*8) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix4x2fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix3x4fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*12) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix3x4fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glProgramUniformMatrix4x3fv(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[2]*12) * 4;
+    uint8_t *p = glc_begin(GLF_glProgramUniformMatrix4x3fv, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexStorage2DMultisample(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glTexStorage2DMultisample, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)(uint8_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetMultisamplefv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetMultisamplefv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetMultisamplefv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGenProgramPipelines(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenProgramPipelines, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDeleteProgramPipelines(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteProgramPipelines, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glIsProgramPipeline(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsProgramPipeline, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glUseProgramStages(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUseProgramStages, 0 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    return glc_end(0);
+}
+
+uint32_t gle_glActiveShaderProgram(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glActiveShaderProgram, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glValidateProgramPipeline(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glValidateProgramPipeline, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetProgramPipelineiv(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetProgramPipelineiv(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetProgramPipelineiv, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetProgramPipelineInfoLog(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(1) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[1]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetProgramPipelineInfoLog, 0 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 1);
+    return glc_result();
+}
+
+uint32_t gle_glDebugMessageControlKHR(const uint64_t *a)
+{
+    uint32_t b4 = (uint32_t)((int32_t)a[3]) * 4;
+    uint8_t *p = glc_begin(GLF_glDebugMessageControlKHR, 0 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[4], b4) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_in_array(&p, (uint32_t)a[4], b4, 4);
+    glc_put32(&p, (uint32_t)(uint8_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDebugMessageInsertKHR(const uint64_t *a)
+{
+    uint32_t b5 = (uint32_t)(gl_strlen((uint32_t)a[5]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glDebugMessageInsertKHR, 0 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[5], b5), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_in_array(&p, (uint32_t)a[5], b5, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetDebugMessageLogKHR(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b3 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b5 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b6 = (uint32_t)((int32_t)a[0]) * 4;
+    uint32_t b7 = (uint32_t)((int32_t)a[1]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetDebugMessageLogKHR, 0 + 4 + 4 + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size() + glc_out_size(), 1);
+    uint32_t o2;
+    uint32_t o3;
+    uint32_t o4;
+    uint32_t o5;
+    uint32_t o6;
+    uint32_t o7;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 4);
+    o5 = glc_out_array(&p, (uint32_t)a[5], b5, 4);
+    o6 = glc_out_array(&p, (uint32_t)a[6], b6, 4);
+    o7 = glc_out_array(&p, (uint32_t)a[7], b7, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 4);
+    glc_copy_out((uint32_t)a[5], o5, b5, 4);
+    glc_copy_out((uint32_t)a[6], o6, b6, 4);
+    glc_copy_out((uint32_t)a[7], o7, b7, 1);
+    return glc_result();
+}
+
+uint32_t gle_glPushDebugGroupKHR(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(gl_strlen((uint32_t)a[3]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glPushDebugGroupKHR, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glPopDebugGroupKHR(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glPopDebugGroupKHR, 0, 0);
+
+    if (!p)
+        return 0;
+    return glc_end(0);
+}
+
+uint32_t gle_glObjectLabelKHR(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(gl_strlen((uint32_t)a[3]) + 1) * 1;
+    uint8_t *p = glc_begin(GLF_glObjectLabelKHR, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 1);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetObjectLabelKHR(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(1) * 4;
+    uint32_t b4 = (uint32_t)((int32_t)a[2]) * 1;
+    uint8_t *p = glc_begin(GLF_glGetObjectLabelKHR, 0 + 4 + 4 + 4 + glc_out_size() + glc_out_size(), 1);
+    uint32_t o3;
+    uint32_t o4;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    o3 = glc_out_array(&p, (uint32_t)a[3], b3, 4);
+    o4 = glc_out_array(&p, (uint32_t)a[4], b4, 1);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[3], o3, b3, 4);
+    glc_copy_out((uint32_t)a[4], o4, b4, 1);
+    return glc_result();
+}
+
+uint32_t gle_glTexImage3DOES(const uint64_t *a)
+{
+    uint32_t b9 = (uint32_t)(cs_glTexImage3DOES(a));  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glTexImage3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[9], b9), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    glc_in_array(&p, (uint32_t)a[9], b9, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexSubImage3DOES(const uint64_t *a)
+{
+    uint32_t b10 = (uint32_t)(cs_glTexSubImage3DOES(a));  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glTexSubImage3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[10], b10), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    glc_put32(&p, (uint32_t)a[9]);
+    glc_in_array(&p, (uint32_t)a[10], b10, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glCopyTexSubImage3DOES(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glCopyTexSubImage3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexImage3DOES(const uint64_t *a)
+{
+    uint32_t b8 = (uint32_t)((int32_t)a[7]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexImage3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[8], b8), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_in_array(&p, (uint32_t)a[8], b8, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glCompressedTexSubImage3DOES(const uint64_t *a)
+{
+    uint32_t b10 = (uint32_t)((int32_t)a[9]);  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glCompressedTexSubImage3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + glc_in_size((uint32_t)a[10], b10), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    glc_put32(&p, (uint32_t)a[8]);
+    glc_put32(&p, (uint32_t)a[9]);
+    glc_in_array(&p, (uint32_t)a[10], b10, 0);
+    return glc_end(0);
+}
+
+uint32_t gle_glFramebufferTexture3DOES(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glFramebufferTexture3DOES, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexStorage2DEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glTexStorage2DEXT, 0 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glTexStorage3DEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glTexStorage3DEXT, 0 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGenQueriesEXT(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glGenQueriesEXT, 0 + 4 + glc_out_size(), 1);
+    uint32_t o1;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    o1 = glc_out_array(&p, (uint32_t)a[1], b1, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[1], o1, b1, 4);
+    return glc_result();
+}
+
+uint32_t gle_glDeleteQueriesEXT(const uint64_t *a)
+{
+    uint32_t b1 = (uint32_t)((int32_t)a[0]) * 4;
+    uint8_t *p = glc_begin(GLF_glDeleteQueriesEXT, 0 + 4 + glc_in_size((uint32_t)a[1], b1), 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_in_array(&p, (uint32_t)a[1], b1, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glIsQueryEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glIsQueryEXT, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glBeginQueryEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glBeginQueryEXT, 0 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    return glc_end(0);
+}
+
+uint32_t gle_glEndQueryEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glEndQueryEXT, 0 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    return glc_end(0);
+}
+
+uint32_t gle_glGetQueryivEXT(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetQueryivEXT(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetQueryivEXT, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glGetQueryObjectuivEXT(const uint64_t *a)
+{
+    uint32_t b2 = (uint32_t)(cs_glGetQueryObjectuivEXT(a)) * 4;
+    uint8_t *p = glc_begin(GLF_glGetQueryObjectuivEXT, 0 + 4 + 4 + glc_out_size(), 1);
+    uint32_t o2;
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    o2 = glc_out_array(&p, (uint32_t)a[2], b2, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out((uint32_t)a[2], o2, b2, 4);
+    return glc_result();
+}
+
+uint32_t gle_glPrimitiveBoundingBoxOES(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glPrimitiveBoundingBoxOES, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    return glc_end(0);
+}
+
+uint32_t gle_glPrimitiveBoundingBoxEXT(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glPrimitiveBoundingBoxEXT, 0 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    glc_put32(&p, (uint32_t)a[6]);
+    glc_put32(&p, (uint32_t)a[7]);
+    return glc_end(0);
+}
+
+uint32_t gle_glMapBufferRange(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glMapBufferRange, 0 + 4 + 4 + 4 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_put32(&p, (uint32_t)a[3]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glUnmapBuffer(const uint64_t *a)
+{
+    uint8_t *p = glc_begin(GLF_glUnmapBuffer, 0 + 4, 1);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+uint32_t gle_glDrawElementsBaseVertex(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(cs_glDrawElementsBaseVertex(a));  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glDrawElementsBaseVertex, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3) + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 0);
+    glc_put32(&p, (uint32_t)a[4]);
+    return glc_end(0);
+}
+
+uint32_t gle_glDrawElementsInstancedBaseVertex(const uint64_t *a)
+{
+    uint32_t b3 = (uint32_t)(cs_glDrawElementsInstancedBaseVertex(a));  /* bytes, as the program has them */
+    uint8_t *p = glc_begin(GLF_glDrawElementsInstancedBaseVertex, 0 + 4 + 4 + 4 + glc_in_size((uint32_t)a[3], b3) + 4 + 4, 0);
+
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)a[1]);
+    glc_put32(&p, (uint32_t)a[2]);
+    glc_in_array(&p, (uint32_t)a[3], b3, 0);
+    glc_put32(&p, (uint32_t)a[4]);
+    glc_put32(&p, (uint32_t)a[5]);
+    return glc_end(0);
+}

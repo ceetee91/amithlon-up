@@ -84,12 +84,35 @@ struct client_array {
 
 #define CONTEXTS 32
 
+/* OpenGL ES: a vertex attribute as the program set it */
+#define ES_ATTRIBS 16
+#define ES_VAOS 128             /* vertex array objects of all contexts */
+
+struct es_attrib {
+    uint8_t enabled, size, normalized, integer;
+    uint16_t type;
+    int16_t stride;
+    uint32_t pointer, buffer;   /* buffer 0: pointer is in the program's memory */
+    uint32_t divisor;
+};
+
+/* a vertex array object: the attributes and the element buffer */
+struct es_vao {
+    uint32_t context, name;     /* context 0: free */
+    uint32_t element_buffer;
+    struct es_attrib attribs[ES_ATTRIBS];
+};
+
 struct gl_context {
     int used;
     uint32_t api;
     struct pixel_store unpack, pack;
     struct client_array arrays[A_KINDS];
     unsigned int client_unit;
+    /* OpenGL ES */
+    uint32_t array_buffer, pack_buffer, unpack_buffer;
+    struct es_vao vao0;         /* the default one */
+    struct es_vao *vao;         /* bound */
 };
 
 static struct gl_context contexts[CONTEXTS + 1];
@@ -112,7 +135,7 @@ const struct pixel_store *gl_pack(void)
 
 static struct {
     void *header;
-    uint32_t reply, out_offset;
+    uint32_t function, reply, out_offset;
     int by_address;
 } call;
 
@@ -126,6 +149,7 @@ uint8_t *glc_begin(uint32_t function, uint32_t bytes, int reply)
     if (!header)
         return 0;
     call.header = header;
+    call.function = function;
     call.reply = reply ? w3dn_ring_reply() : 0;
     call.out_offset = REPLY_ARRAYS;
     call.by_address = 0;
@@ -135,8 +159,21 @@ uint8_t *glc_begin(uint32_t function, uint32_t bytes, int reply)
     return p;
 }
 
+/* OpenGL ES has no GL_UNPACK_SWAP_BYTES: there the client puts the values of
+ * an image in little-endian order itself. gl_image_bytes sets the size of
+ * the image's values; images are written with unit 0. */
+static uint32_t image_unit;
+
+static uint32_t unit_of_image(uint32_t unit)
+{
+    if (unit == 0 && current && current->api != R3D_GL_API_COMPAT && image_unit > 1)
+        return image_unit;
+    return unit;
+}
+
 int glc_end(int wait)
 {
+    image_unit = 0;
     w3dn_ring_commit(call.header);
     if (wait || call.by_address)
         return w3dn_ring_finish();
@@ -155,8 +192,32 @@ static int inline_array(uint32_t bytes)
     return bytes <= INLINE_BYTES;
 }
 
+/* OpenGL ES with a pixel buffer bound: the image pointer of the call
+ * glc_begin started is an offset into the buffer */
+static int pixel_buffer_call(int pack)
+{
+    if (!current || current->api == R3D_GL_API_COMPAT)
+        return 0;
+    if (pack)
+        return current->pack_buffer && call.function == GLF_glReadPixels;
+    if (!current->unpack_buffer)
+        return 0;
+    switch (call.function) {
+    case GLF_glTexImage2D: case GLF_glTexSubImage2D: case GLF_glTexImage3D: case GLF_glTexSubImage3D:
+    case GLF_glTexImage3DOES: case GLF_glTexSubImage3DOES: case GLF_glCompressedTexImage2D:
+    case GLF_glCompressedTexSubImage2D: case GLF_glCompressedTexImage3D: case GLF_glCompressedTexSubImage3D:
+    case GLF_glCompressedTexImage3DOES: case GLF_glCompressedTexSubImage3DOES:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* glc_in_size is used before glc_begin: the image functions know it then */
 uint32_t glc_in_size(uint32_t address, uint32_t bytes)
 {
+    if (current && current->api != R3D_GL_API_COMPAT && (current->unpack_buffer || current->pack_buffer))
+        return 12 + (inline_array(bytes) ? ((bytes + 3) & ~3u) : 0);  /* room for an offset either way */
     if (!address)
         return 8;
     return inline_array(bytes) ? 8 + ((bytes + 3) & ~3u) : 12;
@@ -194,6 +255,13 @@ static void convert(uint8_t *to, uint32_t from, uint32_t bytes, uint32_t unit)
 
 void glc_in_array(uint8_t **p, uint32_t address, uint32_t bytes, uint32_t unit)
 {
+    unit = unit_of_image(unit);
+    if (pixel_buffer_call(0)) {
+        glc_put32(p, (bytes & R3D_GL_BYTES) | R3D_GL_OFFSET);
+        glc_put32(p, unit);
+        glc_put32(p, address);
+        return;
+    }
     if (!address) {
         glc_put32(p, R3D_GL_NULL);
         glc_put32(p, unit);
@@ -221,8 +289,14 @@ uint32_t glc_out_size(void)
 
 uint32_t glc_out_array(uint8_t **p, uint32_t address, uint32_t bytes, uint32_t unit)
 {
-    uint32_t offset;
+    uint32_t offset, wire = unit_of_image(unit);
 
+    if (pixel_buffer_call(1)) {
+        glc_put32(p, (bytes & R3D_GL_BYTES) | R3D_GL_OFFSET);
+        glc_put32(p, wire);
+        glc_put32(p, address);
+        return 0;
+    }
     if (!address) {
         glc_put32(p, R3D_GL_NULL);
         glc_put32(p, unit);
@@ -230,8 +304,9 @@ uint32_t glc_out_array(uint8_t **p, uint32_t address, uint32_t bytes, uint32_t u
         return 0;
     }
     if (unit == 0 || call.out_offset + bytes > REPLY_BYTES) {
+        /* images always: the renderer writes them in the program's byte order */
         glc_put32(p, (bytes & R3D_GL_BYTES) | R3D_GL_BY_ADDRESS);
-        glc_put32(p, unit);
+        glc_put32(p, wire);
         glc_put32(p, address);
         return 0;
     }
@@ -291,9 +366,9 @@ int32_t gl_get_integer(uint32_t pname)
     return query_int(GLF_glGetIntegerv, pname, 0, 1);
 }
 
-int32_t gl_get_tex_level(uint32_t target, uint32_t level, uint32_t pname)
+int32_t gl_query3(uint32_t function, uint32_t target, uint32_t level, uint32_t pname)
 {
-    uint8_t *p = glc_begin(GLF_glGetTexLevelParameteriv, 12 + 12, 1);
+    uint8_t *p = glc_begin(function, 12 + 12, 1);
     uint32_t offset;
     const uint8_t *r;
 
@@ -311,6 +386,11 @@ int32_t gl_get_tex_level(uint32_t target, uint32_t level, uint32_t pname)
         return 0;
     r = (const uint8_t *)AMIGA(w3dn_ring_reply()) + offset;
     return (int32_t)((uint32_t)r[0] | (uint32_t)r[1] << 8 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 24);
+}
+
+int32_t gl_get_tex_level(uint32_t target, uint32_t level, uint32_t pname)
+{
+    return gl_query3(GLF_glGetTexLevelParameteriv, target, level, pname);
 }
 
 int32_t gl_query2(uint32_t function, uint32_t first, uint32_t second)
@@ -361,6 +441,7 @@ uint32_t gl_type_bytes(uint32_t type)
     case GL_SHORT:
     case GL_UNSIGNED_SHORT:
     case 0x140B:    /* GL_HALF_FLOAT */
+    case 0x8D61:    /* GL_HALF_FLOAT_OES */
     case 0x8033: case 0x8034: case 0x8363: case 0x8364: case 0x8365: case 0x8366:
         return 2;   /* 4_4_4_4, 5_5_5_1, 5_6_5 and their _REV */
     case GL_DOUBLE:
@@ -402,6 +483,7 @@ uint32_t gl_image_bytes(const struct pixel_store *store, int32_t width, int32_t 
     {
         uint32_t size = gl_type_bytes(type), n = packed_type(type) ? 1 : gl_format_components(format);
 
+        image_unit = size;      /* for OpenGL ES (unit_of_image) */
         group = size * n;
         if (size >= alignment)
             row_bytes = group * (uint32_t)row_length;
@@ -757,11 +839,16 @@ static void arrays_put(uint8_t **p, uint32_t first, uint32_t last)
     }
 }
 
+static uint32_t es_draw(uint32_t kind, uint32_t mode, int32_t first, int32_t count, uint32_t type, uint32_t indices,
+                        int32_t basevertex, int32_t instances);
+
 uint32_t gle_glDrawArrays(const uint64_t *a)
 {
     int32_t first = (int32_t)a[1], count = (int32_t)a[2];
     uint8_t *p;
 
+    if (current && current->api != R3D_GL_API_COMPAT)
+        return es_draw(0, (uint32_t)a[0], first, count, 0, 0, 0, 1);
     if (!current || first < 0 || count <= 0)
         return 0;
     p = glc_begin(GLF_xDrawArrays, 12 + arrays_size((uint32_t)first, (uint32_t)(first + count - 1)), 0);
@@ -817,13 +904,18 @@ static uint32_t draw_elements(uint32_t mode, int32_t count, uint32_t type, uint3
 
 uint32_t gle_glDrawElements(const uint64_t *a)
 {
+    if (current && current->api != R3D_GL_API_COMPAT)
+        return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], 0, 1);
     return draw_elements((uint32_t)a[0], (int32_t)a[1], (uint32_t)a[2], (uint32_t)a[3]);
 }
 
 uint32_t gle_glDrawRangeElements(const uint64_t *a)
 {
+    if (current && current->api != R3D_GL_API_COMPAT)
+        return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[3], (uint32_t)a[4], (uint32_t)a[5], 0, 1);
     return draw_elements((uint32_t)a[0], (int32_t)a[3], (uint32_t)a[4], (uint32_t)a[5]);
 }
+
 
 /* one value of an array, as a float (normalised for colours and normals of integers) */
 static float component(const struct client_array *c, uint32_t address, int normalise)
@@ -1007,6 +1099,609 @@ uint32_t old_select_coord_set(const uint64_t *a)
 
 /* ---- contexts, for the libraries ----------------------------------------------------------- */
 
+
+/* ---- OpenGL ES: vertex attributes, buffers, shader sources --------------------------------- */
+
+#define GL_ARRAY_BUFFER 0x8892
+#define GL_ELEMENT_ARRAY_BUFFER 0x8893
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#define GL_PIXEL_UNPACK_BUFFER 0x88EC
+#define GL_VERTEX_ATTRIB_ARRAY_POINTER 0x8645
+
+static struct es_vao vaos[ES_VAOS];
+
+static const struct es_attrib default_attrib = {0, 4, 0, 0, GL_FLOAT, 0, 0, 0, 0};
+
+static void vao_reset(struct es_vao *v, uint32_t context, uint32_t name)
+{
+    v->context = context;
+    v->name = name;
+    v->element_buffer = 0;
+    for (int i = 0; i < ES_ATTRIBS; ++i)
+        v->attribs[i] = default_attrib;
+}
+
+/* The context's vertex array object of a name, made if need be; 0 if there is no room */
+static struct es_vao *vao_of(uint32_t name, int make)
+{
+    struct es_vao *free_one = 0;
+
+    if (!name)
+        return &current->vao0;
+    for (int i = 0; i < ES_VAOS; ++i) {
+        if (vaos[i].context == current_id && vaos[i].name == name)
+            return &vaos[i];
+        if (!vaos[i].context && !free_one)
+            free_one = &vaos[i];
+    }
+    if (!make || !free_one)
+        return 0;
+    vao_reset(free_one, current_id, name);
+    return free_one;
+}
+
+static void vaos_free(uint32_t context)
+{
+    for (int i = 0; i < ES_VAOS; ++i)
+        if (vaos[i].context == context)
+            vaos[i].context = 0;
+}
+
+/* a call of plain longwords */
+static uint32_t simple_call(uint32_t function, int n, const uint64_t *a)
+{
+    uint8_t *p = glc_begin(function, 4u * (uint32_t)n, 0);
+
+    if (!p)
+        return 0;
+    for (int i = 0; i < n; ++i)
+        glc_put32(&p, (uint32_t)a[i]);
+    return glc_end(0);
+}
+
+uint32_t gle_glBindBuffer(const uint64_t *a)
+{
+    if (current) {
+        switch ((uint32_t)a[0]) {
+        case GL_ARRAY_BUFFER: current->array_buffer = (uint32_t)a[1]; break;
+        case GL_ELEMENT_ARRAY_BUFFER: current->vao->element_buffer = (uint32_t)a[1]; break;
+        case GL_PIXEL_PACK_BUFFER: current->pack_buffer = (uint32_t)a[1]; break;
+        case GL_PIXEL_UNPACK_BUFFER: current->unpack_buffer = (uint32_t)a[1]; break;
+        default: break;
+        }
+    }
+    return simple_call(GLF_glBindBuffer, 2, a);
+}
+
+uint32_t gle_glBindVertexArray(const uint64_t *a)
+{
+    struct es_vao *v;
+
+    if (!current)
+        return 0;
+    v = vao_of((uint32_t)a[0], 1);
+    if (!v)
+        return 0;
+    current->vao = v;
+    return simple_call(GLF_glBindVertexArray, 1, a);
+}
+
+uint32_t gle_glBindVertexArrayOES(const uint64_t *a)
+{
+    return gle_glBindVertexArray(a);
+}
+
+/* n, names */
+uint32_t gle_glDeleteVertexArrays(const uint64_t *a)
+{
+    int32_t n = (int32_t)a[0];
+    uint32_t names = (uint32_t)a[1];
+    uint8_t *p;
+
+    if (!current || n <= 0 || !names)
+        return 0;
+    for (int32_t i = 0; i < n; ++i) {
+        struct es_vao *v = vao_of(gl_be32(names + 4u * (uint32_t)i), 0);
+
+        if (v && v != &current->vao0) {
+            if (current->vao == v)
+                current->vao = &current->vao0;
+            v->context = 0;
+        }
+    }
+    p = glc_begin(GLF_glDeleteVertexArrays, 4 + glc_in_size(names, 4u * (uint32_t)n), 0);
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)n);
+    glc_in_array(&p, names, 4u * (uint32_t)n, 4);
+    return glc_end(0);
+}
+
+uint32_t gle_glDeleteVertexArraysOES(const uint64_t *a)
+{
+    return gle_glDeleteVertexArrays(a);
+}
+
+/* index, size, type, normalized, stride, pointer (integer: no normalized):
+ * one of a buffer goes to the renderer now; one in the program's memory is
+ * copied at each draw */
+static uint32_t attrib_pointer(const uint64_t *a, int integer)
+{
+    uint32_t index = (uint32_t)a[0];
+    struct es_attrib *v;
+    uint64_t f[6];
+
+    if (!current || index >= ES_ATTRIBS)
+        return 0;
+    v = &current->vao->attribs[index];
+    v->size = (uint8_t)a[1];
+    v->type = (uint16_t)a[2];
+    v->integer = (uint8_t)integer;
+    v->normalized = integer ? 0 : (uint8_t)a[3];
+    v->stride = (int16_t)(integer ? a[3] : a[4]);
+    v->pointer = (uint32_t)(integer ? a[4] : a[5]);
+    v->buffer = current->array_buffer;
+    if (!v->buffer)
+        return 0;
+    if (integer)
+        return simple_call(GLF_glVertexAttribIPointer, 5, a);
+    for (int i = 0; i < 6; ++i)
+        f[i] = a[i];
+    f[3] &= 0xff;
+    return simple_call(GLF_glVertexAttribPointer, 6, f);
+}
+
+uint32_t gle_glVertexAttribPointer(const uint64_t *a)
+{
+    return attrib_pointer(a, 0);
+}
+
+uint32_t gle_glVertexAttribIPointer(const uint64_t *a)
+{
+    return attrib_pointer(a, 1);
+}
+
+uint32_t gle_glVertexAttribDivisor(const uint64_t *a)
+{
+    if (current && (uint32_t)a[0] < ES_ATTRIBS)
+        current->vao->attribs[(uint32_t)a[0]].divisor = (uint32_t)a[1];
+    return simple_call(GLF_glVertexAttribDivisor, 2, a);
+}
+
+uint32_t gle_glVertexAttribDivisorEXT(const uint64_t *a)
+{
+    return gle_glVertexAttribDivisor(a);
+}
+
+uint32_t gle_glEnableVertexAttribArray(const uint64_t *a)
+{
+    if (current && (uint32_t)a[0] < ES_ATTRIBS)
+        current->vao->attribs[(uint32_t)a[0]].enabled = 1;
+    return simple_call(GLF_glEnableVertexAttribArray, 1, a);
+}
+
+uint32_t gle_glDisableVertexAttribArray(const uint64_t *a)
+{
+    if (current && (uint32_t)a[0] < ES_ATTRIBS)
+        current->vao->attribs[(uint32_t)a[0]].enabled = 0;
+    return simple_call(GLF_glDisableVertexAttribArray, 1, a);
+}
+
+static void put_be32(uint32_t address, uint32_t v)
+{
+    uint8_t *t = AMIGA(address);
+
+    t[0] = (uint8_t)(v >> 24), t[1] = (uint8_t)(v >> 16), t[2] = (uint8_t)(v >> 8), t[3] = (uint8_t)v;
+}
+
+uint32_t gle_glGetVertexAttribPointerv(const uint64_t *a)
+{
+    uint32_t index = (uint32_t)a[0], to = (uint32_t)a[2];
+
+    if (!current || index >= ES_ATTRIBS || (uint32_t)a[1] != GL_VERTEX_ATTRIB_ARRAY_POINTER || !to)
+        return 0;
+    put_be32(to, current->vao->attribs[index].pointer);
+    return 0;
+}
+
+uint32_t gl_strlen(uint32_t address)
+{
+    const uint8_t *p = AMIGA(address);
+    uint32_t n = 0;
+
+    if (!address)
+        return 0;
+    while (p[n])
+        n++;
+    return n;
+}
+
+/* An array of strings, with or without their lengths: as one, the strings
+ * one after the other (separate: each with its 0, for names) */
+static uint32_t strings_size(int32_t count, uint32_t strings, uint32_t lengths, int separate)
+{
+    uint32_t total = 0;
+
+    for (int32_t i = 0; i < count; ++i) {
+        int32_t n = lengths ? (int32_t)gl_be32(lengths + 4u * (uint32_t)i) : -1;
+
+        total += (n < 0 ? gl_strlen(gl_be32(strings + 4u * (uint32_t)i)) : (uint32_t)n) + (separate ? 1 : 0);
+    }
+    return total;
+}
+
+static void strings_put(uint8_t **p, int32_t count, uint32_t strings, uint32_t lengths, int separate)
+{
+    uint32_t total = 0;
+
+    for (int32_t i = 0; i < count; ++i) {
+        uint32_t s = gl_be32(strings + 4u * (uint32_t)i);
+        int32_t n = lengths ? (int32_t)gl_be32(lengths + 4u * (uint32_t)i) : -1;
+        uint32_t k = n < 0 ? gl_strlen(s) : (uint32_t)n;
+
+        memcpy(*p, AMIGA(s), k);
+        *p += k;
+        total += k;
+        if (separate) {
+            *(*p)++ = 0;
+            total++;
+        }
+    }
+    for (; total & 3; ++total)
+        *(*p)++ = 0;
+}
+
+#define STRINGS_MOST (128u * 1024u)     /* half the ring */
+
+/* shader, count, strings, lengths: the strings, one after the other, as one */
+uint32_t gle_glShaderSource(const uint64_t *a)
+{
+    int32_t count = (int32_t)a[1];
+    uint32_t strings = (uint32_t)a[2], lengths = (uint32_t)a[3], total;
+    uint8_t *p;
+
+    if (count < 0 || !strings)
+        return 0;
+    total = strings_size(count, strings, lengths, 0);
+    if (total > STRINGS_MOST)
+        return 0;
+    p = glc_begin(GLF_glShaderSource, 8 + ((total + 3) & ~3u), 0);
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, total);
+    strings_put(&p, count, strings, lengths, 0);
+    return glc_end(0);
+}
+
+/* type, count, strings: as glShaderSource; the program's number back */
+uint32_t gle_glCreateShaderProgramv(const uint64_t *a)
+{
+    int32_t count = (int32_t)a[1];
+    uint32_t strings = (uint32_t)a[2], total;
+    uint8_t *p;
+
+    if (count < 0 || !strings)
+        return 0;
+    total = strings_size(count, strings, 0, 0);
+    if (total > STRINGS_MOST)
+        return 0;
+    p = glc_begin(GLF_glCreateShaderProgramv, 8 + ((total + 3) & ~3u), 1);
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, total);
+    strings_put(&p, count, strings, 0, 0);
+    if (glc_end(1))
+        return 0;
+    return glc_result();
+}
+
+/* program, count, names, buffer mode: the names, each with its 0 */
+uint32_t gle_glTransformFeedbackVaryings(const uint64_t *a)
+{
+    int32_t count = (int32_t)a[1];
+    uint32_t names = (uint32_t)a[2], total;
+    uint8_t *p;
+
+    if (count < 0 || (count && !names))
+        return 0;
+    total = strings_size(count, names, 0, 1);
+    if (total > STRINGS_MOST)
+        return 0;
+    p = glc_begin(GLF_glTransformFeedbackVaryings, 16 + ((total + 3) & ~3u), 0);
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)count);
+    glc_put32(&p, (uint32_t)a[3]);
+    glc_put32(&p, total);
+    strings_put(&p, count, names, 0, 1);
+    return glc_end(0);
+}
+
+/* program, count, names, indices (out) */
+uint32_t gle_glGetUniformIndices(const uint64_t *a)
+{
+    int32_t count = (int32_t)a[1];
+    uint32_t names = (uint32_t)a[2], indices = (uint32_t)a[3], total, o;
+    uint8_t *p;
+
+    if (count <= 0 || !names || !indices)
+        return 0;
+    total = strings_size(count, names, 0, 1);
+    if (total > STRINGS_MOST)
+        return 0;
+    p = glc_begin(GLF_glGetUniformIndices, 12 + ((total + 3) & ~3u) + glc_out_size(), 1);
+    if (!p)
+        return 0;
+    glc_put32(&p, (uint32_t)a[0]);
+    glc_put32(&p, (uint32_t)count);
+    glc_put32(&p, total);
+    strings_put(&p, count, names, 0, 1);
+    o = glc_out_array(&p, indices, 4u * (uint32_t)count, 4);
+    if (glc_end(1))
+        return 0;
+    glc_copy_out(indices, o, 4u * (uint32_t)count, 4);
+    return 0;
+}
+
+static uint32_t attrib_element(const struct es_attrib *v)
+{
+    return (uint32_t)v->size * gl_type_bytes(v->type);
+}
+
+static uint32_t attrib_stride(const struct es_attrib *v)
+{
+    return v->stride ? (uint32_t)v->stride : attrib_element(v);
+}
+
+/* What xAttribDraw carries: kind (0 arrays, 1 elements), mode, first, count,
+ * type, basevertex, instances, then for elements either 1 and the indices
+ * (in the program's memory) or 0 and an offset into the element buffer;
+ * then the attributes in the program's memory: their number, and for each
+ * index, size, type, flags (ES_NORMALIZED, ES_INTEGER), stride, divisor,
+ * then 0, the first element and the elements from it on (converted with
+ * the type), or 1 and their address (as many as the element buffer's
+ * indices reach: the renderer reads them itself). An attribute of a
+ * divisor has elements 0 .. (instances - 1) / divisor. */
+#define ES_DATA 0
+#define ES_BY_INDICES 1
+#define ES_NORMALIZED 1
+#define ES_INTEGER 2
+
+static uint32_t es_draw(uint32_t kind, uint32_t mode, int32_t first, int32_t count, uint32_t type, uint32_t indices,
+                        int32_t basevertex, int32_t instances)
+{
+    struct es_vao *vao = current->vao;
+    uint32_t low = (uint32_t)first, high = (uint32_t)(first + count - 1), bytes = 32 + 4, n = 0, isize = 0;
+    int client_indices = kind == 1 && !vao->element_buffer, known = kind == 0 || client_indices;
+    uint8_t *p;
+
+    if (count <= 0 || first < 0 || instances <= 0)
+        return 0;
+    if (kind == 1) {
+        isize = gl_type_bytes(type);
+        if (client_indices) {
+            if (!indices)
+                return 0;
+            low = 0xffffffffu, high = 0;
+            for (int32_t i = 0; i < count; ++i) {
+                uint32_t v = index_at(indices, type, (uint32_t)i);
+
+                low = v < low ? v : low;
+                high = v > high ? v : high;
+            }
+            low += (uint32_t)basevertex, high += (uint32_t)basevertex;
+            bytes += glc_in_size(indices, (uint32_t)count * isize);
+        } else {
+            bytes += 4;
+        }
+    }
+    for (int i = 0; i < ES_ATTRIBS; ++i) {
+        const struct es_attrib *v = &vao->attribs[i];
+        uint32_t from = low, to = high;
+
+        if (!v->enabled || v->buffer || !v->pointer)
+            continue;
+        if (v->divisor)
+            from = 0, to = (uint32_t)(instances - 1) / v->divisor;
+        n++;
+        bytes += 28;
+        if (known || v->divisor)
+            bytes += 4 + glc_in_size(v->pointer + from * attrib_stride(v), (to - from) * attrib_stride(v) +
+                                     attrib_element(v));
+        else
+            bytes += 4;
+    }
+    p = glc_begin(GLF_xAttribDraw, bytes, 0);
+    if (!p)
+        return 0;
+    glc_put32(&p, kind);
+    glc_put32(&p, mode);
+    glc_put32(&p, (uint32_t)first);
+    glc_put32(&p, (uint32_t)count);
+    glc_put32(&p, type);
+    glc_put32(&p, (uint32_t)basevertex);
+    glc_put32(&p, (uint32_t)instances);
+    if (kind == 1) {
+        glc_put32(&p, (uint32_t)client_indices);
+        if (client_indices)
+            glc_in_array(&p, indices, (uint32_t)count * isize, isize);
+        else
+            glc_put32(&p, indices);
+    } else {
+        glc_put32(&p, 0);
+    }
+    glc_put32(&p, n);
+    for (int i = 0; i < ES_ATTRIBS; ++i) {
+        const struct es_attrib *v = &vao->attribs[i];
+        uint32_t from = low, to = high;
+
+        if (!v->enabled || v->buffer || !v->pointer)
+            continue;
+        if (v->divisor)
+            from = 0, to = (uint32_t)(instances - 1) / v->divisor;
+        glc_put32(&p, (uint32_t)i);
+        glc_put32(&p, v->size);
+        glc_put32(&p, v->type);
+        glc_put32(&p, (v->normalized ? ES_NORMALIZED : 0) | (v->integer ? ES_INTEGER : 0));
+        glc_put32(&p, attrib_stride(v));
+        glc_put32(&p, v->divisor);
+        if (known || v->divisor) {
+            glc_put32(&p, ES_DATA);
+            glc_put32(&p, from);
+            glc_in_array(&p, v->pointer + from * attrib_stride(v), (to - from) * attrib_stride(v) + attrib_element(v),
+                         gl_type_bytes(v->type));
+        } else {
+            glc_put32(&p, ES_BY_INDICES);
+            glc_put32(&p, v->pointer);
+            call.by_address = 1;    /* read by the renderer: the program may change it after the call */
+        }
+    }
+    return glc_end(0);
+}
+
+/* the ways to draw of OpenGL ES 3 and its extensions */
+uint32_t gle_glDrawElementsBaseVertexOES(const uint64_t *a)
+{
+    return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], (int32_t)a[4], 1);
+}
+
+uint32_t gle_glDrawElementsBaseVertexEXT(const uint64_t *a)
+{
+    return gle_glDrawElementsBaseVertexOES(a);
+}
+
+/* mode, start, end, count, type, indices, basevertex */
+uint32_t gle_glDrawRangeElementsBaseVertexOES(const uint64_t *a)
+{
+    return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[3], (uint32_t)a[4], (uint32_t)a[5], (int32_t)a[6], 1);
+}
+
+uint32_t gle_glDrawRangeElementsBaseVertexEXT(const uint64_t *a)
+{
+    return gle_glDrawRangeElementsBaseVertexOES(a);
+}
+
+/* mode, first, count, instances */
+uint32_t gle_glDrawArraysInstanced(const uint64_t *a)
+{
+    return es_draw(0, (uint32_t)a[0], (int32_t)a[1], (int32_t)a[2], 0, 0, 0, (int32_t)a[3]);
+}
+
+uint32_t gle_glDrawArraysInstancedEXT(const uint64_t *a)
+{
+    return gle_glDrawArraysInstanced(a);
+}
+
+/* mode, count, type, indices, instances */
+uint32_t gle_glDrawElementsInstanced(const uint64_t *a)
+{
+    return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], 0, (int32_t)a[4]);
+}
+
+uint32_t gle_glDrawElementsInstancedEXT(const uint64_t *a)
+{
+    return gle_glDrawElementsInstanced(a);
+}
+
+/* mode, count, type, indices, instances, basevertex */
+uint32_t gle_glDrawElementsInstancedBaseVertexOES(const uint64_t *a)
+{
+    return es_draw(1, (uint32_t)a[0], 0, (int32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], (int32_t)a[5], (int32_t)a[4]);
+}
+
+uint32_t gle_glDrawElementsInstancedBaseVertexEXT(const uint64_t *a)
+{
+    return gle_glDrawElementsInstancedBaseVertexOES(a);
+}
+
+/* mode, firsts, counts, draws */
+uint32_t gle_glMultiDrawArraysEXT(const uint64_t *a)
+{
+    uint32_t firsts = (uint32_t)a[1], counts = (uint32_t)a[2];
+
+    if (!current || !firsts || !counts)
+        return 0;
+    for (int32_t i = 0; i < (int32_t)a[3]; ++i)
+        es_draw(0, (uint32_t)a[0], (int32_t)gl_be32(firsts + 4u * (uint32_t)i),
+                (int32_t)gl_be32(counts + 4u * (uint32_t)i), 0, 0, 0, 1);
+    return 0;
+}
+
+/* mode, counts, type, indices (an array of them), draws[, basevertices] */
+static uint32_t multi_elements(const uint64_t *a, uint32_t basevertices)
+{
+    uint32_t counts = (uint32_t)a[1], indices = (uint32_t)a[3];
+
+    if (!current || !counts || !indices)
+        return 0;
+    for (int32_t i = 0; i < (int32_t)a[4]; ++i)
+        es_draw(1, (uint32_t)a[0], 0, (int32_t)gl_be32(counts + 4u * (uint32_t)i), (uint32_t)a[2],
+                gl_be32(indices + 4u * (uint32_t)i),
+                basevertices ? (int32_t)gl_be32(basevertices + 4u * (uint32_t)i) : 0, 1);
+    return 0;
+}
+
+uint32_t gle_glMultiDrawElementsEXT(const uint64_t *a)
+{
+    return multi_elements(a, 0);
+}
+
+uint32_t gle_glMultiDrawElementsBaseVertexEXT(const uint64_t *a)
+{
+    return multi_elements(a, (uint32_t)a[5]);
+}
+
+/* Private entries of the libraries' 68k code, past the dispatch table's */
+#define ES_PRIVATE_GET_BUFFER 0x8000    /* context, target, offset, size, address: what a buffer holds */
+
+static uint32_t es_private(uint32_t number, uint32_t args)
+{
+    if (number == ES_PRIVATE_GET_BUFFER) {
+        uint32_t size = gl_be32(args + 12), address = gl_be32(args + 16);
+        uint8_t *p = glc_begin(GLF_xGetBufferData, 12 + glc_out_size(), 1);
+
+        if (!p || !address)
+            return 0;
+        glc_put32(&p, gl_be32(args + 4));
+        glc_put32(&p, gl_be32(args + 8));
+        glc_put32(&p, size);
+        /* by address: the renderer writes the bytes as the buffer has them */
+        glc_put32(&p, (size & R3D_GL_BYTES) | R3D_GL_BY_ADDRESS);
+        glc_put32(&p, 1);
+        glc_put32(&p, address);
+        return glc_end(1) ? 0 : glc_result();
+    }
+    return 0;
+}
+
+/* The context of an ogles2/ogles3 call (its first longword is the number
+ * gln_control gave it), made current if another one is; 0 if there is none */
+int es_context(uint32_t context)
+{
+    uint32_t id;
+
+    if (!context)
+        return 0;
+    id = gl_be32(context);
+    if (id < 1 || id > CONTEXTS || !contexts[id].used)
+        return 0;
+    if (id != current_id) {
+        struct r3d_gl_current k = {id, 0, 0, 0};    /* the size it has */
+        uint8_t *h = w3dn_ring_reserve(R3D_GL_CURRENT, 8 + sizeof(k));
+
+        if (!h)
+            return 0;
+        memcpy(h + 8, &k, sizeof(k));
+        w3dn_ring_commit(h);
+        current_id = id;
+        current = &contexts[id];
+    }
+    return 1;
+}
+
 /* gln_control's operations; args: the address of longwords (big-endian) */
 #define GLN_NEW 1       /* api, R3D_GL_* flags, share -> id, 0 if none is left */
 #define GLN_FREE 2      /* id */
@@ -1051,6 +1746,10 @@ ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
         for (int i = 0; i < A_KINDS; ++i)
             contexts[id].arrays[i] = (struct client_array){0, 4, 0, GL_FLOAT, 0};
         contexts[id].client_unit = 0;
+        contexts[id].array_buffer = contexts[id].pack_buffer = contexts[id].unpack_buffer = 0;
+        vaos_free(id);
+        vao_reset(&contexts[id].vao0, id, 0);
+        contexts[id].vao = &contexts[id].vao0;
         return id;
     }
     case GLN_FREE: {
@@ -1062,6 +1761,7 @@ ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
             return 0;
         k.id = id;
         k.destroy = 1;
+        vaos_free(id);
         h = w3dn_ring_reserve(R3D_GL_CONTEXT, 8 + sizeof(k));
         if (h) {
             memcpy(h + 8, &k, sizeof(k));
@@ -1153,6 +1853,14 @@ ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
     default:
         return 0;
     }
+}
+
+/* ogles2/ogles3.library's GL entries: (place in the dispatch table, address of the arguments) */
+ELFFUN uint32_t gln_es(uint32_t number, uint32_t args)
+{
+    if (number >= ES_PRIVATE_GET_BUFFER)
+        return es_context(gl_be32(args)) ? es_private(number, args) : 0;
+    return es_dispatch(number, args);
 }
 
 /* agl.library's GL entries: (number of the entry, address of the frame) */

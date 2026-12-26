@@ -68,6 +68,7 @@ enum w3dn_draw_kind {
     X(w3dn_flush)            /* (native, wait) -> W3D result */ \
     X(w3dn_idle)             /* () -> 1 when the renderer has done everything submitted */ \
     X(gln_control)           /* the GL client (amiga/gl): include/amithlon_gl_lib.h */ \
-    X(gln_agl)
+    X(gln_agl) \
+    X(gln_es)
 
 #endif

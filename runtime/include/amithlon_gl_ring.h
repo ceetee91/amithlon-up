@@ -68,6 +68,9 @@ struct r3d_gl_call {
 
 #define R3D_GL_BY_ADDRESS 0x80000000u   /* in r3d_gl_array.bytes */
 #define R3D_GL_NULL 0x40000000u         /* in r3d_gl_array.bytes: a null pointer, nothing follows */
+/* both: OpenGL ES with a pixel buffer bound, the pointer of an image call is
+ * an offset into it (4 bytes follow: the offset) */
+#define R3D_GL_OFFSET (R3D_GL_BY_ADDRESS | R3D_GL_NULL)
 #define R3D_GL_BYTES 0x3fffffffu
 
 /* unit: the size of the values, for the byte order (1, 2, 4, 8). 0: raw

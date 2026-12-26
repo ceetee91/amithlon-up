@@ -9,6 +9,15 @@
 
 static uint32_t get_count(uint32_t pname)
 {
+    /* lists as long as another answer says */
+    if (pname == 0x86A3)    /* GL_COMPRESSED_TEXTURE_FORMATS */
+        return (uint32_t)gl_get_integer(0x86A2);
+    if (pname == 0x8DF8)    /* GL_SHADER_BINARY_FORMATS */
+        return (uint32_t)gl_get_integer(0x8DF9);
+    if (pname == 0x87FF)    /* GL_PROGRAM_BINARY_FORMATS */
+        return (uint32_t)gl_get_integer(0x87FE);
+    if (pname == 0x92BE)    /* GL_PRIMITIVE_BOUNDING_BOX */
+        return 8;
     switch (pname) {
     case 0x0BA6:    /* GL_MODELVIEW_MATRIX */
     case 0x0BA7:    /* GL_PROJECTION_MATRIX */
@@ -305,4 +314,65 @@ uint32_t cs_glGetColorTableEXT(const uint64_t *a)
     int32_t w = gl_query2(GLF_glGetColorTableParameterivEXT, (uint32_t)a[0], 0x80D9);  /* GL_COLOR_TABLE_WIDTH */
 
     return gl_image_bytes(gl_pack(), w, 1, 1, (uint32_t)a[1], (uint32_t)a[2]);
+}
+
+/* ---- OpenGL ES ---- */
+
+/* one value, but for the four of GL_BLEND_COLOR-like answers none of these have */
+uint32_t cs_glGetBufferParameteriv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetFramebufferAttachmentParameteriv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetRenderbufferParameteriv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetShaderiv(const uint64_t *a) { (void)a; return 1; }
+/* GL_COMPUTE_WORK_GROUP_SIZE (ES 3.1) has three */
+uint32_t cs_glGetProgramiv(const uint64_t *a) { return (uint32_t)a[1] == 0x8267 ? 3 : 1; }
+/* a uniform's value: its size is the uniform's type, which the location does
+ * not tell; four values (a vec4) are written back */
+uint32_t cs_glGetUniformfv(const uint64_t *a) { (void)a; return 4; }
+uint32_t cs_glGetUniformiv(const uint64_t *a) { (void)a; return 4; }
+
+/* ---- OpenGL ES 3 ---- */
+
+uint32_t cs_glGetInteger64v(const uint64_t *a) { return get_count((uint32_t)a[0]); }
+/* indexed values: one, but for a draw buffer's colour mask */
+uint32_t cs_glGetIntegeri_v(const uint64_t *a) { return (uint32_t)a[0] == 0x0C23 ? 4 : 1; }
+uint32_t cs_glGetInteger64i_v(const uint64_t *a) { return (uint32_t)a[0] == 0x0C23 ? 4 : 1; }
+uint32_t cs_glGetBooleani_v(const uint64_t *a) { return (uint32_t)a[0] == 0x0C23 ? 4 : 1; }
+uint32_t cs_glGetBufferParameteri64v(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetUniformuiv(const uint64_t *a) { (void)a; return 4; }
+uint32_t cs_glSamplerParameteriv(const uint64_t *a) { return four_if((uint32_t)a[1], 0x1004, 0); }
+uint32_t cs_glSamplerParameterfv(const uint64_t *a) { return four_if((uint32_t)a[1], 0x1004, 0); }
+uint32_t cs_glGetSamplerParameteriv(const uint64_t *a) { return four_if((uint32_t)a[1], 0x1004, 0); }
+uint32_t cs_glGetSamplerParameterfv(const uint64_t *a) { return four_if((uint32_t)a[1], 0x1004, 0); }
+uint32_t cs_glGetQueryiv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetQueryivEXT(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetQueryObjectuiv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetQueryObjectuivEXT(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetFramebufferParameteriv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetProgramInterfaceiv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetProgramPipelineiv(const uint64_t *a) { (void)a; return 1; }
+uint32_t cs_glGetMultisamplefv(const uint64_t *a) { (void)a; return 2; }
+/* program, uniform count, indices, pname, params: a value a uniform */
+uint32_t cs_glGetActiveUniformsiv(const uint64_t *a) { return (uint32_t)a[1]; }
+/* program, block, pname, params: the indices of the block's uniforms are as
+ * many as GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS says */
+uint32_t cs_glGetActiveUniformBlockiv(const uint64_t *a)
+{
+    if ((uint32_t)a[2] == 0x8A43) {     /* GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES */
+        int32_t n = gl_query3(GLF_glGetActiveUniformBlockiv, (uint32_t)a[0], (uint32_t)a[1], 0x8A42);
+
+        return n > 0 ? (uint32_t)n : 0;
+    }
+    return 1;
+}
+/* buffer, draw buffer, value: four for a colour buffer */
+uint32_t cs_glClearBufferiv(const uint64_t *a) { return (uint32_t)a[0] == 0x1800 ? 4 : 1; }
+uint32_t cs_glClearBufferuiv(const uint64_t *a) { return (uint32_t)a[0] == 0x1800 ? 4 : 1; }
+uint32_t cs_glClearBufferfv(const uint64_t *a) { return (uint32_t)a[0] == 0x1800 ? 4 : 1; }
+uint32_t cs_glTexImage3DOES(const uint64_t *a) { return cs_glTexImage3D(a); }
+uint32_t cs_glTexSubImage3DOES(const uint64_t *a) { return cs_glTexSubImage3D(a); }
+/* the renderer's own (glstream.c); programs reach them through the hand-written draws */
+uint32_t cs_glDrawElementsBaseVertex(const uint64_t *a) { return (uint32_t)a[1] * gl_type_bytes((uint32_t)a[2]); }
+uint32_t cs_glDrawElementsInstancedBaseVertex(const uint64_t *a)
+{
+    return (uint32_t)a[1] * gl_type_bytes((uint32_t)a[2]);
 }
