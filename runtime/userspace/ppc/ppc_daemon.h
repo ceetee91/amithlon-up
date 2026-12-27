@@ -85,6 +85,11 @@ struct task {
     int independent;            /* made by CreateTaskPPC */
     struct allocation *memory;  /* AllocVecPPC's */
     uint64_t last_used;
+    /* the last time its code crashed: the CPU then, the PowerUp exception
+     * (EXCEPTION_*) and the address that faulted; for ppc.library's
+     * exception hooks (exception_message) */
+    struct ppc_cpu *crashed;
+    uint32_t crash_type, crash_address;
 };
 
 /* The big lock: all daemon state; never held while PPC code runs. */
@@ -98,6 +103,9 @@ struct task *task_of_taskppc(uint32_t taskppc);
 struct task *task_by_name(const char *name);
 struct task *task_by_id(uint32_t id);
 struct task *first_task(void);
+/* The crash of the task that mirrors the 68k task "mirror" as a PowerUp
+ * ExceptionMsg (version 1) at "buffer"; 1 if there was one. With the lock. */
+int exception_message(uint32_t mirror, uint32_t buffer);
 
 /* The 68k: a call through the task's own call block, or the library's
  * process. Returns the call's result. With the lock not held. */

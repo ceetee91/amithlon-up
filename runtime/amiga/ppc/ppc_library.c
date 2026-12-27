@@ -16,8 +16,10 @@
  * with PPCTASKTAG_WAITFINISH, a new process otherwise. Its 68k calls
  * (PPCCallOS, PPCCallM68k, dos) run in that task.
  *
- * Not here yet: the 68k side of PowerUp's message ports (the PPC side has
- * them), the ELF LoadSeg patch, exception and task hooks.
+ * The first OpenLibrary patches dos.library's LoadSeg and NewLoadSeg: an
+ * ELF file they cannot load becomes a small segment that runs it as a
+ * PowerUp program, so it starts by name from the Shell and from
+ * Workbench, as with phase5's ppc.library. The library then stays.
  *
  * Built with bebbo's m68k-amigaos-gcc, without startup code.
  */
@@ -30,6 +32,7 @@
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/dostags.h>
+#include <workbench/startup.h>
 #include <utility/tagitem.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -136,6 +139,9 @@ static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e,
 #define PPCINFOTAG_CPUCOUNT 0x8001f002ul
 #define PPCINFOTAG_CPUCLOCK 0x8001f003ul
 #define PPCINFOTAG_CPUREV 0x8001f004ul
+#define PPCINFOTAG_EXCEPTIONHOOK 0x8001f005ul
+#define PPCINFOTAG_TASKHOOK 0x8001f006ul
+#define PPCINFOTAG_REMTASKHOOK 0x8001f007ul
 #define PPCINFOTAG_CPUPLL 0x8001f008ul
 #define PPCINFOTAG_CPUBUSCLOCK 0x8001f009ul
 
@@ -146,6 +152,8 @@ static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e,
 #define PPCTASKTAG_ERROR (PPCTASKTAG_DUMMY + 0x0c)
 #define PPCTASKTAG_STACKSIZE (PPCTASKTAG_DUMMY + 0x0d)
 #define PPCTASKTAG_PRIORITY (PPCTASKTAG_DUMMY + 0x0e)
+#define PPCTASKTAG_INPUTHANDLE (PPCTASKTAG_DUMMY + 0x0f)
+#define PPCTASKTAG_OUTPUTHANDLE (PPCTASKTAG_DUMMY + 0x10)
 #define PPCTASKTAG_WAITFINISH (PPCTASKTAG_DUMMY + 0x31)
 
 #define PPCTASKINFOTAG_NAME 0x80021001ul
@@ -154,6 +162,14 @@ static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e,
 #define PPCTASKINFOTAG_STATE 0x80021005ul
 #define PPCTASKINFOTAG_TASK 0x80021006ul
 #define PPCTASKINFOTAG_ELFOBJECT 0x80021010ul
+#define PPCTASKINFOTAG_EXCEPTIONHOOK 0x80021011ul
+#define PPCTASKTAG_EXCEPTIONHOOK 0x80020013ul
+
+/* struct TaskHookMsg_*: {MethodID, Version[, ElfObject], Tags} */
+#define PPCTASKHOOKMETHOD_CREATE 0
+#define PPCTASKHOOKMETHOD_DELETE 1
+#define PPCTASKHOOKMETHOD_GET 2
+#define PPCTASKHOOKMETHOD_SET 3
 
 #define PPCELFLOADTAG_ELFNAME 0x80023300ul
 #define PPCELFLOADTAG_ELFADDRESS 0x80023301ul
@@ -713,8 +729,11 @@ static void PPCUnLoadObject(struct ElfObject *o R(a0))
 /* The object's entry with r3-r10 and f1-f8; f1 back in *f. */
 /* Runs code of an object on the PPC: at its entry, or (a thread, from the PPC's
  * PPCCreateTask with a pc) at "pc" with the small data base "sda". */
+struct powerup_task;
+static void task_ended(struct powerup_task *t, BOOL crashed);
+
 static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, double *f, const ULONG *startup,
-                    BOOL msgport)
+                    BOOL msgport, struct powerup_task *task)
 {
     struct PPCArgs *args = AllocVec32(sizeof(*args), MEMF_PUBLIC | MEMF_CLEAR);
     ULONG result, i;
@@ -737,10 +756,13 @@ static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, d
     }
     for (i = 0; i < 8; ++i)
         args->PP_FRegs[i] = farg ? farg[i] : 0;
-    if (RunPPC(args) != PPERR_SUCCESS)
+    if (RunPPC(args) != PPERR_SUCCESS) {
         result = 0;
-    else
+        task_ended(task, TRUE);
+    } else {
         result = args->PP_Regs[0];
+        task_ended(task, FALSE);
+    }
     if (f)
         *f = args->PP_FRegs[0];
     FreeVec32(args);
@@ -749,7 +771,7 @@ static ULONG run_at(ULONG pc, ULONG sda, const ULONG *arg, const double *farg, d
 
 static ULONG run(struct ElfObject *o, const ULONG *arg, const double *farg, double *f, const ULONG *startup)
 {
-    return o ? run_at(o->entry, o->sda_base, arg, farg, f, startup, FALSE) : 0;
+    return o ? run_at(o->entry, o->sda_base, arg, farg, f, startup, FALSE, 0) : 0;
 }
 
 static ULONG PPCRunObject(struct ElfObject *o R(a0), APTR message R(a1))
@@ -806,6 +828,7 @@ struct powerup_task {
     LONG priority;
     ULONG stack_size;
     ULONG pc, sda;              /* where it starts: the object's entry, or a thread's */
+    struct PPCHook *exception_hook;     /* PPCTASKTAG_EXCEPTIONHOOK */
 };
 
 /* From amithlon-ppc, in a2 of PPCCreateTask, when the PPC's PPCCreateTask has a
@@ -824,7 +847,7 @@ static void task_main(void)
 
     t = starting;
     Signal(t->parent, 1ul << t->started_signal);
-    t->result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport);
+    t->result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport, t);
     /* PowerUp: the startup message goes back to its reply port when the task ends;
      * that is how its creator learns of the end (ppclibemu's threadtest, msgtest) */
     if (t->startup[0])
@@ -834,6 +857,8 @@ static void task_main(void)
     t->process = 0;
     Permit();
 }
+
+static void task_hooks_call(struct powerup_task *t, ULONG method, struct TagItem *tags);
 
 static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
                           const struct thread_start *thread R(a2))
@@ -871,8 +896,10 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
     for (i = 0; i < 4; ++i)
         t->startup[i] = tag_data(0x80020015ul + i, 0, tags);   /* PPCTASKTAG_STARTUP_MSG... */
     t->msgport = tag_data(0x80020014ul, 0, tags) != 0;         /* PPCTASKTAG_MSGPORT */
+    t->exception_hook = (struct PPCHook *)tag_data(PPCTASKTAG_EXCEPTIONHOOK, 0, tags);
     if (error)
         *error = ERROR_OK;
+    task_hooks_call(t, PPCTASKHOOKMETHOD_CREATE, tags);
 
     if (tag_present(PPCTASKTAG_WAITFINISH, tags) && tag_data(PPCTASKTAG_WAITFINISH, 0, tags)) {
         ULONG result;
@@ -881,7 +908,7 @@ static APTR PPCCreateTask(struct ElfObject *o R(a0), struct TagItem *tags R(a1),
         ObtainSemaphore(&lock);
         AddTail((struct List *)&tasks, (struct Node *)t);
         ReleaseSemaphore(&lock);
-        result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport);
+        result = run_at(t->pc, t->sda, t->arg, 0, 0, t->startup[0] || t->startup[1] ? t->startup : 0, t->msgport, t);
         ObtainSemaphore(&lock);
         Remove((struct Node *)t);
         ReleaseSemaphore(&lock);
@@ -1003,6 +1030,7 @@ static ULONG PPCGetTaskAttrs(APTR task R(a0), struct TagItem *tags R(a1))
         case PPCTASKINFOTAG_STATE: result = t->done ? 0 : 1; break;
         case PPCTASKINFOTAG_TASK: result = (ULONG)t; break;
         case PPCTASKINFOTAG_ELFOBJECT: result = (ULONG)t->object; break;
+        case PPCTASKINFOTAG_EXCEPTIONHOOK: result = (ULONG)t->exception_hook; break;
         }
     }
     ReleaseSemaphore(&lock);
@@ -1011,7 +1039,21 @@ static ULONG PPCGetTaskAttrs(APTR task R(a0), struct TagItem *tags R(a1))
 
 static ULONG PPCSetTaskAttrs(APTR task R(a0), struct TagItem *tags R(a1))
 {
-    return 0;
+    struct powerup_task *t;
+    struct TagItem *list = tags, *tag;
+    ULONG result = 0;
+
+    ObtainSemaphore(&lock);
+    t = known_task(task);
+    while (t && (tag = next_tag(&list)))
+        if (tag->ti_Tag == PPCTASKINFOTAG_EXCEPTIONHOOK) {
+            t->exception_hook = (struct PPCHook *)tag->ti_Data;
+            result = 1;
+        }
+    ReleaseSemaphore(&lock);
+    if (t)
+        task_hooks_call(t, PPCTASKHOOKMETHOD_SET, tags);
+    return result;
 }
 
 static ULONG info(ULONG tag)
@@ -1034,9 +1076,58 @@ static ULONG PPCGetAttrs(struct TagItem *tags R(a0))
     return tag ? info(tag->ti_Tag) : 0;
 }
 
+/* The global hooks of PPCSetAttrs: exception hooks (of every task) and
+ * task hooks (told of every task made and ended) */
+#define HOOKS 8
+static struct PPCHook *exception_hooks[HOOKS], *task_hooks[HOOKS];
+
+static ULONG hook_add(struct PPCHook **list, struct PPCHook *h)
+{
+    ULONG free_one = HOOKS;
+
+    for (ULONG i = 0; i < HOOKS; ++i) {
+        if (list[i] == h)
+            return 1;
+        if (!list[i] && free_one == HOOKS)
+            free_one = i;
+    }
+    if (!h || free_one == HOOKS)
+        return 0;
+    list[free_one] = h;
+    return 1;
+}
+
 static ULONG PPCSetAttrs(struct TagItem *tags R(a0))
 {
-    return 0;
+    struct TagItem *tag;
+    ULONG result = 0;
+
+    ObtainSemaphore(&lock);
+    while ((tag = next_tag(&tags))) {
+        struct PPCHook *h = (struct PPCHook *)tag->ti_Data;
+
+        switch (tag->ti_Tag) {
+        case PPCINFOTAG_EXCEPTIONHOOK:
+            /* the same hook again removes it */
+            result = 0;
+            for (ULONG i = 0; i < HOOKS; ++i)
+                if (exception_hooks[i] == h)
+                    exception_hooks[i] = 0, result = 1;
+            if (!result)
+                result = hook_add(exception_hooks, h);
+            break;
+        case PPCINFOTAG_TASKHOOK:
+            result = hook_add(task_hooks, h);
+            break;
+        case PPCINFOTAG_REMTASKHOOK:
+            for (ULONG i = 0; i < HOOKS; ++i)
+                if (task_hooks[i] == h)
+                    task_hooks[i] = 0, result = 1;
+            break;
+        }
+    }
+    ReleaseSemaphore(&lock);
+    return result;
 }
 
 /* --- memory ----------------------------------------------------------------------------- */
@@ -1126,6 +1217,62 @@ static ULONG call_hook(struct PPCHook *h, APTR object, APTR message)
                    : "r"(a2), "r"(entry)
                    : "d1", "cc", "memory");
     return result;
+}
+
+static void task_hooks_call(struct powerup_task *t, ULONG method, struct TagItem *tags)
+{
+    struct PPCHook *list[HOOKS];
+    ULONG message[4];
+
+    ObtainSemaphore(&lock);
+    for (ULONG i = 0; i < HOOKS; ++i)
+        list[i] = task_hooks[i];
+    ReleaseSemaphore(&lock);
+    message[0] = method;
+    message[1] = 0;
+    if (method == PPCTASKHOOKMETHOD_CREATE)
+        message[2] = (ULONG)t->object, message[3] = (ULONG)tags;
+    else
+        message[2] = (ULONG)tags, message[3] = 0;
+    for (ULONG i = 0; i < HOOKS; ++i)
+        if (list[i])
+            call_hook(list[i], t, message);
+}
+
+/* The end of a task's PPC code (t 0: PPCRunObject and the like, no
+ * TaskObject): a crash goes as an ExceptionMsg with its registers
+ * (EXCEPTION_DACCESS, _PROGRAM ...) to the task's exception hook and the
+ * global ones, a normal end as EXCEPTION_FINISHTASK; then the task hooks
+ * hear of its deletion. A hook's EXCRETURN_ is not needed: the code
+ * cannot go on here after a crash. */
+#define EXCEPTION_FINISHTASK 0x80000001ul
+static void task_ended(struct powerup_task *t, BOOL crashed)
+{
+    struct PPCHook *list[HOOKS + 1];
+    ULONG *message = 0, n = 0;
+
+    ObtainSemaphore(&lock);
+    if (t && t->exception_hook)
+        list[n++] = t->exception_hook;
+    for (ULONG i = 0; i < HOOKS; ++i)
+        if (exception_hooks[i] && exception_hooks[i] != (t ? t->exception_hook : 0))
+            list[n++] = exception_hooks[i];
+    ReleaseSemaphore(&lock);
+    if (n || crashed)
+        message = AllocVec(AMITHLON_EXCEPTION_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
+    if (message) {
+        /* the registers come from amithlon-ppc, which forgets them then:
+         * asked for even without a hook */
+        if (!crashed || !kernel(AMITHLON_KERNEL_EXCEPTION, (ULONG)message, 0, 0, 0, 0, 0)) {
+            message[0] = 1;             /* Version */
+            message[1] = crashed ? 7 : EXCEPTION_FINISHTASK;
+        }
+        for (ULONG i = 0; i < n; ++i)
+            call_hook(list[i], t, message);
+        FreeVec(message);
+    }
+    if (t)
+        task_hooks_call(t, PPCTASKHOOKMETHOD_DELETE, 0);
 }
 
 /* A symbol's description, as ppclibemu gives it (section and file
@@ -1250,6 +1397,267 @@ static APTR PPCGetLibSymbol(struct ElfObject *o R(a0), const char *symbol R(a1))
 
 /* --- the library ------------------------------------------------------------------------- */
 
+/* --- the ELF LoadSeg patch ---------------------------------------------------------------- */
+
+/* dos.library's LoadSeg (-150) and NewLoadSeg (-768) are patched by the
+ * first OpenLibrary. When the original cannot load a file and the file is
+ * ELF, the result is a segment of one hunk, made as LoadSeg makes them
+ * (its size at -4, so that UnLoadSeg frees it), with this code and the
+ * file's full name after it:
+ *
+ *     lea     name(pc),a1
+ *     movea.l #ppc.library,a6
+ *     jmp     elf_command
+ *
+ * The library is not expunged while it is patched, so the addresses stay. */
+#define LVO_LOADSEG (-150)
+#define LVO_NEWLOADSEG (-768)
+static APTR old_loadseg, old_newloadseg;
+static int patched;
+
+static ULONG text_length(const char *t)
+{
+    ULONG n = 0;
+
+    while (t[n])
+        ++n;
+    return n;
+}
+
+static BPTR call_loadseg(APTR function, ULONG d1_value, ULONG d2_value)
+{
+    register BPTR d0 __asm("d0");
+    register ULONG d1 __asm("d1") = d1_value;
+    register ULONG d2 __asm("d2") = d2_value;
+    register APTR a0 __asm("a0") = function;
+    register struct DosLibrary *a6 __asm("a6") = DOSBase;
+
+    __asm volatile("jsr (%%a0)" : "=r"(d0), "+r"(d1), "+r"(a0) : "r"(d2), "r"(a6) : "a1", "cc", "memory");
+    return d0;
+}
+
+static int is_elf(BPTR fh)
+{
+    UBYTE magic[4];
+
+    return Read(fh, magic, 4) == 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
+}
+
+static int elf_named(const char *name)
+{
+    BPTR fh = Open((STRPTR)name, MODE_OLDFILE);
+    int elf;
+
+    if (!fh)
+        return 0;
+    elf = is_elf(fh);
+    Close(fh);
+    return elf;
+}
+
+static ULONG elf_command(const UBYTE *arguments R(a0), ULONG length R(d0), const char *path R(a1));
+
+static BPTR elf_segment(const char *path)
+{
+    ULONG n = text_length(path) + 1, size = (8 + 16 + n + 3) & ~3u;
+    ULONG *m = AllocMem(size, MEMF_PUBLIC | MEMF_CLEAR);
+    UWORD *code;
+
+    if (!m)
+        return 0;
+    m[0] = size;
+    m[1] = 0;                           /* no next hunk */
+    code = (UWORD *)(m + 2);
+    code[0] = 0x43fa;                   /* lea d16(pc),a1: from code + 2 to code + 16 */
+    code[1] = 14;
+    code[2] = 0x2c7c;                   /* movea.l #imm,a6 */
+    code[3] = (UWORD)((ULONG)base >> 16);
+    code[4] = (UWORD)(ULONG)base;
+    code[5] = 0x4ef9;                   /* jmp abs.l */
+    code[6] = (UWORD)((ULONG)elf_command >> 16);
+    code[7] = (UWORD)(ULONG)elf_command;
+    for (ULONG i = 0; i < n; ++i)
+        ((char *)(code + 8))[i] = path[i];
+    CacheClearU();
+    return MKBADDR(m + 1);
+}
+
+/* The segment for an ELF file, under its full name if it has one */
+static BPTR elf_segment_named(const char *name)
+{
+    char *full = AllocVec(512, MEMF_PUBLIC);
+    BPTR lock = Lock((STRPTR)name, SHARED_LOCK), segment;
+
+    if (full && lock && NameFromLock(lock, (STRPTR)full, 512))
+        name = full;
+    segment = elf_segment(name);
+    if (lock)
+        UnLock(lock);
+    FreeVec(full);
+    return segment;
+}
+
+static BPTR new_loadseg(STRPTR name R(d1))
+{
+    BPTR segment = call_loadseg(old_loadseg, (ULONG)name, 0);
+
+    if (!segment && name && elf_named((const char *)name) && (segment = elf_segment_named((const char *)name)))
+        SetIoErr(0);
+    return segment;
+}
+
+static BPTR new_newloadseg(STRPTR name R(d1), struct TagItem *tags R(d2))
+{
+    BPTR segment = call_loadseg(old_newloadseg, (ULONG)name, (ULONG)tags);
+
+    if (!segment && name && elf_named((const char *)name) && (segment = elf_segment_named((const char *)name)))
+        SetIoErr(0);
+    return segment;
+}
+
+static void patch_loadseg(void)
+{
+    if (patched || !DOSBase)
+        return;
+    Forbid();
+    old_loadseg = SetFunction(&DOSBase->dl_lib, LVO_LOADSEG, (APTR)new_loadseg);
+    old_newloadseg = SetFunction(&DOSBase->dl_lib, LVO_NEWLOADSEG, (APTR)new_newloadseg);
+    patched = 1;
+    Permit();
+}
+
+/* vbcc 0.6's PowerUp startup (1998) begins with "VBCC 0.6" and takes stdin,
+ * stdout and stderr from its startup data at +4, +8, +12; later ones take
+ * argc, argv and the handles (see elf_command). */
+static int old_vbcc(const char *path)
+{
+    UBYTE *buffer = AllocVec(4096, MEMF_PUBLIC);
+    BPTR file = buffer ? Open((STRPTR)path, MODE_OLDFILE) : 0;
+    LONG n = 0;
+    int found = 0;
+
+    if (file) {
+        n = Read(file, buffer, 4096);
+        Close(file);
+    }
+    for (LONG i = 0; i + 8 <= n && !found; ++i)
+        if (buffer[i] == 'V' && buffer[i + 1] == 'B' && buffer[i + 2] == 'C' && buffer[i + 3] == 'C' &&
+            buffer[i + 4] == ' ' && buffer[i + 5] == '0' && buffer[i + 6] == '.' && buffer[i + 7] >= '0' &&
+            buffer[i + 7] <= '6')
+            found = 1;
+    FreeVec(buffer);
+    return found;
+}
+
+/* The command line split as a C startup splits it: words, or "quoted" */
+static ULONG split_words(char *text, char **words, ULONG most)
+{
+    ULONG n = 0;
+
+    while (*text && n < most) {
+        while (*text == ' ' || *text == '\t')
+            ++text;
+        if (!*text)
+            break;
+        if (*text == '"') {
+            words[n++] = ++text;
+            while (*text && *text != '"')
+                ++text;
+        } else {
+            words[n++] = text;
+            while (*text && *text != ' ' && *text != '\t')
+                ++text;
+        }
+        if (*text)
+            *text++ = 0;
+    }
+    return n;
+}
+
+#define WORDS 64
+struct command_data {
+    char line[1024];                    /* program name and arguments, for ARG1 */
+    char copy[1024];                    /* split into argv */
+    char *argv[WORDS + 1];
+    ULONG startup[8];
+};
+
+/* An ELF program started by name, in the process that started it (the
+ * Shell's, or one of Workbench's), as runelf runs it: ARG1 is the command
+ * line with the program name first, and vbcc's startup gets argc, argv
+ * and the handles in a startup message. */
+static ULONG elf_command(const UBYTE *arguments R(a0), ULONG length R(d0), const char *path R(a1))
+{
+    struct Process *self = (struct Process *)FindTask(0);
+    struct WBStartup *wb = 0;
+    struct command_data *d;
+    struct ElfObject *o;
+    const char *program = (const char *)FilePart((STRPTR)path);
+    ULONG n = 0, argc, error = 0, result = RETURN_FAIL;
+
+    if (!self->pr_CLI) {
+        WaitPort(&self->pr_MsgPort);
+        wb = (struct WBStartup *)GetMsg(&self->pr_MsgPort);
+        arguments = 0, length = 0;
+    }
+    d = AllocVec(sizeof(*d), MEMF_PUBLIC | MEMF_CLEAR);
+    o = d ? add_object(load_named(path)) : 0;
+    if (!o) {
+        if (!wb && Output()) {
+            FPuts(Output(), (STRPTR)path);
+            FPuts(Output(), (STRPTR)": not a PowerUp ELF object that can be loaded\n");
+        }
+        goto done;
+    }
+    while (program[n] && n < sizeof(d->line) - 2)
+        d->line[n] = program[n], ++n;
+    if (arguments && length) {
+        d->line[n++] = ' ';
+        for (ULONG i = 0; i < length && n < sizeof(d->line) - 1; ++i)
+            d->line[n++] = (char)arguments[i];
+    }
+    while (n && (d->line[n - 1] == '\n' || d->line[n - 1] == ' '))
+        --n;
+    d->line[n] = 0;
+    for (ULONG i = 0; i <= n; ++i)
+        d->copy[i] = d->line[i];
+    argc = split_words(d->copy, d->argv, WORDS);
+    d->argv[argc] = 0;
+    d->startup[1] = argc;
+    d->startup[2] = (ULONG)d->argv;
+    d->startup[3] = (ULONG)d->line;
+    d->startup[4] = (ULONG)Input();
+    d->startup[5] = (ULONG)Output();
+    d->startup[6] = self->pr_CES ? (ULONG)self->pr_CES : (ULONG)Output();
+    if (old_vbcc(path)) {
+        d->startup[1] = d->startup[4];
+        d->startup[2] = d->startup[5];
+        d->startup[3] = d->startup[6];
+    }
+    {
+        struct TagItem tags[] = {
+            {PPCTASKTAG_NAME, (ULONG)program}, {PPCTASKTAG_ARG1, (ULONG)d->line},
+            {PPCTASKTAG_INPUTHANDLE, (ULONG)Input()}, {PPCTASKTAG_OUTPUTHANDLE, (ULONG)Output()},
+            {PPCTASKTAG_STACKSIZE, 20000}, {PPCTASKTAG_ERROR, (ULONG)&error},
+            {0x80020015ul, (ULONG)d->startup}, {0x80020016ul, (ULONG)d->startup},  /* STARTUP_MSG, _MSGDATA */
+            {0x80020017ul, sizeof(d->startup)}, /* STARTUP_MSGLENGTH */
+            {PPCTASKTAG_WAITFINISH, TRUE}, {TAG_DONE, 0},
+        };
+
+        result = (ULONG)PPCCreateTask(o, tags, 0);
+    }
+    PPCUnLoadObject(o);
+    if (error)
+        result = RETURN_FAIL;
+done:
+    FreeVec(d);
+    if (wb) {
+        Forbid();
+        ReplyMsg(&wb->sm_Message);
+    }
+    return result;
+}
+
 static ULONG LibNull(void)
 {
     return 0;
@@ -1264,6 +1672,7 @@ static struct Library *LibOpen(struct PPCLibBase *b R(a6))
         DOSBase = (struct DosLibrary *)OpenLibrary("dos.library", 37);
         /* amithlon-ppc finds us there, for PPCCreateTask and the loader on the PPC side */
         *(struct Library **)((UBYTE *)PowerPCBase + AMITHLON_PPC_BASE_PPCLIB) = &b->library;
+        patch_loadseg();
     }
     b->library.lib_OpenCnt++;
     b->library.lib_Flags &= ~LIBF_DELEXP;
@@ -1275,7 +1684,8 @@ static BPTR expunge(struct PPCLibBase *b)
     BPTR segments = b->segments;
 
     b->library.lib_Flags |= LIBF_DELEXP;
-    if (b->library.lib_OpenCnt || objects.mlh_TailPred != (struct MinNode *)&objects ||
+    /* dos.library's LoadSeg leads here now (patch_loadseg) */
+    if (patched || b->library.lib_OpenCnt || objects.mlh_TailPred != (struct MinNode *)&objects ||
         tasks.mlh_TailPred != (struct MinNode *)&tasks)
         return 0;
     Remove(&b->library.lib_Node);

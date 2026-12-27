@@ -10,6 +10,7 @@
 #include <exec/execbase.h>
 #include <dos/dos.h>
 #include <utility/tagitem.h>
+#include <utility/hooks.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <stdio.h>
@@ -70,6 +71,11 @@ static ULONG call(LONG lvo, ULONG d0, ULONG d1, APTR a0, APTR a1, APTR a2)
 #define PPCFindTask(n) (APTR) call(-102, 0, 0, (APTR)(n), 0, 0)
 #define PPCRunKernelObject(o, m) call(-114, 0, 0, (o), (m), 0)
 #define PPCGetAttrs(tags) call(-138, 0, 0, (tags), 0, 0)
+#define PPCSetAttrs(tags) call(-414, 0, 0, (tags), 0, 0)
+#define PPCINFOTAG_EXCEPTIONHOOK 0x8001f005ul
+#define PPCINFOTAG_TASKHOOK 0x8001f006ul
+#define PPCINFOTAG_REMTASKHOOK 0x8001f007ul
+#define PPCTASKTAG_EXCEPTIONHOOK 0x80020013ul
 #define PPCGetTaskAttrs(t, tags) call(-132, 0, 0, (t), (tags), 0)
 #define PPCGetLibSymbol(o, n) (APTR) call(-450, 0, 0, (o), (APTR)(n), 0)
 #define PPCLoadObjectTagList(tags) (APTR) call(-408, 0, 0, (tags), 0, 0)
@@ -140,6 +146,77 @@ static ULONG run_waiting(APTR o, ULONG what, ULONG x, ULONG y)
     if (error != 0)
         printf("powerup_test: PPCCreateTask: error %u\n", (unsigned int)error);
     return result;
+}
+
+/* The hooks: h_Entry gets a0 the hook, a2 the object, a1 the message; the
+ * stubs pass them on to C. */
+static ULONG exceptions, last_type, last_dar, last_srr0, last_version, creates, deletes, task_exceptions;
+static APTR last_object;
+
+ULONG exception_c(struct Hook *h, APTR object, ULONG *m)
+{
+    ++exceptions;
+    if (h->h_Data)
+        ++task_exceptions;
+    last_object = object;
+    last_version = m[0];
+    last_type = m[1];
+    last_dar = m[556 / 4];
+    last_srr0 = m[564 / 4];
+    return 0;
+}
+
+ULONG task_c(struct Hook *h, APTR object, ULONG *m)
+{
+    (void)h, (void)object;
+    if (m[0] == 0)
+        ++creates;
+    else if (m[0] == 1)
+        ++deletes;
+    return 0;
+}
+
+ULONG exception_entry(void);
+ULONG task_entry(void);
+__asm__("    .text\n    .even\n"
+        "_exception_entry:\n    move.l %a1,-(%sp)\n    move.l %a2,-(%sp)\n    move.l %a0,-(%sp)\n"
+        "    jsr _exception_c\n    lea 12(%sp),%sp\n    rts\n"
+        "_task_entry:\n    move.l %a1,-(%sp)\n    move.l %a2,-(%sp)\n    move.l %a0,-(%sp)\n"
+        "    jsr _task_c\n    lea 12(%sp),%sp\n    rts\n");
+
+static struct Hook exception_hook = {{0, 0}, (ULONG(*)())exception_entry, 0, 0};
+static struct Hook own_exception_hook = {{0, 0}, (ULONG(*)())exception_entry, 0, (APTR)1};
+static struct Hook task_hook = {{0, 0}, (ULONG(*)())task_entry, 0, 0};
+
+/* PowerUp's exception and task hooks; the object crashes for what 9 */
+static void hooks_test(APTR o)
+{
+    struct TagItem add[] = {{PPCINFOTAG_EXCEPTIONHOOK, (ULONG)&exception_hook}, {TAG_DONE, 0}};
+    struct TagItem add_task[] = {{PPCINFOTAG_TASKHOOK, (ULONG)&task_hook}, {TAG_DONE, 0}};
+    struct TagItem remove_task[] = {{PPCINFOTAG_REMTASKHOOK, (ULONG)&task_hook}, {TAG_DONE, 0}};
+    ULONG error = 99, result;
+
+    check(PPCSetAttrs(add) == 1 && PPCSetAttrs(add_task) == 1, "PPCSetAttrs: an exception hook and a task hook");
+    check(run_waiting(o, 0, 1, 0) != 0 && creates == 1 && deletes == 1,
+          "the task hook: PPCTASKHOOKMETHOD_CREATE, then _DELETE");
+    check(exceptions == 1 && last_type == 0x80000001ul && last_version == 1,
+          "the exception hook: EXCEPTION_FINISHTASK at the end of a task");
+    result = run_waiting(o, 9, 0xfffff000ul, 0);
+    check(result == 0 && exceptions == 2 && last_type == 3 && last_dar == 0xfffff000ul && last_srr0 != 0,
+          "a crash: EXCEPTION_DACCESS with DAR and SRR0");
+    {
+        struct TagItem tags[] = {
+            {PPCTASKTAG_ARG1, 9}, {PPCTASKTAG_ARG2, 0xfffff000ul}, {PPCTASKTAG_ERROR, (ULONG)&error},
+            {PPCTASKTAG_EXCEPTIONHOOK, (ULONG)&own_exception_hook}, {PPCTASKTAG_WAITFINISH, TRUE}, {TAG_DONE, 0},
+        };
+
+        PPCCreateTask(o, tags);
+        check(task_exceptions == 1 && exceptions == 4, "PPCTASKTAG_EXCEPTIONHOOK: the task's own hook, and the global one");
+    }
+    check(PPCSetAttrs(add) == 1 && PPCSetAttrs(remove_task) == 1, "the hooks removed");
+    run_waiting(o, 0, 1, 0);
+    check(exceptions == 4 && creates == 3 && deletes == 3, "and not called any more");
+    check(run_waiting(o, 0, 100, 0) > 300, "after the crashes the PPC still runs");
 }
 
 int main(int argc, char **argv)
@@ -285,6 +362,7 @@ int main(int argc, char **argv)
             PPCUnLoadObject(copy);
     }
 
+    hooks_test(o);
     PPCUnLoadObject(o);
     trace("powerup_test: the end");
     if (PowerPCBase)

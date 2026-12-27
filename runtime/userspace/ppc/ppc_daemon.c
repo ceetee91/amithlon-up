@@ -23,6 +23,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -467,6 +468,69 @@ void signal_68k(uint32_t task, uint32_t mask)
     kick_emulator();
 }
 
+/* For the watch: every process of the emulator's name, as the kernel sees
+ * it: its state, the signals pending and blocked, where it sleeps and the
+ * system call it is in. */
+static void emulator_state(void)
+{
+    char path[300], name[32], line[160], comm[32] = "";
+    FILE *f;
+    DIR *d;
+    struct dirent *e;
+
+    snprintf(path, sizeof(path), "/proc/%d/comm", (int)emulator);
+    if (!(f = fopen(path, "r")))
+        return;
+    if (!fgets(comm, sizeof(comm), f))
+        comm[0] = 0;
+    fclose(f);
+    if (!(d = opendir("/proc")))
+        return;
+    while ((e = readdir(d))) {
+        char state = '?', wchan[48] = "", call[48] = "", masks[4][24] = {"", "", "", ""};
+
+        if (e->d_name[0] < '0' || e->d_name[0] > '9')
+            continue;
+        snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
+        if (!(f = fopen(path, "r")))
+            continue;
+        if (!fgets(name, sizeof(name), f) || strcmp(name, comm)) {
+            fclose(f);
+            continue;
+        }
+        fclose(f);
+        snprintf(path, sizeof(path), "/proc/%s/status", e->d_name);
+        if ((f = fopen(path, "r"))) {
+            while (fgets(line, sizeof(line), f)) {
+                static const char *const keys[4] = {"SigPnd:", "ShdPnd:", "SigBlk:", "SigCgt:"};
+
+                if (!strncmp(line, "State:", 6))
+                    state = line[7];
+                for (int k = 0; k < 4; ++k)
+                    if (!strncmp(line, keys[k], strlen(keys[k])))
+                        sscanf(line + strlen(keys[k]), "%23s", masks[k]);
+            }
+            fclose(f);
+        }
+        snprintf(path, sizeof(path), "/proc/%s/wchan", e->d_name);
+        if ((f = fopen(path, "r"))) {
+            if (!fgets(wchan, sizeof(wchan), f))
+                wchan[0] = 0;
+            fclose(f);
+        }
+        snprintf(path, sizeof(path), "/proc/%s/syscall", e->d_name);
+        if ((f = fopen(path, "r"))) {
+            if (!fgets(call, sizeof(call), f))
+                call[0] = 0;
+            call[strcspn(call, "\n")] = 0;
+            fclose(f);
+        }
+        say("watch: emulator process %s: %c pending %s shared %s blocked %s caught %s, in %s, call %s\n",
+            e->d_name, state, masks[0], masks[1], masks[2], masks[3], wchan[0] ? wchan : "-", call);
+    }
+    closedir(d);
+}
+
 /* The emulator can miss a signal 63 that comes while it is running the
  * hook (it seems to clear its flag after the hook): an entry then waits in
  * the ring for the next signal, and a 68k task that waits for it hangs.
@@ -504,7 +568,17 @@ static void *ring_watch(void *unused)
                 uint32_t sysbase = rd32(__atomic_load_n(&control_address, __ATOMIC_ACQUIRE) +
                                         offsetof(struct amithlon_ppc_control, sysbase));
                 uint32_t n = rd32(sysbase + 0x1a4);     /* ExecBase TaskWait */
+                uint32_t me = rd32(sysbase + 0x114);    /* ThisTask */
 
+                /* IDNestCnt 0x126, TDNestCnt 0x127: >= 0 is Disable()d,
+                 * Forbid()den; then the ready tasks (TaskReady 0x196) */
+                say("watch: running %08x %s, IDNestCnt %d TDNestCnt %d\n", me,
+                    me && amiga_string(rd32(me + 10)) ? amiga_string(rd32(me + 10)) : "?",
+                    (int8_t)rd8(sysbase + 0x126), (int8_t)rd8(sysbase + 0x127));
+                for (uint32_t r = rd32(sysbase + 0x196), k = 0; r && rd32(r) && k < 64; r = rd32(r), ++k)
+                    say("watch: ready: %08x %-24s pri %d sp %08x pc? %08x\n", r,
+                        amiga_string(rd32(r + 10)) ? amiga_string(rd32(r + 10)) : "?", (int8_t)rd8(r + 9),
+                        rd32(r + 54), rd32(rd32(r + 54)));
                 for (int k = 0; n && rd32(n) && k < 64; n = rd32(n), ++k) {
                     uint32_t queued = 0;
 
@@ -531,6 +605,7 @@ static void *ring_watch(void *unused)
                 }
             }
             unlock();
+            emulator_state();
         }
         uint32_t area = __atomic_load_n(&control_address, __ATOMIC_ACQUIRE);
 
@@ -722,6 +797,54 @@ static void crash(struct task *t, enum ppc_stop why)
         say("r%-2d %08x %08x %08x %08x %08x %08x %08x %08x\n", i, c->gpr[i], c->gpr[i + 1], c->gpr[i + 2],
             c->gpr[i + 3], c->gpr[i + 4], c->gpr[i + 5], c->gpr[i + 6], c->gpr[i + 7]);
     say("lr %08x ctr %08x cr %08x xer %08x\n", c->lr, c->ctr, c->cr, c->xer);
+    /* for ppc.library's exception hooks (PowerUp's EXCEPTION_* numbers) */
+    lock();
+    if (!t->crashed)
+        t->crashed = malloc(sizeof(*t->crashed));
+    if (t->crashed) {
+        *t->crashed = *c;
+        t->crash_address = why == PPC_FAULT ? segv_address : 0;
+        t->crash_type = why == PPC_FAULT ? (segv_address == c->pc ? 4 : 3)     /* IACCESS, DACCESS */
+                        : why == PPC_SYSCALL ? 12 : 7;                          /* SYSTEMCALL, PROGRAM */
+    }
+    unlock();
+}
+
+int exception_message(uint32_t mirror, uint32_t buffer)
+{
+    struct task *t;
+    const struct ppc_cpu *c;
+
+    for (t = first_task(); t && !(t->mirror == mirror && t->crashed); t = t->next)
+        ;
+    if (!t || !buffer)
+        return 0;
+    c = t->crashed;
+    for (uint32_t i = 0; i < AMITHLON_EXCEPTION_BYTES; i += 4)
+        wr32(buffer + i, 0);
+    /* PowerUp's struct ExceptionMsg: the 68k compiler aligns its doubles to 2 */
+    wr32(buffer + 0, 1);                        /* Version */
+    wr32(buffer + 4, t->crash_type);            /* Type */
+    for (int i = 0; i < 32; ++i) {
+        wr32(buffer + 8 + 4 * i, c->gpr[i]);
+        wr32(buffer + 136 + 8 * i, (uint32_t)(c->fpr[i] >> 32));
+        wr32(buffer + 140 + 8 * i, (uint32_t)c->fpr[i]);
+    }
+    for (int i = 0; i < 16; ++i)
+        wr32(buffer + 392 + 4 * i, c->sr[i]);
+    wr32(buffer + 456, c->cr);
+    wr32(buffer + 464, c->fpscr);               /* FPSCR, a double: its low word */
+    wr32(buffer + 468, c->xer);
+    wr32(buffer + 472, c->lr);
+    wr32(buffer + 476, c->ctr);
+    wr32(buffer + 480, c->pvr);
+    wr32(buffer + 556, t->crash_address);       /* DAR */
+    wr32(buffer + 564, c->pc);                  /* SRR0 */
+    wr32(buffer + 568, c->msr);                 /* SRR1 */
+    wr32(buffer + 632, c->msr);                 /* MSR (version 1) */
+    free(t->crashed);
+    t->crashed = 0;
+    return 1;
 }
 
 /* Runs until the stop "want"; 0 then, -1 if the code crashed. */
@@ -922,6 +1045,7 @@ static void task_finish(struct task *t)
     }
     unlock();
     pthread_cond_destroy(&t->wake);
+    free(t->crashed);
     free(t);
 }
 

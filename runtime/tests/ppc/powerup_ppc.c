@@ -4,7 +4,8 @@
  * PowerUp toolchains do. Its data, bss and a common symbol make the loader
  * relocate (ADDR16_HA/LO, ADDR32, REL24 to the trampolines).
  *
- * _start(what, x, y, f) does test "what"; powerup_test.c checks the results. */
+ * _start(what, x, y, f) does test "what"; powerup_test.c checks the results
+ * (9 crashes on purpose). */
 
 struct Caos {
     long offset;                /* caos_Un: an LVO, or a 68k function */
@@ -123,6 +124,9 @@ unsigned long _start(unsigned long what, unsigned long x, unsigned long y, doubl
         PPCWait(SIGBREAKF_CTRL_D);
         PPCSignal((void *)x, SIGBREAKF_CTRL_F);
         return 0x60;
+    case 9:
+        /* a crash, for the exception hooks: a load from x, outside memory */
+        return *(volatile unsigned long *)x;
     case 7:
         common_thing = (int)x;
         return (unsigned long)common_thing + PPCGetAttr(PPCINFOTAG_CPU);

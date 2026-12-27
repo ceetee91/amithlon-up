@@ -106,6 +106,12 @@ struct amithlon_ppc_call {
 /* Functions of struct amithlon_ppc_kernel past PowerUp's own (include/amithlon_powerup.h):
  * powerpc.library's CreatePPCTask from the 68k, args[0] the tags of CreateTaskPPC */
 #define AMITHLON_KERNEL_CREATETASKPPC 0x1000u
+/* ppc.library's exception hooks: args[0] a buffer of
+ * AMITHLON_EXCEPTION_BYTES for PowerUp's ExceptionMsg (version 1) of the
+ * last crash of the PPC task the calling 68k task mirrors; result 1 if
+ * there was one (it is then forgotten), 0 if not */
+#define AMITHLON_KERNEL_EXCEPTION 0x1001u
+#define AMITHLON_EXCEPTION_BYTES 636u
 
 struct amithlon_ppc_kernel {
     amithlon_ppc_u32 function;

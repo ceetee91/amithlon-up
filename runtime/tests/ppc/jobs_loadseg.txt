@@ -1,0 +1,4 @@
+# PowerUp programs started by name, through ppc.library's LoadSeg patch
+# ("runelf" alone opens ppc.library, which installs it)
+lha_name    build/ppc/ppc.library:LIBS/ppc.library build/ppc/runelf build/aminet-test/lha build/aminet-test/small.lha : runelf ; lha v small.lha
+arc_name    build/ppc/ppc.library:LIBS/ppc.library build/ppc/runelf build/aminet-test/arc.elf build/aminet-test/words.txt : runelf ; SetEnv TMPDIR T: ; arc.elf a T:w.arc words.txt ; arc.elf l T:w.arc

@@ -1351,6 +1351,7 @@ void powerup_from_68k(uint32_t request)
 
     switch (function) {
     case AMITHLON_KERNEL_CREATETASKPPC: result = warpos_create_task(ARG(0), 0); break;
+    case AMITHLON_KERNEL_EXCEPTION: result = (uint32_t)exception_message(task, ARG(0)); break;
     case POWERUP_PPCCreatePort: result = pu_create_port(0, task, (int)ARG(1), ARG(0)); break;
     case POWERUP_PPCDeletePort: result = pu_delete_port(ARG(0)); break;
     case POWERUP_PPCObtainPort: result = pu_obtain_port(ARG(0)); break;

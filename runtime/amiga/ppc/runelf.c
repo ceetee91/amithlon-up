@@ -7,6 +7,8 @@
  * and returns the task's result.
  *
  *     runelf PROGRAM [ARGUMENTS...]
+ *     runelf                         ppc.library opened, so that PowerUp
+ *                                    programs then start by name
  */
 #include <exec/types.h>
 #include <dos/dos.h>
@@ -69,14 +71,17 @@ int main(int argc, char **argv)
     APTR object;
     ULONG error = 0, result;
 
-    if (argc < 2) {
-        printf("usage: runelf PROGRAM [ARGUMENTS...]\n");
-        return RETURN_WARN;
-    }
+    /* The first OpenLibrary of ppc.library patches LoadSeg: after that,
+     * PowerUp programs start by name too. "runelf" alone just does that,
+     * for S:User-Startup. */
     PPCLibBase = OpenLibrary("ppc.library", 46);
     if (!PPCLibBase) {
         printf("runelf: no ppc.library 46 (is amithlon-ppc running?)\n");
         return RETURN_FAIL;
+    }
+    if (argc < 2) {
+        CloseLibrary(PPCLibBase);
+        return RETURN_OK;
     }
     object = (APTR)call(-30, argv[1], 0);       /* PPCLoadObject */
     if (!object) {
