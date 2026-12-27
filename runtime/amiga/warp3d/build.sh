@@ -12,7 +12,13 @@ X86OBJCOPY=${X86_OBJCOPY:-i686-linux-gnu-objcopy}
 mkdir -p "$OUT"
 
 # The library: no startup code, functions in source order (start first).
-$M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
+# -fno-common, here and in amiga/gl and amiga/ppc: without it an uninitialised
+# global is a common symbol, which the linker puts at the end of the DATA
+# hunk, past its initialised bytes; LoadSeg clears a BSS hunk but not that
+# part of a data hunk, so the global starts with whatever was in memory.
+# AslBase did (2 or 0xffffffff): W3D_RequestMode then called asl.library
+# through it and the emulator died (WarpTest, Engine, Wipeout 2097's setup).
+$M68K -noixemul -nostartfiles -fno-common -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
       -o "$OUT/Warp3D.library" library.c -lgcc
 # No PIC, no stack protector, no CET notes: the emulator's loader of 2001
 # knows plain i386 relocations only.
@@ -32,4 +38,5 @@ fi
 $X86OBJCOPY --remove-section=.note.gnu.property --remove-section=.comment --remove-section=.note.GNU-stack \
      "$OUT/warp3d.elf"
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3d_test" ../../tests/warp3d/w3d_test.c -lm
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/reqmode_test" ../../tests/warp3d/reqmode_test.c
 echo "built $OUT/Warp3D.library $OUT/warp3d.elf $OUT/w3d_test"

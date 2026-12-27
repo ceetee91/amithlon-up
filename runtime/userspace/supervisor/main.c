@@ -243,6 +243,10 @@ static void map_line(const char *maps, long length, unsigned long address, char 
     }
 }
 
+/* The emulator's 68k registers (struct regstruct, D0-D7 and A0-A7 first):
+ * the symbol "regs" of payload/linuxrc.symbols. Only for the log. */
+#define EMULATOR_REGS 0xb8242080UL
+
 /* For a fault by an instruction above the emulator's program and Amiga
  * memory, both below AMITHLON_POOL_HIGHEST (a library of the emulator, for instance), keeps the lines
  * of the task's memory map that say what the instruction and the address
@@ -296,6 +300,17 @@ static void fault_note(struct task *task, unsigned int signal)
     task->fault_address = (unsigned long)info.si_addr;
     task->fault_instruction = regs.rip;
     fault_where(task);
+    if (regs.rip < 0x10000 || regs.rip >= 0xc0000000UL) {
+        task->wild_instruction = regs.rip;
+        task->wild_stack = regs.rsp;
+        if (tracee_read(task->pid, (__u32)regs.rsp, task->wild_words, sizeof(task->wild_words)))
+            task->wild_words[0] = task->wild_words[1] = 0;
+        /* The emulator's 68k registers, when the jump came from code it
+         * compiled for the 68k: a jump of the 68k into nowhere. */
+        if (tracee_read(task->pid, EMULATOR_REGS, task->wild_68k, sizeof(task->wild_68k)) ||
+            tracee_read(task->pid, task->wild_68k[15], task->wild_68k_stack, sizeof(task->wild_68k_stack)))
+            task->wild_68k[15] = 0;
+    }
 }
 
 /* Follows the emulator's tasks until the last one has exited. Returns the
@@ -343,6 +358,24 @@ static int supervise(void)
             if ((status & 0x7f) && (status & 0x7f) == task->fault_signal && task->fault_code_map[0])
                 print("supervisor: the instruction is in %s\nsupervisor: the address is in %s\n",
                       task->fault_code_map, task->fault_data_map);
+            if ((status & 0x7f) && (status & 0x7f) == task->fault_signal && task->wild_instruction)
+                print("supervisor: before that it jumped to 0x%lx; its stack at 0x%lx held "
+                      "%x %x %x %x %x %x\n",
+                      task->wild_instruction, task->wild_stack, task->wild_words[0], task->wild_words[1],
+                      task->wild_words[2], task->wild_words[3], task->wild_words[4], task->wild_words[5]);
+            if ((status & 0x7f) && (status & 0x7f) == task->fault_signal && task->wild_instruction &&
+                task->wild_68k[15]) {
+                const __u32 *r = task->wild_68k, *w = task->wild_68k_stack;
+
+                print("supervisor: 68k then: d0-d7 %x %x %x %x %x %x %x %x\n", r[0], r[1], r[2], r[3], r[4],
+                      r[5], r[6], r[7]);
+                print("supervisor: 68k then: a0-a7 %x %x %x %x %x %x %x %x\n", r[8], r[9], r[10], r[11], r[12],
+                      r[13], r[14], r[15]);
+                print("supervisor: 68k stack: %x %x %x %x %x %x %x %x\n", __builtin_bswap32(w[0]),
+                      __builtin_bswap32(w[1]), __builtin_bswap32(w[2]), __builtin_bswap32(w[3]),
+                      __builtin_bswap32(w[4]), __builtin_bswap32(w[5]), __builtin_bswap32(w[6]),
+                      __builtin_bswap32(w[7]));
+            }
             else if ((status & 0x7f) && (status & 0x7f) != SIGKILL)
                 print("supervisor: a task of the emulator was ended by signal %d\n", status & 0x7f);
             task_reset(task);

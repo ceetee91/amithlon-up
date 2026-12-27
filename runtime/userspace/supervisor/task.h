@@ -45,6 +45,11 @@ struct task {
      * address, read while the task still exists, for a fault outside the
      * emulator's own program (main.c, fault_where). */
     char fault_code_map[160], fault_data_map[160];
+    /* The last fault whose instruction address was wild (a jump to
+     * nowhere), with the top of the stack then: what called it. */
+    unsigned long wild_instruction, wild_stack;
+    __u32 wild_words[6];
+    __u32 wild_68k[16], wild_68k_stack[8];      /* D0-D7, A0-A7, and what A7 points at */
 
     /* sound.h: the length of a read-only mapping of the card's recording
      * buffer under way (0: none), and a system call the supervisor has
@@ -108,6 +113,7 @@ static void task_reset(struct task *task)
     task->fb_closing = 0;
     task->record_map_length = 0;
     task->injected = 0;
+    task->wild_instruction = 0;
 }
 
 /* Lets a stopped task run again, delivering the signal if there is one. */

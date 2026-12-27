@@ -14,13 +14,13 @@ X86OBJCOPY=${X86_OBJCOPY:-i686-linux-gnu-objcopy}
 HOST64=${PPC_CC:-x86_64-linux-gnu-gcc}
 mkdir -p "$OUT"
 
-$M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
+$M68K -noixemul -nostartfiles -fno-common -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
       -o "$OUT/powerpc.library" powerpc_library.c -lgcc
-$M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
+$M68K -noixemul -nostartfiles -fno-common -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
       -o "$OUT/ppc.library" ppc_library.c -lgcc
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/runelf" runelf.c
 python3 mkw3dppc.py --check
-$M68K -noixemul -nostartfiles -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
+$M68K -noixemul -nostartfiles -fno-common -O2 -m68020 -fno-toplevel-reorder -Wall -Wextra -Werror -Wno-unused-parameter \
       -o "$OUT/Warp3DPPC.library" warp3dppc_library.c -lgcc
 # Like warp3d.elf: plain i386 relocations only, for the loader of 2001.
 $X86 -m32 -O2 -Wall -Wextra -Werror -fno-pic -fno-pie -fno-stack-protector -fcf-protection=none \
