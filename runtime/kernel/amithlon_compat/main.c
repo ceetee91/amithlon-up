@@ -71,6 +71,16 @@ static u64 deadline = U64_MAX;		/* a value of the emulator's counter; U64_MAX: n
 static DEFINE_MUTEX(timer_lock);
 static struct hrtimer event_timer;
 
+/* For diagnosis, readable in /sys/module/amithlon_compat/parameters: the
+ * state of the emulator's timer and how many of its events were delivered
+ * or fell on a disabled channel (dropped, as in the original driver). */
+static u64 events_delivered, events_dropped;
+module_param_named(timer_deadline, deadline, ullong, 0444);
+module_param_named(events_disabled, disabled_count, uint, 0444);
+module_param_named(events_skipping, skipping_count, uint, 0444);
+module_param(events_delivered, ullong, 0444);
+module_param(events_dropped, ullong, 0444);
+
 bool amithlon_range_is_reserved(u64 start, u64 end)
 {
 	u64 address;
@@ -89,8 +99,11 @@ static void deliver_events_locked(void)
 {
 	struct event_channel *channel;
 
-	if (disabled_count)
+	if (disabled_count) {
+		events_dropped++;
 		return;
+	}
+	events_delivered++;
 	list_for_each_entry(channel, &channels, link) {
 		if ((channel->flags & AMITHLON_IRQ_CONSENT) && skipping_count)
 			continue;

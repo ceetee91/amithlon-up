@@ -220,11 +220,11 @@ The settings below are kernel command-line options:
 | `amithlon.vram=N` | 64 | Video memory in MiB (16–256) |
 | `amithlon.rgb15=be\|pc` | both | Offer 15-bit screens only in the Amiga's (be) or the PC's (pc) byte order |
 | `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
-| `amithlon.trace3d=1` | off | Log Warp3D state changes |
+| `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices |
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
 | `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
-| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results |
+| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it |
 
 - The PPC daemon starts when `/amithlon-ppc` is in the initramfs (PPC=1).
   The 3D renderer starts when `/gl` is in it (GL=1).
@@ -257,6 +257,15 @@ In Amithlon under QEMU:
   (a band per pixel format), warpos_test, powerup_test.
 - tests/ppc/jobs_loadseg.txt: lha and arc started by name after a bare
   `runelf` (run with `tests/run_parallel.py --jobs 1`).
+- tests/warp3d/presskey: `presskey SECONDS EVENT...` sends input.device
+  events: key names (return, esc, space, up, a-z, 0-9...), `click X Y` at
+  a position of the front screen, and `wait S`. It gets demos past their
+  screen-mode requesters.
+- Demos with music need an AHI mode the machine has. The disk's own
+  ahi.prefs selects VIAAC97, which QEMU's ICH card is not, so AHI fails
+  quietly; demos that follow their music (Planet Potion's dbplayer sync)
+  then stay at their first fade. Put the prefs that mksetupcd.py writes
+  (`ahi_prefs()`, the Amithlon mode) in Prefs/Env-Archive/Sys/ahi.prefs.
 
 ### Results (December 2026)
 
@@ -294,7 +303,28 @@ In Amithlon under QEMU:
 | ImuBox (68k) | agl through aglut | plays in its window on the 8-bit Workbench; with nobody at the keys it reaches Game Over and quits after about 18 s |
 | PixelOMania | WarpOS | fills its borderless 200x100 window with stripes of pens 1 and 3 (the source flips the pen every pixel), then quits by itself, as written |
 
+Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
+
+| Demo | API | State |
+|---|---|---|
+| Planet Potion (Potion) | WarpOS + Warp3DPPC, dbplayer on AHI | about 3 minutes of precalculation, then its scenes, credits and colour passes in time with the music (needs the AHI prefs above; without them it stays at the white start of its first fade) |
+| Option (Potion, 64k) | WarpOS | the raytraced scenes animate |
+| Future Visions (Potion, 64k) | WarpOS | loading screen for about 3 minutes, then the intro with correct colours |
+| Cull Bazaar (MadWizards) | WarpOS + Warp3DPPC | after its screen-mode requester (presskey clicks a 16-bit mode and OK) the scenes draw, up to 230,000 vertices a minute |
+| Heavy Traffic, Fate fits karma (MadWizards) | WarpOS + Warp3DPPC | need Warp3D 4.2 and tp_Msgport (both done); open their 16-bit screen, then the whole Amiga side stops (see below) |
+| Sulaco (Encore) | WarpOS + MiniGL/Warp3DPPC | `sulaco.wos -screen`: opens its screen and Warp3D context, then stops like the MadWizards demos |
+| Rebirth (Push, 4k) | Warp3D | opens a 320x240 16-bit screen, uploads its textures and exits after 3 s without drawing (not looked into) |
+
 ## Still open
+
+- Heavy Traffic, Fate fits karma and Sulaco stop the whole Amiga side
+  once their screen is open: every 68k task waits (most for timer.device,
+  the demo in Wait for signal 31 or Ctrl-C), the emulator idles in
+  sigsuspend at about 3 % of a CPU, and the PPC tasks wait too. The
+  timer is not the cause: amithlon_compat keeps delivering about 52
+  events a second, none dropped. The demos make no 68k calls of their
+  own beyond RunPPC and Forbid, and replacing their snd_server changes
+  nothing.
 
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be

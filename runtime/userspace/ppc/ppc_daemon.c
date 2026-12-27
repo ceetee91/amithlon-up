@@ -529,6 +529,29 @@ static void emulator_state(void)
             e->d_name, state, masks[0], masks[1], masks[2], masks[3], wchan[0] ? wchan : "-", call);
     }
     closedir(d);
+    {
+        static const char *const names[] = {"timer_deadline", "events_disabled", "events_skipping",
+                                            "events_delivered", "events_dropped"};
+        char line[256] = "", value[32];
+        uint32_t lo, hi;
+
+        for (unsigned int k = 0; k < sizeof(names) / sizeof(names[0]); ++k) {
+            char path[96];
+            FILE *f;
+
+            snprintf(path, sizeof(path), "/sys/module/amithlon_compat/parameters/%s", names[k]);
+            value[0] = 0;
+            if ((f = fopen(path, "r"))) {
+                if (fgets(value, sizeof(value), f))
+                    value[strcspn(value, "\n")] = 0;
+                fclose(f);
+            }
+            snprintf(line + strlen(line), sizeof(line) - strlen(line), " %s %s", names[k],
+                     value[0] ? value : "?");
+        }
+        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        say("watch: timer:%s; counter now %llu\n", line, (unsigned long long)hi << 32 | lo);
+    }
 }
 
 /* The emulator can miss a signal 63 that comes while it is running the
