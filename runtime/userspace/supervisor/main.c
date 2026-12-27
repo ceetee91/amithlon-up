@@ -130,8 +130,8 @@ static void call_entry(struct task *task, __u32 architecture, unsigned long numb
     case I386_OLD_MMAP:
         if (tracee_read(task->pid, (__u32)arguments[0], &request, sizeof(request)))
             break;
-        if (!framebuffer_mmap(task, &request))
-            (void)memory_mmap(task, &request);
+        if (!framebuffer_mmap(task, &request) && !memory_mmap(task, &request))
+            sound_mmap_entry(task, &request);
         break;
     case I386_REBOOT:
         power_call_entry(task, (__u32)arguments[2]);
@@ -159,6 +159,8 @@ static void call_exit(struct task *task, const struct ptrace_syscall_info *info)
     }
     sound_call_exit(task, (long)info->exit.rval);
     call_finish(task, (long)info->exit.rval);
+    if (task->record_map_length)
+        (void)sound_mmap_exit(task, (long)info->exit.rval);
 }
 
 /* A task has forked or cloned. */
@@ -209,6 +211,77 @@ static void emulator_start(void)
  * it was. An instruction in the emulator's program is below 0x10000000; one
  * in Amiga memory belongs to x86 code that AmigaOS has loaded.
  */
+/* Copies the line of /proc/PID/maps whose range holds the address into
+ * line, or "?" if there is none.
+ */
+static void map_line(const char *maps, long length, unsigned long address, char *line, unsigned long size)
+{
+    long start = 0;
+
+    line[0] = '?';
+    line[1] = 0;
+    while (start < length) {
+        long end = start;
+        unsigned long low = 0, high = 0;
+        long at = start;
+
+        while (end < length && maps[end] != '\n')
+            ++end;
+        for (; at < end && maps[at] != '-'; ++at)
+            low = low * 16 + (unsigned long)(maps[at] <= '9' ? maps[at] - '0' : maps[at] - 'a' + 10);
+        for (++at; at < end && maps[at] != ' '; ++at)
+            high = high * 16 + (unsigned long)(maps[at] <= '9' ? maps[at] - '0' : maps[at] - 'a' + 10);
+        if (address >= low && address < high) {
+            unsigned long n = (unsigned long)(end - start) < size - 1 ? (unsigned long)(end - start) : size - 1;
+
+            for (unsigned long i = 0; i < n; ++i)
+                line[i] = maps[(unsigned long)start + i];
+            line[n] = 0;
+            return;
+        }
+        start = end + 1;
+    }
+}
+
+/* For a fault by an instruction above the emulator's program and Amiga
+ * memory, both below AMITHLON_POOL_HIGHEST (a library of the emulator, for instance), keeps the lines
+ * of the task's memory map that say what the instruction and the address
+ * belong to. Such faults are rare, unlike those of the emulator's compiler,
+ * so reading the map each time costs nothing worth counting.
+ */
+static void fault_where(struct task *task)
+{
+    static char maps[65536];
+    char path[32] = "/proc/";
+    unsigned int n = 6;
+    long fd, length = 0, got;
+    char digits[12];
+    unsigned int d = 0;
+    long pid = task->pid;
+
+    task->fault_code_map[0] = 0;
+    task->fault_data_map[0] = 0;
+    if (task->fault_instruction < AMITHLON_POOL_HIGHEST)
+        return;
+    do
+        digits[d++] = (char)('0' + pid % 10);
+    while ((pid /= 10) != 0);
+    while (d)
+        path[n++] = digits[--d];
+    for (const char *tail = "/maps"; *tail; ++tail)
+        path[n++] = *tail;
+    path[n] = 0;
+    fd = sys(__NR_open, path, O_RDONLY, 0);
+    if (fd < 0)
+        return;
+    while (length < (long)sizeof(maps) &&
+           (got = sys(__NR_read, fd, maps + length, sizeof(maps) - (unsigned long)length)) > 0)
+        length += got;
+    (void)sys(__NR_close, fd);
+    map_line(maps, length, task->fault_instruction, task->fault_code_map, sizeof(task->fault_code_map));
+    map_line(maps, length, task->fault_address, task->fault_data_map, sizeof(task->fault_data_map));
+}
+
 static void fault_note(struct task *task, unsigned int signal)
 {
     struct user_regs_struct regs;
@@ -222,6 +295,7 @@ static void fault_note(struct task *task, unsigned int signal)
     task->fault_code = info.si_code;
     task->fault_address = (unsigned long)info.si_addr;
     task->fault_instruction = regs.rip;
+    fault_where(task);
 }
 
 /* Follows the emulator's tasks until the last one has exited. Returns the
@@ -266,6 +340,9 @@ static int supervise(void)
                 print("supervisor: a task of the emulator was ended by signal %d: the last fault "
                       "it was given was at the address 0x%lx (code %d), by the instruction at 0x%lx\n",
                       status & 0x7f, task->fault_address, task->fault_code, task->fault_instruction);
+            if ((status & 0x7f) && (status & 0x7f) == task->fault_signal && task->fault_code_map[0])
+                print("supervisor: the instruction is in %s\nsupervisor: the address is in %s\n",
+                      task->fault_code_map, task->fault_data_map);
             else if ((status & 0x7f) && (status & 0x7f) != SIGKILL)
                 print("supervisor: a task of the emulator was ended by signal %d\n", status & 0x7f);
             task_reset(task);
@@ -292,7 +369,10 @@ static int supervise(void)
 
             if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info) < 0)
                 fatal("could not read a task's system call");
-            if (event == PTRACE_EVENT_SECCOMP) {
+            if (task->injected && event != PTRACE_EVENT_SECCOMP) {
+                /* The call the supervisor made the task do (sound.h). */
+                sound_injected_stop(task, info.op == PTRACE_SYSCALL_INFO_EXIT ? (long)info.exit.rval : 0);
+            } else if (event == PTRACE_EVENT_SECCOMP) {
                 if (info.op != PTRACE_SYSCALL_INFO_SECCOMP || task->in_call)
                     fatal("unexpected system call entry");
                 task->in_call = 1;

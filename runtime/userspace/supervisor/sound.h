@@ -178,6 +178,75 @@ static int sound_ioctl(struct task *task, int fd, __u32 request, __u32 pointer)
     return 1;
 }
 
+/* The driver maps the card's playing buffer with PROT_WRITE and, in the
+ * full duplex mode (0x001C0001), its recording buffer with PROT_READ, both
+ * shared. Which buffer a mapping gets is decided by those flags: ALSA's
+ * OSS emulation gives a mapping that may be written the playing buffer.
+ * The 68k side of the driver then writes into the recording buffer anyway
+ * (it starts with a byte at its beginning), and the emulator, whose store
+ * to a read-only page it does not expect, dies of the fault. So right
+ * after the mapping is made the task is made to call mprotect on it with
+ * PROT_READ | PROT_WRITE, which the kernel allows because the descriptor is
+ * open for both: the mapping stays the recording buffer and becomes
+ * writable. What is written there the card overwrites with what it records.
+ */
+#define I386_MPROTECT 125
+
+static void sound_mmap_entry(struct task *task, const struct old_mmap *request)
+{
+    task->record_map_length = 0;
+    if (request->protection == PROT_READ && (request->flags & MAP_SHARED) && request->length &&
+        fd_is_oss(task->pid, request->fd, OSS_DSP))
+        task->record_map_length = request->length;
+}
+
+/* At the end of that mmap: the task goes back to its int $0x80 with the
+ * registers of an mprotect. Returns 1 if it did. */
+static int sound_mmap_exit(struct task *task, long result)
+{
+    struct user_regs_struct regs;
+    unsigned char instruction[2];
+    unsigned long length = task->record_map_length;
+
+    task->record_map_length = 0;
+    if (!length || (unsigned long)result >= (unsigned long)-4095L)
+        return 0;
+    if (ptrace(PTRACE_GETREGS, task->pid, 0, &regs) < 0 ||
+        tracee_read(task->pid, (__u32)(regs.rip - 2), instruction, 2) ||
+        instruction[0] != 0xcd || instruction[1] != 0x80) {
+        print("supervisor: the sound card's recording buffer stays read-only\n");
+        return 0;
+    }
+    task->injected_regs = regs;
+    task->injected_regs.rax = (unsigned long)result;
+    regs.rip -= 2;
+    regs.rax = I386_MPROTECT;
+    regs.orig_rax = I386_MPROTECT;
+    regs.rbx = (unsigned long)result;
+    regs.rcx = length;
+    regs.rdx = PROT_READ | PROT_WRITE;
+    if (ptrace(PTRACE_SETREGS, task->pid, 0, &regs) < 0)
+        fatal("could not change a task's registers");
+    task->injected = 1;
+    return 1;
+}
+
+/* A stop of the call sound_mmap_exit made: at its entry nothing is to be
+ * done, at its exit the task's own registers come back, with the result of
+ * its mmap. */
+static void sound_injected_stop(struct task *task, long result)
+{
+    if (task->injected == 1) {
+        task->injected = 2;
+        return;
+    }
+    if (result)
+        print("supervisor: making the sound card's recording buffer writable failed (%ld)\n", result);
+    if (ptrace(PTRACE_SETREGS, task->pid, 0, &task->injected_regs) < 0)
+        fatal("could not change a task's registers");
+    task->injected = 0;
+}
+
 /* A traced system call of the task has ended with this result. */
 static void sound_call_exit(const struct task *task, long result)
 {

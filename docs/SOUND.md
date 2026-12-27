@@ -118,7 +118,7 @@ to an OSS driver of 2001.
 | Modules | `mkinitramfs.py` | The two modules of the OSS emulation, `snd-mixer-oss` and `snd-pcm-oss`, which `soundinit` loads when it has chosen a card. |
 | Init stage | `userspace/sound_init.c` (`/soundinit`, between `pciinit` and `netinit`) | Waits for the cards, chooses an output, sets the mixer, loads the two modules, makes the device nodes and writes `linuxrc 8 1024 direct` to `/proc/asound/cardC/pcmDp/oss` and `pcmDc/oss`. Next section. Nothing in it is fatal. |
 | Device nodes | `mkinitramfs.py`, `sound_init.c` | `/dev/dsp0` and `/dev/mixer0` are in the initramfs as 14:3 and 14:0, the OSS devices of card 0, and `soundinit` makes them again for the card it chose (14:19 and 14:16 for card 1, and so on). `/dev` is made read-only before the emulator starts, so the driver's own `mknod` cannot create them. |
-| Supervisor | `userspace/supervisor/` | Five requests of the driver are changed (`sound.h`), and three things were adapted for its thread; all below. |
+| Supervisor | `userspace/supervisor/` | Five requests of the driver are changed and the mapping of its recording buffer made writable (`sound.h`), and three things were adapted for its thread; all below. |
 
 **The OSS setting.** *Ran it, both ways.* By default ALSA's OSS emulation
 accepts any rate from 1000 to 192000 Hz and converts. The driver's probing
@@ -195,6 +195,25 @@ first page reached the card).
   USB DACs and headsets. (For this the supervisor learnt to write into
   Amiga memory, where the driver's variables are: through
   `/proc/PID/mem`, as it already read there.)
+- In the full duplex mode (`0x001C0001`) the recording buffer is made
+  writable. *Ran it* (2026-12-27, the MKD demo DeathTrial, which uses that
+  mode). The driver maps the playing buffer with `PROT_WRITE` and the
+  recording buffer with `PROT_READ`, both `MAP_SHARED`. The flags are what
+  tells ALSA's emulation (and the OSS of 2001) which buffer a mapping is:
+  one that may be written gets the playing buffer. The 68k side then
+  stores into the recording buffer all the same, first a byte at its
+  start, and the emulator died of the fault in its byte store
+  `real_mem_bput`, every time a program allocated that mode; the emulator
+  then started again from cold. The supervisor now lets the `mmap` of a
+  read-only mapping of `/dev/dsp0` go through as it is, and at its end
+  puts the task back on its `int $0x80` with the registers of
+  `mprotect(address, length, PROT_READ | PROT_WRITE)`; when that has ended
+  the task's own registers come back, with the mapping's address as the
+  `mmap`'s result. The kernel allows the change, as the descriptor is
+  open for both directions, and the mapping stays the recording buffer.
+  What the driver writes there the card overwrites with what it records.
+  The driver maps the recording buffer only when its variable `duplex` is
+  set (`mapfd`); the tone tests above never reached the store.
 - With `amithlon.volume=N` on the kernel command line, the driver's two
   volume requests (`MIXER_WRITE` of "volume" and "pcm") are answered with
   success and not passed on. The volume is then the one `soundinit` set
@@ -209,8 +228,8 @@ first page reached the card).
   sound thread sends 172 of them per second while playing at 44.1 kHz.
 
 Nothing had to be done for the points that looked risky beforehand: the
-32-bit OSS ioctls are translated by the kernel, the `mmap` of the sound
-device passes the supervisor untouched, and semaphores and `clone` work as
+32-bit OSS ioctls are translated by the kernel, the `mmap` of the playing
+buffer passes the supervisor untouched, and semaphores and `clone` work as
 they do for the emulator's other threads. *Ran it.*
 
 ## Sound cards of real machines

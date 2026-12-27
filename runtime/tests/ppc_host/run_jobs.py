@@ -6,7 +6,9 @@ A job file has one job per line, as tests/run_parallel.py takes them:
     NAME [FILE ...] : COMMAND ; COMMAND ...
 
 where a FILE is a host path, PATH:TARGET to put it at SYS:TARGET, or
-ENV:NAME=VALUE for an environment variable.
+ENV:NAME=VALUE for an environment variable, or SECONDS=N for a job that
+needs longer than --seconds (AFlopsWOS takes about 250 s on the
+interpreter).
 
 Every job gets its own SYS: (OUT/NAME/sys: LIBS with powerpc.library and
 ppc.library, the job's FILEs and those of --file) and RAM:, and runs its
@@ -62,7 +64,11 @@ def run(job, a):
         if os.path.exists(source):
             shutil.copy(source, os.path.join(sys_dir, 'LIBS', lib))
     os.makedirs(os.path.join(ram_dir, 'ENV'))
+    seconds = a.seconds
     for f in a.file + files:
+        if f.startswith('SECONDS='):        # SECONDS=N, this job's limit
+            seconds = max(seconds, int(f[8:]))
+            continue
         if f.startswith('ENV:'):            # ENV:NAME=VALUE, a variable
             variable, _, value = f[4:].partition('=')
             open(os.path.join(ram_dir, 'ENV', variable), 'w').write(value)
@@ -78,7 +84,7 @@ def run(job, a):
     verdicts, start = [], time.time()
     for n, command in enumerate(commands):
         words = shlex.split(command)
-        argv = [a.host, '--root', sys_dir, '--ram', ram_dir, '--timeout', str(a.seconds)] + a.host_option
+        argv = [a.host, '--root', sys_dir, '--ram', ram_dir, '--timeout', str(seconds)] + a.host_option
         while words and words[-1][0] in '<>':
             redirect = words.pop()
             argv += ['--input' if redirect[0] == '<' else '--output', host_path(redirect[1:], sys_dir, ram_dir)]
@@ -89,7 +95,7 @@ def run(job, a):
         with open(stdout, 'w') as so:
             try:
                 p = subprocess.run(argv + words, stdout=so, stderr=subprocess.PIPE, cwd=sys_dir,
-                                   timeout=a.seconds + 30)
+                                   timeout=seconds + 30)
                 status, err = p.returncode, p.stderr.decode('latin-1')
             except subprocess.TimeoutExpired as e:
                 status, err = 124, (e.stderr or b'').decode('latin-1') + 'killed: its watchdog did not stop it\n'

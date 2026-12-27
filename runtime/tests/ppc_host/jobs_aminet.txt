@@ -6,7 +6,7 @@ bzip2_k         ../../build/aminet-test/bzip2 ../../build/aminet-test/words.txt 
 bzip2_c         ../../build/aminet-test/bzip2 ../../build/aminet-test/words.txt : bzip2 -c words.txt >RAM:c.bz2 ; bzip2 -t RAM:c.bz2
 ppcunarj        ../../build/aminet-test/PPCUnArj : PPCUnArj
 afinch          ../../build/aminet-test/AFinchWOS : AFinchWOS
-aflops          ../../build/aminet-test/AFlopsWOS : AFlopsWOS
+aflops          SECONDS=600 ../../build/aminet-test/AFlopsWOS : AFlopsWOS
 # a broken build: 44.1*1000 is folded to 44099 in its code, so it stops on any machine
 mpencode        ../../build/aminet-test/mpencode ../../build/aminet-test/sample.wav : mpencode sample.wav RAM:out.mp2
 # needs graphics and intuition: under ppc_host it stops at its EasyRequest; run it in Amithlon

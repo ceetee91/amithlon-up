@@ -41,6 +41,18 @@ struct task {
     unsigned int fault_signal;  /* 0: none */
     int fault_code;
     unsigned long fault_address, fault_instruction;
+    /* The lines of /proc/PID/maps that hold the fault's instruction and
+     * address, read while the task still exists, for a fault outside the
+     * emulator's own program (main.c, fault_where). */
+    char fault_code_map[160], fault_data_map[160];
+
+    /* sound.h: the length of a read-only mapping of the card's recording
+     * buffer under way (0: none), and a system call the supervisor has
+     * made the task do after it (1: its entry is due, 2: its exit), with
+     * the task's registers to restore when it has ended. */
+    unsigned long record_map_length;
+    int injected;
+    struct user_regs_struct injected_regs;
 };
 
 static struct task tasks[MAX_TASKS];
@@ -94,12 +106,14 @@ static void task_reset(struct task *task)
     task->call.active = 0;
     task->fb_open = 0;
     task->fb_closing = 0;
+    task->record_map_length = 0;
+    task->injected = 0;
 }
 
 /* Lets a stopped task run again, delivering the signal if there is one. */
 static void task_resume(struct task *task, unsigned int signal)
 {
-    unsigned long request = task->in_call ? PTRACE_SYSCALL : PTRACE_CONT;
+    unsigned long request = task->in_call || task->injected ? PTRACE_SYSCALL : PTRACE_CONT;
 
     if (ptrace(request, task->pid, 0, (void *)(unsigned long)signal) < 0)
         fatal("could not resume a task");
