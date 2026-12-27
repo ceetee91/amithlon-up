@@ -473,14 +473,20 @@ ELFFUN uint32_t w3dn_context_free(uint32_t native)
 ELFFUN uint32_t w3dn_set_target(uint32_t native, uint32_t args)
 {
     struct native_context *c = context_of(native);
+    /* args: address, bytes per row, width, height, format, and for
+     * W3D_FMT_CLUT the 256 colours of the screen (0x00RRGGBB) */
     struct r3d_target t = {be32(args), be32(args + 4), be32(args + 8), be32(args + 12), be32(args + 16), 0};
 
     if (!c)
         return (uint32_t)W3D_ILLEGALINPUT;
-    if (!(t.format & W3D_FMT_DRAWABLE) || (t.format & (t.format - 1)) || !t.width || !t.height)
+    if (t.format == W3D_FMT_CLUT)
+        t.palette = be32(args + 20);
+    if (!(t.format & (W3D_FMT_DRAWABLE | W3D_FMT_CLUT)) || (t.format & (t.format - 1)) || !t.width || !t.height ||
+        (t.format == W3D_FMT_CLUT && !t.palette))
         return (uint32_t)W3D_UNSUPPORTEDFMT;
     if (t.address != c->target.address || t.bytes_per_row != c->target.bytes_per_row ||
-        t.width != c->target.width || t.height != c->target.height || t.format != c->target.format) {
+        t.width != c->target.width || t.height != c->target.height || t.format != c->target.format ||
+        t.palette != c->target.palette) {
         c->target = t;
         c->target_dirty = 1;
         if (c->state.scissor_width == 0x7fff) {

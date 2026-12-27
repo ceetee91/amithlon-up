@@ -23,11 +23,15 @@
 #include <dos/dos.h>
 #include <graphics/displayinfo.h>
 #include <graphics/modeid.h>
+#include <graphics/view.h>
+#include <intuition/intuitionbase.h>
+#include <intuition/screens.h>
 #include <libraries/asl.h>
 #include <utility/tagitem.h>
 #include <proto/asl.h>
 #include <proto/exec.h>
 #include <proto/graphics.h>
+#include <proto/intuition.h>
 #include <proto/utility.h>
 
 #include "../include/amithlon_elf.h"
@@ -49,6 +53,7 @@ static const char id[] = "Warp3D.library 4.0 (27.12.2026) Amithlon, OpenGL ES th
 
 struct ExecBase *SysBase;
 struct GfxBase *GfxBase;
+struct IntuitionBase *IntuitionBase;
 struct Library *UtilityBase;
 struct Library *AslBase;
 static struct Library *P96Base;
@@ -194,6 +199,10 @@ struct private {
     ULONG p96lock;
     W3D_Color current;
     int doubleheight;
+    /* an 8-bit target: its screen's colours for the renderer (0x00RRGGBB),
+     * and GetRGB32's three longwords a colour */
+    ULONG palette[256];
+    ULONG rgb32[3 * 256];
 };
 
 #define CONTEXT_BYTES (sizeof(W3D_Context) + sizeof(struct private) + 8 + W3DN_CONTEXT_BYTES)
@@ -227,6 +236,35 @@ static ULONG bits_of(ULONG format)
     return 16;
 }
 
+/* The colours of the screen whose bitmap the context draws into (or, for a
+ * bitmap of no screen, such as one of a screen's double buffers, of the
+ * frontmost screen) into the context's palette. */
+static void palette_read(W3D_Context *c)
+{
+    struct private *p = private_of(c);
+    struct ColorMap *map = 0;
+    ULONG lock;
+
+    if (!IntuitionBase)
+        return;
+    lock = LockIBase(0);
+    for (struct Screen *s = IntuitionBase->FirstScreen; s; s = s->NextScreen)
+        if (s->RastPort.BitMap == c->drawregion) {
+            map = s->ViewPort.ColorMap;
+            break;
+        }
+    if (!map && IntuitionBase->FirstScreen)
+        map = IntuitionBase->FirstScreen->ViewPort.ColorMap;
+    if (map) {
+        ULONG n = map->Count < 256 ? map->Count : 256;
+
+        GetRGB32(map, 0, n, p->rgb32);
+        for (ULONG i = 0; i < n; ++i)
+            p->palette[i] = (p->rgb32[3 * i] >> 24) << 16 | (p->rgb32[3 * i + 1] >> 24) << 8 | p->rgb32[3 * i + 2] >> 24;
+    }
+    UnlockIBase(lock);
+}
+
 /* The bitmap where the context draws: its memory, size and format, into
  * the context and to the native side. */
 /* "memory" and "memory_bpr": where p96LockBitMap says the bitmap is now, and its rows
@@ -234,7 +272,7 @@ static ULONG bits_of(ULONG format)
 static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm, LONG yoffset, APTR memory,
                        ULONG memory_bpr)
 {
-    ULONG address, bpr, width, height, format, a[5];
+    ULONG address, bpr, width, height, format, a[6];
     LONG result;
 
     if (w3dbm) {
@@ -255,7 +293,7 @@ static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm,
         width = p96GetBitMapAttr(bitmap, P96BMA_WIDTH);
         height = p96GetBitMapAttr(bitmap, P96BMA_HEIGHT);
     }
-    if (!format || (format & W3D_FMT_CLUT))
+    if (!format)
         return W3D_UNSUPPORTEDFMT;
     if (!address || !width || !height || yoffset < 0 || (ULONG)yoffset >= height)
         return W3D_ILLEGALBITMAP;
@@ -276,6 +314,11 @@ static LONG set_region(W3D_Context *c, struct BitMap *bitmap, W3D_Bitmap *w3dbm,
     a[2] = width;
     a[3] = private_of(c)->doubleheight ? height / 2 : height - (ULONG)yoffset;
     a[4] = format;
+    a[5] = 0;
+    if (format == W3D_FMT_CLUT) {
+        palette_read(c);
+        a[5] = (ULONG)private_of(c)->palette;
+    }
     result = (LONG)N(w3dn_set_target, native_of(c), a, 0);
     return result;
 }
@@ -306,7 +349,7 @@ static W3D_Context *W3D_CreateContext(ULONG *error R(a0), struct TagItem *tags R
     N(w3dn_context_new, p->native, 0, 0);
     c->driver = p;
     c->drivertype = W3D_DRIVER_3DHW;
-    c->supportedfmt = W3D_FMT_DRAWABLE;
+    c->supportedfmt = W3D_FMT_DRAWABLE | W3D_FMT_CLUT;
     NewList((struct List *)&c->restex);
     NewList((struct List *)&c->tex);
     c->maxtexwidth = c->maxtexheight = c->maxtexwidthp = c->maxtexheightp = 2048;
@@ -404,7 +447,7 @@ static ULONG W3D_SetState(W3D_Context *c R(a0), ULONG state R(d0), ULONG action 
 
 /* ---- the driver ---------------------------------------------------------------------- */
 
-static W3D_Driver driver = {W3D_CHIP_UNKNOWN, W3D_FMT_DRAWABLE, "Amithlon: OpenGL ES through Mesa", FALSE};
+static W3D_Driver driver = {W3D_CHIP_UNKNOWN, W3D_FMT_DRAWABLE | W3D_FMT_CLUT, "Amithlon: OpenGL ES through Mesa", FALSE};
 static W3D_Driver *drivers[2] = {&driver, 0};
 
 static ULONG W3D_CheckDriver(void)
@@ -438,6 +481,8 @@ static ULONG W3D_LockHardware(W3D_Context *c R(a0))
                 result = (ULONG)set_region(c, c->drawregion, 0, c->yoffset, info.Memory, (ULONG)info.BytesPerRow);
         }
     }
+    if (result == W3D_SUCCESS && c->format == W3D_FMT_CLUT)
+        palette_read(c);        /* the program may have changed them */
     if (result == W3D_SUCCESS)
         c->HWlocked = TRUE;
     ReleaseSemaphore(&lock);
@@ -473,8 +518,7 @@ static ULONG W3D_CheckIdle(W3D_Context *c R(a0))
 
 static ULONG query(ULONG what, ULONG destination)
 {
-    if (destination & W3D_FMT_CLUT)
-        return W3D_NOT_SUPPORTED;
+    (void)destination;
     switch (what) {
     case W3D_Q_MAXTEXWIDTH: case W3D_Q_MAXTEXHEIGHT: case W3D_Q_MAXTEXWIDTH_P: case W3D_Q_MAXTEXHEIGHT_P:
         return 2048;
@@ -500,8 +544,7 @@ static ULONG texture_format_info(ULONG format, ULONG destination)
 {
     if (format < W3D_CHUNKY || format >= W3D_TEXFORMATS)
         return W3D_TEXFMT_UNSUPPORTED;
-    if (destination & W3D_FMT_CLUT)
-        return W3D_TEXFMT_UNSUPPORTED;
+    (void)destination;
     return W3D_TEXFMT_SUPPORTED | W3D_TEXFMT_FAST | W3D_TEXFMT_ARGBFAST;
 }
 
@@ -988,7 +1031,7 @@ static ULONG W3D_FreeAllTexObj(W3D_Context *c R(a0))
 
 static ULONG W3D_GetDestFmt(void)
 {
-    return W3D_FMT_DRAWABLE;
+    return W3D_FMT_DRAWABLE | W3D_FMT_CLUT;
 }
 
 /* ---- V2 --------------------------------------------------------------------------------- */
@@ -1276,6 +1319,8 @@ static BPTR expunge(struct W3DBase *b)
     if (AslBase)
         CloseLibrary(AslBase);
     CloseLibrary(UtilityBase);
+    if (IntuitionBase)
+        CloseLibrary(&IntuitionBase->LibNode);
     CloseLibrary(&GfxBase->LibNode);
     FreeMem((UBYTE *)b - b->library.lib_NegSize, b->library.lib_NegSize + b->library.lib_PosSize);
     return segments;
@@ -1420,6 +1465,7 @@ static struct Library *LibInit(struct W3DBase *b R(d0), BPTR segments R(a0), str
     InitSemaphore(&lock);
     GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
     UtilityBase = OpenLibrary("utility.library", 39);
+    IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
     if (!GfxBase || !UtilityBase) {
         if (GfxBase)
             CloseLibrary(&GfxBase->LibNode);

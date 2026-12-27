@@ -293,7 +293,9 @@ int main(void)
     native = context + 64;
     CHECK("context made", w3dn_context_new(native, 0) == 0);
     CHECK("target set", w3dn_set_target(native, args(5, bitmap, bpr, 64u, 64u, W3D_FMT_R5G6B5PC)) == W3D_SUCCESS);
-    CHECK("CLUT refused", w3dn_set_target(native, args(5, bitmap, bpr, 64u, 64u, W3D_FMT_CLUT)) == (uint32_t)W3D_UNSUPPORTEDFMT);
+    CHECK("CLUT without colours refused",
+          w3dn_set_target(native, args(6, bitmap, bpr, 64u, 64u, W3D_FMT_CLUT, 0u)) == (uint32_t)W3D_UNSUPPORTEDFMT);
+    CHECK("target set again", w3dn_set_target(native, args(5, bitmap, bpr, 64u, 64u, W3D_FMT_R5G6B5PC)) == W3D_SUCCESS);
 
     /* clear to blue */
     w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff0000ffu, 0u, 0u));
@@ -627,6 +629,38 @@ int main(void)
         }
         w3dn_flush(native, 1);
         CHECK("after wrapping the ring still drawing", pixel16(bitmap, bpr, 1, 1) == 0x001f);
+    }
+
+    /* an 8-bit (CLUT) bitmap of its own context: the nearest of the
+     * screen's colours, and what the program drew stays */
+    {
+        uint32_t context8 = amiga_alloc(64 + W3DN_CONTEXT_BYTES), native8 = context8 + 64;
+        uint32_t bitmap8 = amiga_alloc(64 * 64), palette = amiga_alloc(1024);
+        struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 1, 0, 0, 1), c = at(0, 64, 0.5, 1, 0, 0, 1);
+
+        for (uint32_t i = 0; i < 256; ++i)
+            put32(palette + 4 * i, 0x808080);           /* grey, but for: */
+        put32(palette + 4 * 3, 0x0000f0);               /* 3: blue */
+        put32(palette + 4 * 7, 0xe01010);               /* 7: red */
+        put32(palette + 4 * 9, 0x10e010);               /* 9: green */
+        CHECK("CLUT context made", w3dn_context_new(native8, 0) == 0);
+        CHECK("CLUT target set",
+              w3dn_set_target(native8, args(6, bitmap8, 64u, 64u, 64u, W3D_FMT_CLUT, palette)) == W3D_SUCCESS);
+        w3dn_clear(native8, R3D_CLEAR_COLOR, args(3, 0xff0000ffu, 0u, 0u));
+        w3dn_flush(native8, 1);
+        CHECK("CLUT: cleared to the blue pen", host_amiga[bitmap8] == 3 && host_amiga[bitmap8 + 64 * 64 - 1] == 3);
+        host_amiga[bitmap8 + 62 * 64 + 50] = 9;          /* the program's own green pixel */
+        w3dn_draw(native8, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native8, 1);
+        CHECK("CLUT: the red triangle has the red pen", host_amiga[bitmap8 + 4 * 64 + 4] == 7);
+        CHECK("CLUT: blue stays at the bottom right", host_amiga[bitmap8 + 60 * 64 + 60] == 3);
+        CHECK("CLUT: the program's pixel stays green", host_amiga[bitmap8 + 62 * 64 + 50] == 9);
+        put32(palette + 4 * 7, 0x808080);               /* the program changes its colours: */
+        put32(palette + 4 * 8, 0xff0000);
+        w3dn_draw(native8, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native8, 1);
+        CHECK("CLUT: new colours are seen", host_amiga[bitmap8 + 4 * 64 + 4] == 8);
+        w3dn_context_free(native8);
     }
 
     w3dn_context_free(native);

@@ -62,6 +62,12 @@ struct context {
     int loaded;                 /* the colour texture holds the target's pixels */
     int drawn;                  /* since the last flush, within [x0, x1) x [y0, y1) */
     int x0, y0, x1, y1;
+    /* an 8-bit (CLUT) target: the screen's colours as the library last
+     * read them (target.palette points at 256 of 0x00RRGGBB), and for
+     * each colour of 15 bits the nearest of them */
+    uint32_t palette[256];
+    int have_palette;
+    uint8_t nearest[32768];
 };
 
 struct batch {
@@ -428,6 +434,7 @@ struct layout {
 };
 
 static const struct layout layouts[] = {
+    {W3D_FMT_CLUT, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1},
     {W3D_FMT_R5G5B5, 2, 0, 10, 5, 0, 5, 0, 0, 0, 0},
     {W3D_FMT_B5G5R5, 2, 0, 0, 5, 10, 5, 0, 0, 0, 0},
     {W3D_FMT_R5G5B5PC, 2, 1, 10, 5, 0, 5, 0, 0, 0, 0},
@@ -507,7 +514,7 @@ unsigned int render3d_pack_rgba(uint32_t format, const uint8_t *rgba, uint8_t *t
 {
     const struct layout *l = layout_of(format);
 
-    if (!l)
+    if (!l || l->bytes == 1)
         return 0;
     if (rgba)
         pack_row(l, rgba, to, width);
@@ -568,6 +575,57 @@ static int context_storage(struct render3d *r, struct context *c)
     return 0;
 }
 
+/* An 8-bit target's colours, read again before each load and flush: the
+ * program may change them at any time. 0 on success. */
+static int palette_update(const struct r3d_memory *memory, struct context *c)
+{
+    uint8_t bytes[1024];
+    uint32_t colours[256];
+
+    if (!c->target.palette || memory->read(memory->self, c->target.palette, bytes, sizeof(bytes)))
+        return -1;
+    for (unsigned int i = 0; i < 256; ++i)
+        colours[i] = (uint32_t)bytes[4 * i + 1] << 16 | (uint32_t)bytes[4 * i + 2] << 8 | bytes[4 * i + 3];
+    if (c->have_palette && !memcmp(colours, c->palette, sizeof(colours)))
+        return 0;
+    memcpy(c->palette, colours, sizeof(colours));
+    for (unsigned int v = 0; v < 32768; ++v) {
+        int r = (int)(v >> 10 << 3 | v >> 12), g = (int)((v >> 5 & 31) << 3 | (v >> 7 & 7)),
+            b = (int)((v & 31) << 3 | (v >> 2 & 7));
+        unsigned int best = 0, best_distance = ~0u;
+
+        for (unsigned int i = 0; i < 256 && best_distance; ++i) {
+            int dr = r - (int)(colours[i] >> 16), dg = g - (int)(colours[i] >> 8 & 255), db = b - (int)(colours[i] & 255);
+            /* weighted a little as the eye weighs them */
+            unsigned int distance = (unsigned int)(3 * dr * dr + 4 * dg * dg + 2 * db * db);
+
+            if (distance < best_distance)
+                best_distance = distance, best = i;
+        }
+        c->nearest[v] = (uint8_t)best;
+    }
+    c->have_palette = 1;
+    return 0;
+}
+
+static void unpack_clut(const struct context *c, const uint8_t *from, uint8_t *rgba, unsigned int width)
+{
+    for (unsigned int x = 0; x < width; ++x, rgba += 4) {
+        uint32_t v = c->palette[from[x]];
+
+        rgba[0] = (uint8_t)(v >> 16);
+        rgba[1] = (uint8_t)(v >> 8);
+        rgba[2] = (uint8_t)v;
+        rgba[3] = 255;
+    }
+}
+
+static void pack_clut(const struct context *c, const uint8_t *rgba, uint8_t *to, unsigned int width)
+{
+    for (unsigned int x = 0; x < width; ++x, rgba += 4)
+        to[x] = c->nearest[(rgba[0] >> 3) << 10 | (rgba[1] >> 3) << 5 | rgba[2] >> 3];
+}
+
 /* The target's pixels into the colour texture. */
 static int load(struct render3d *r, const struct r3d_memory *memory, struct context *c)
 {
@@ -575,12 +633,15 @@ static int load(struct render3d *r, const struct r3d_memory *memory, struct cont
     size_t row = (size_t)c->target.width * l->bytes;
     uint8_t *pixels = scratch(r, row + (size_t)c->target.width * c->target.height * 4);
 
-    if (!pixels)
+    if (!pixels || (l->bytes == 1 && palette_update(memory, c)))
         return -1;
     for (uint32_t y = 0; y < c->target.height; ++y) {
         if (memory->read(memory->self, c->target.address + y * c->target.bytes_per_row, pixels, row))
             return -1;
-        unpack_row(l, pixels, pixels + row + (size_t)y * c->target.width * 4, c->target.width);
+        if (l->bytes == 1)
+            unpack_clut(c, pixels, pixels + row + (size_t)y * c->target.width * 4, c->target.width);
+        else
+            unpack_row(l, pixels, pixels + row + (size_t)y * c->target.width * 4, c->target.width);
     }
     glBindTexture(GL_TEXTURE_2D, c->color);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)c->target.width, (GLsizei)c->target.height, GL_RGBA,
@@ -632,12 +693,15 @@ static int flush(struct render3d *r, const struct r3d_memory *memory, struct con
     height = (unsigned int)(c->y1 - c->y0);
     row = (size_t)width * l->bytes;
     pixels = scratch(r, (size_t)width * height * 4 + row);
-    if (!pixels)
+    if (!pixels || (l->bytes == 1 && palette_update(memory, c)))
         return -1;
     glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
     glReadPixels(c->x0, c->y0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, pixels + row);
     for (unsigned int y = 0; y < height; ++y) {
-        pack_row(l, pixels + row + (size_t)y * width * 4, pixels, width);
+        if (l->bytes == 1)
+            pack_clut(c, pixels + row + (size_t)y * width * 4, pixels, width);
+        else
+            pack_row(l, pixels + row + (size_t)y * width * 4, pixels, width);
         if (memory->write(memory->self,
                           c->target.address + (uint32_t)(c->y0 + (int)y) * c->target.bytes_per_row +
                               (uint32_t)c->x0 * l->bytes,
@@ -1361,6 +1425,8 @@ static int target(struct render3d *r, const struct r3d_memory *memory, const str
         return -1;
     if (c->target.address != t->address || c->target.format != t->format)
         c->loaded = 0;
+    if (l->bytes == 1 && !t->palette)
+        return -1;
     c->target = *t;
     return 0;
 }
