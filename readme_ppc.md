@@ -63,6 +63,12 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
     PC order (R5G6B5PC).
 - Write access to the sound card's recording buffer, and better reports of
   fatal faults.
+- **Injected calls stop only at their own syscall.** After the sound
+  driver's mmap the supervisor injects an mprotect into the emulator. A
+  signal handler that runs first is now let through: before, its syscalls
+  were taken for the injected call, the handler never returned, every
+  signal stayed blocked and the emulator slept forever (MKD DeathTrial hung
+  at startup in about one run of three).
 
 ### 3D libraries (amiga/warp3d, amiga/gl, amiga/minigl)
 
@@ -86,8 +92,13 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   - Warp3D V4 draws texture unit 0 only.
   - minigl's MGLLockBack returns FALSE.
   - Paletted textures are expanded when they are uploaded.
-  - The CLUT (8-bit) Workbench is not a Warp3D destination yet; use a
-    16-bit Workbench for 3D in windows.
+  - 8-bit (CLUT) screens and the 8-bit Workbench are Warp3D destinations:
+    the library sends the screen's palette (re-read at every
+    W3D_LockHardware), the renderer maps each colour to the nearest pen.
+    Expect the banding of 256 colours. W3D_GetScreenmodeList and
+    W3D_BestModeID still offer 15 bits and more only. The GL libraries
+    (agl, minigl) do not draw into CLUT bitmaps through Warp3D: they keep
+    their own pen conversion (GLN_SWAP_PENS).
 
 Design and details: work/docs/W3_GPU_PRESENTER.md, W4_3D_NOTES.md and
 W5_GL_APIS.md.
@@ -100,7 +111,7 @@ W5_GL_APIS.md.
 | powerpc.elf | its i386 half: the FIFO to the daemon, and the wake-up hook | `LIBS:powerpc.elf` |
 | ppc.library | PowerUp: the ELF loader, tasks, the 68k side of ports | `LIBS:ppc.library` |
 | Warp3DPPC.library | version 4: 84 PPC stubs that call Warp3D.library | `LIBS:Warp3DPPC.library` |
-| runelf | starts a PowerUp ELF program from the Shell: `runelf PROGRAM [ARGS]` | `C:runelf` |
+| runelf | starts a PowerUp ELF program from the Shell: `runelf PROGRAM [ARGS]`; with no arguments it only opens ppc.library, which makes ELF programs start by name (put `runelf` in S:User-Startup) | `C:runelf` |
 | wbrun | starts a program as Workbench would (for tests): `wbrun DRAWER NAME [STACK]` | `C:wbrun` |
 | amithlon-ppc | the daemon with the PPC CPU (in the initramfs) | `/amithlon-ppc` |
 
@@ -118,7 +129,18 @@ W5_GL_APIS.md.
   - an ELF loader with REL/RELA, SDA and imports;
   - all 150 kernel functions of EGCS-WarpUP's protos;
   - timer objects, threads, message ports and port lists on both sides;
-  - the symbol scan hook of PPCGetObjectAttrs.
+  - the symbol scan hook of PPCGetObjectAttrs;
+  - ELF programs by name: once ppc.library is open it patches LoadSeg and
+    NewLoadSeg. An ELF file that dos.library cannot load becomes a small
+    68k segment that loads the object and runs it as runelf does, from
+    the Shell (`lha v x.lha`) or from a Workbench icon;
+  - exception and task hooks: PPCSetAttrs takes PPCINFOTAG_EXCEPTIONHOOK,
+    PPCINFOTAG_TASKHOOK and PPCINFOTAG_REMTASKHOOK, PPCCreateTask and
+    PPCSetTaskAttrs a task's own PPCTASKTAG_EXCEPTIONHOOK. A crash reaches
+    the hooks as an ExceptionMsg with all registers, DAR and SRR0
+    (EXCEPTION_DACCESS, _IACCESS, _PROGRAM), a normal end as
+    EXCEPTION_FINISHTASK. Task hooks hear of create, delete and set. A
+    crashed task cannot be resumed, so a hook's return value is ignored.
 - **Memory:** the daemon maps the Amiga's memory, video memory included,
   at the same addresses.
   - Reads of the custom chip registers (0xdff000) and CIAs (0xbfd000) see
@@ -230,29 +252,34 @@ In Amithlon under QEMU:
   `--wb-depth 16` sets a 16-bit Workbench.
 - `tests/run_parallel.py` boots several runs at once. Each stops as soon
   as its commands are done (`rundone`, `boot.py --until`).
-- 68k tests: w3d_test, agl_test, es_test, mgl_test, screen_test (a band
-  per pixel format), warpos_test, powerup_test.
+- 68k tests: w3d_test, clut_test (Warp3D on an 8-bit screen and in a
+  window on the 8-bit Workbench), agl_test, es_test, mgl_test, screen_test
+  (a band per pixel format), warpos_test, powerup_test.
+- tests/ppc/jobs_loadseg.txt: lha and arc started by name after a bare
+  `runelf` (run with `tests/run_parallel.py --jobs 1`).
 
 ### Results (December 2026)
 
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 53/53 |
+| w3d_host | 65/65 |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
 | w3d_test (in Amithlon) | 28/28 |
+| clut_test (in Amithlon, 8-bit Workbench) | 14/14 |
+| jobs_loadseg (lha, arc by name, in Amithlon) | 2/2 |
 | agl_test | 19/19 |
 | es_test (ES 2 / ES 3) | 24/24, 36/36 |
 | warpos_test | 20/20 |
-| powerup_test | 18/18 |
+| powerup_test (with the hook checks) | 28/28 |
 
 ### Software
 
 | Program | API | State |
 |---|---|---|
 | wipEout 2097, WarpOS port (CD image) | WarpOS + Warp3D | intro, menus and races draw with correct colours (needs the byte-swapping window) |
-| MKD DeathTrial | WarpOS + Warp3D | draws with correct colours; sometimes never opens its screen (see below) |
+| MKD DeathTrial | WarpOS + Warp3D | draws with correct colours; opens its screen every time since the supervisor fix (6 of 6 runs; one in three hung before) |
 | gears_ppc (3.9 CD) | WarpOS + Warp3D | runs at 640x480 and 320x240 |
 | MKD ProGearSpec | WarpOS | runs from Workbench (needs dbplayer.library V2) |
 | wipEout 68k | agl + aglu/aglut | runs, no banding |
@@ -264,15 +291,16 @@ In Amithlon under QEMU:
 | crc2, PPCUnArj, AFinch, AFlops, bzip2, lha, arc, siod, musicin, dhry | WarpOS / PowerUp | run (in ppc_host and in Amithlon) |
 | ppclibemu timerobj, threadtest, hello_world, msgtest, portlists, objattr_demo | PowerUp | run |
 | bzip2 writing to FFS, mpencode | PowerUp | fail through bugs of their own (also on real hardware) |
-| ImuBox | agl through aglut | GL calls arrive, but no window ever opens |
-| PixelOMania | | no window |
+| ImuBox (68k) | agl through aglut | plays in its window on the 8-bit Workbench; with nobody at the keys it reaches Game Over and quits after about 18 s |
+| PixelOMania | WarpOS | opens its window and draws (about 60 of its 100 rows), then quits by itself after about 16 s |
 
 ## Still open
 
-- ImuBox and PixelOMania open no window.
-- Warp3D on an 8-bit (CLUT) Workbench.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
   measured.
-- The ELF LoadSeg patch: start PowerUp programs with `runelf` instead.
-- PowerUp exception and task hooks.
+- PPCStartTask and PPCStopTask (PowerUp's debugger interface) do nothing;
+  exception hooks cannot resume a crashed task.
+- Programs that end on their own need screenshots taken while they run:
+  ImuBox and PixelOMania looked as if they opened no window, but they had
+  already quit before the screenshots at 120 s.
