@@ -402,9 +402,13 @@ static int supervise(void)
 
             if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info) < 0)
                 fatal("could not read a task's system call");
-            if (task->injected && event != PTRACE_EVENT_SECCOMP) {
+            if (task->injected && event != PTRACE_EVENT_SECCOMP &&
+                sound_injected_stop(task, info.op == PTRACE_SYSCALL_INFO_EXIT ? (long)info.exit.rval : 0)) {
                 /* The call the supervisor made the task do (sound.h). */
-                sound_injected_stop(task, info.op == PTRACE_SYSCALL_INFO_EXIT ? (long)info.exit.rval : 0);
+            } else if (task->injected && event != PTRACE_EVENT_SECCOMP && !task->in_call) {
+                /* While that call is due the task is traced at every
+                 * call: this is one the filter did not select, made by a
+                 * signal handler that ran first. */
             } else if (event == PTRACE_EVENT_SECCOMP) {
                 if (info.op != PTRACE_SYSCALL_INFO_SECCOMP || task->in_call)
                     fatal("unexpected system call entry");

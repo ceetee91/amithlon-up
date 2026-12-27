@@ -231,20 +231,37 @@ static int sound_mmap_exit(struct task *task, long result)
     return 1;
 }
 
-/* A stop of the call sound_mmap_exit made: at its entry nothing is to be
- * done, at its exit the task's own registers come back, with the result of
- * its mmap. */
-static void sound_injected_stop(struct task *task, long result)
+/* A system call stop while the call sound_mmap_exit made is due. Returns 1
+ * if it is that call's: at its entry nothing is to be done, at its exit
+ * the task's own registers come back, with the result of its mmap.
+ *
+ * It need not be. A signal (the timer's) can come before the task gets
+ * back to its int $0x80, and then its handler runs first, with every
+ * signal blocked, and makes calls of its own. Taking one of those for the
+ * mprotect put the mmap's registers back in the middle of the handler: its
+ * sigreturn never came, and the emulator went on with every signal
+ * blocked, until its next wait for one (sigsuspend) never ended. MKD
+ * DeathTrial hung so, when it started its music, in about one run of
+ * three. The call is the injected one only at the address of that int
+ * $0x80 and with its number. */
+static int sound_injected_stop(struct task *task, long result)
 {
+    struct user_regs_struct regs;
+
+    if (ptrace(PTRACE_GETREGS, task->pid, 0, &regs) < 0)
+        fatal("could not read a task's registers");
+    if (regs.orig_rax != I386_MPROTECT || regs.rip != task->injected_regs.rip)
+        return 0;
     if (task->injected == 1) {
         task->injected = 2;
-        return;
+        return 1;
     }
     if (result)
         print("supervisor: making the sound card's recording buffer writable failed (%ld)\n", result);
     if (ptrace(PTRACE_SETREGS, task->pid, 0, &task->injected_regs) < 0)
         fatal("could not change a task's registers");
     task->injected = 0;
+    return 1;
 }
 
 /* A traced system call of the task has ended with this result. */
