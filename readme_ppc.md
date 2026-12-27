@@ -292,7 +292,7 @@ In Amithlon under QEMU:
 | ppclibemu timerobj, threadtest, hello_world, msgtest, portlists, objattr_demo | PowerUp | run |
 | bzip2 writing to FFS, mpencode | PowerUp | fail through bugs of their own (also on real hardware) |
 | ImuBox (68k) | agl through aglut | plays in its window on the 8-bit Workbench; with nobody at the keys it reaches Game Over and quits after about 18 s |
-| PixelOMania | WarpOS | opens its window and draws (about 60 of its 100 rows), then quits by itself after about 16 s |
+| PixelOMania | WarpOS | fills its borderless 200x100 window with stripes of pens 1 and 3 (the source flips the pen every pixel), then quits by itself, as written |
 
 ## Still open
 
