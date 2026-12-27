@@ -106,7 +106,13 @@ def main():
         with open(script, 'w', newline='\n') as f:
             f.write('\n'.join(lines[:2] + ['Wait %d' % a.after_wb] + lines[2:]))
         xdftool(disk, 'write', script, 'Test/run-script')
-        lines = ['; written by tests/amiga_run.py', 'Run >NIL: Execute SYS:Test/run-script', '']
+        # a copy of Execute of its own, by its path: the resident one would still be in use
+        # when the Startup-Sequence does "Resident Execute REMOVE", which then crashes
+        execute = os.path.join(a.out, 'Execute')
+        xdftool(disk, 'read', 'C/Execute', execute)
+        xdftool(disk, 'write', execute, 'Test/Execute')
+        xdftool(disk, 'protect', 'Test/Execute', 'rwed')
+        lines = ['; written by tests/amiga_run.py', 'Run >NIL: SYS:Test/Execute SYS:Test/run-script', '']
     with open(startup, 'w', newline='\n') as f:
         f.write('\n'.join(lines))
     xdftool(disk, 'write', startup, 'S/User-Startup')
