@@ -188,6 +188,34 @@ static void kick_emulator(void)
     kill(emulator, EMULATOR_SIGNAL);
 }
 
+/* PPC code of 1998 reads the Amiga's chip registers now and then, as it
+ * could over the bus of a PPC card: GLSokoban reads JOY0DAT (0xdff00c).
+ * Amithlon has no chipset, and the emulator has no memory there; pages of
+ * idle hardware stand in, private to this process: the custom chips read
+ * 0 (no mouse movement) except POTINP (0xdff016, buttons not pressed), the
+ * CIAs read 0xff (their buttons are active low). What is written stays
+ * there and does nothing. */
+static void chip_registers(void)
+{
+    static const struct {
+        uint32_t start, size;
+        int fill;
+    } pages[] = {{0xbfd000, 0x2000, 0xff}, {0xdff000, 0x1000, 0}};
+
+    for (unsigned int i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
+        uint8_t *at = mmap(amiga + pages[i].start, pages[i].size, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+
+        if (at == MAP_FAILED) {
+            say("no stand-in for the chip registers at 0x%06x: %s\n", pages[i].start, strerror(errno));
+            continue;
+        }
+        memset(at, pages[i].fill, pages[i].size);
+        if (pages[i].start == 0xdff000)
+            at[0x16] = at[0x17] = 0xff;     /* POTINP */
+    }
+}
+
 static int map_emulator(int fresh)
 {
     char path[64], line[512];
@@ -244,6 +272,7 @@ static int map_emulator(int fresh)
         bytes += end - start;
     }
     fclose(maps);
+    chip_registers();
     range_count = count < MAX_RANGES ? count : MAX_RANGES;
     if (fresh)
         say("the emulator (%d): %u mappings, %llu MiB of Amiga memory\n", (int)emulator, count,
