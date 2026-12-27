@@ -16,6 +16,12 @@ with the emulator's write_log (serial.log).
 For machines too slow for drive.py's typing and clicking: software
 emulation (boot.py --accel tcg) loses keys and double clicks.
 
+--after-wb SECONDS runs the lines that long after the startup goes on to
+LoadWB (in the background), for programs that open windows on the
+Workbench: run before it, they end up behind its drawer window.
+--wb-depth 16 gives the Workbench a screen of 640x480 in that
+many bits instead of 8: Warp3D draws into no screen of 8 bits.
+
 Needs amitools' xdftool (pip install amitools): XDFTOOL names it.
 """
 import argparse
@@ -51,6 +57,10 @@ def main():
     p.add_argument('--done', metavar='RUNDONE',
                    help='the rundone tool (needs powerpc.library): the machine stops as soon as the commands end')
     p.add_argument('--disk', default=PRISTINE_DISK, help='the boot disk to copy (default: the original)')
+    p.add_argument('--after-wb', type=int, default=0, metavar='SECONDS',
+                   help='run the lines in the background, this long after LoadWB')
+    p.add_argument('--wb-depth', type=int, choices=(8, 16), default=8,
+                   help="the Workbench screen's bits per pixel")
     p.add_argument('boot', nargs='*', help='options for boot.py, after --')
     a = p.parse_args()
 
@@ -91,9 +101,29 @@ def main():
         lines += ['Wait 2', 'SYS:Test/rundone >>SYS:Test/out.txt']   # Wait: the file system's own delayed writes first
     lines += ['']
     startup = os.path.join(a.out, 'User-Startup')
+    if a.after_wb:
+        script = os.path.join(a.out, 'run-script')
+        with open(script, 'w', newline='\n') as f:
+            f.write('\n'.join(lines[:2] + ['Wait %d' % a.after_wb] + lines[2:]))
+        xdftool(disk, 'write', script, 'Test/run-script')
+        lines = ['; written by tests/amiga_run.py', 'Run >NIL: Execute SYS:Test/run-script', '']
     with open(startup, 'w', newline='\n') as f:
         f.write('\n'.join(lines))
     xdftool(disk, 'write', startup, 'S/User-Startup')
+    if a.wb_depth != 8:
+        # ScreenModePrefs: 4 reserved longs, the display ID (the emulator's 640x480: 0x50061000 in
+        # 8 bits, 0x50061100 in 16 (RGB16PC)), width, height, depth, control
+        # (1: autoscroll), in a FORM PREF with its PRHD
+        import struct
+        scrm = struct.pack('>4LL4H', 0, 0, 0, 0, 0x50061100,
+                           0xffff, 0xffff, a.wb_depth, 1)
+        body = b'PREF' + b'PRHD' + struct.pack('>L', 6) + bytes(6) + b'SCRM' + struct.pack('>L', len(scrm)) + scrm
+        prefs = os.path.join(a.out, 'screenmode.prefs')
+        with open(prefs, 'wb') as f:
+            f.write(b'FORM' + struct.pack('>L', len(body)) + body)
+        subprocess.run([os.environ.get('XDFTOOL', 'xdftool'), disk, 'delete', 'Prefs/Env-Archive/Sys/screenmode.prefs'],
+                       capture_output=True)
+        xdftool(disk, 'write', prefs, 'Prefs/Env-Archive/Sys/screenmode.prefs')
 
     if a.done:
         xdftool(disk, 'write', a.done, 'Test/rundone')
