@@ -1,0 +1,278 @@
+# 3D and PowerPC on Amithlon (branch `ppc`)
+
+This fork of Amithlon adds two things to the runtime of [README.md](README.md):
+
+- **3D graphics through the PC's GPU.** Warp3D, MiniGL, StormMESA's
+  agl.library (OpenGL 1.2), minigl.library (PiStorm3D's shared MiniGL) and
+  OpenGL ES 2.0 and 3.x are all drawn by Mesa on the host. These are the
+  same APIs that QuarkTex NG offers under WinUAE.
+- **A PowerPC card.** powerpc.library (WarpOS), ppc.library (PowerUp) and
+  Warp3DPPC.library run PPC programs on an emulated PowerPC CPU with an
+  x86-64 JIT. The CPU runs next to the 68k emulator and shares its memory.
+
+As in the rest of the project, nothing of Amithlon or AmigaOS is in this
+tree. The 68k emulator stays the unmodified original. Everything here is
+either a Linux program next to it or an Amiga library loaded from LIBS:.
+
+## The pieces
+
+```
+ 68k program ─► Warp3D.library / agl / minigl / ogles2 / ogles3.library (68k)
+                      │ fastcall into warp3d.elf (i386, loaded by the emulator)
+                      ▼
+                 ring of commands in Amiga memory + /dev/amithlon_3d doorbell
+                      ▼
+                 amithlon-gl (x86-64, Mesa: GBM, EGL, GL/GLES)
+                 ├─ Warp3D renderer (render3d.c), GL stream (glstream.c)
+                 └─ GPU presenter: shows the Amiga screen through KMS
+
+ PPC program ─► powerpc.library (WarpOS) / ppc.library (PowerUp) (68k)
+                      │ powerpc.elf (i386, in the emulator) → FIFO /run/amithlon-ppc
+                      ▼
+                 amithlon-ppc (x86-64): PPC CPU + JIT, one thread per PPC task,
+                 the WarpOS and PowerUp kernels, Warp3DPPC → Warp3D.library
+```
+
+### Kernel module `amithlon_fb` (kernel/amithlon_fb)
+
+- Video memory with tracked writes, and the emulator's drawing commands
+  (fill, copy, template, line) done in the kernel.
+- `/dev/amithlon_3d`: the doorbell of the 3D renderer.
+- `AMITHLON_FB_SET_POINTER`, with `POLLPRI` when the pointer moves: the
+  pointer is shown as a KMS cursor.
+- `AMITHLON_FB_GET_MODE` (ioctl 6) gives the mode shown. The PPC daemon
+  uses it to know when video memory holds a 16-bit PC-format screen.
+- Fixes:
+  - a race that made pages stop being shown after one write (seen as bands
+    in windows);
+  - template colours on 16-bit screens (text drawn in the wrong colour).
+
+### Supervisor (userspace/supervisor)
+
+- **The GPU presenter.** `amithlon-gl` (userspace/gl) shows the screen
+  through the GPU:
+  - colour conversion and scaling run in a shader;
+  - only changed rows are uploaded;
+  - frames are page-flipped at vertical blank.
+
+  If it can't start, the supervisor's own CPU presenter takes over.
+- **More screen modes for Picasso96:**
+  - four 320-pixel-wide modes (320x200, 320x240, 320x256, 320x400);
+  - 15-bit screens (R5G5B5PC, R5G5B5);
+  - 16-bit screens in the Amiga's byte order (R5G6B5), next to the usual
+    PC order (R5G6B5PC).
+- Write access to the sound card's recording buffer, and better reports of
+  fatal faults.
+
+### 3D libraries (amiga/warp3d, amiga/gl, amiga/minigl)
+
+| Library | Version | API | Install as |
+|---|---|---|---|
+| Warp3D.library | 4.0 | Warp3D V3 plus V4's vertex arrays and face culling | `LIBS:Warp3D.library` |
+| warp3d.elf | | the i386 half of every library below; it encodes the commands | `LIBS:warp3d.elf` |
+| agl.library | 2.0 | StormMESA 3.1, OpenGL 1.2 (489 LVOs) | `LIBS:agl.library` |
+| minigl.library | 29.1 | PiStorm3D's shared MiniGL (dispatch ABI 5, 205 entries) | `LIBS:minigl.library` |
+| ogles2.library | | OpenGL ES 2.0 (PiStorm ogles2 SDK 1.3) | `LIBS:ogles2.library` |
+| ogles3.library | | OpenGL ES 3.0/3.1 (380 entries) | `LIBS:ogles3.library` |
+| libmgl.a | | MiniGL 1.x on Warp3D, linked into 68k programs | (link library) |
+
+- StormMESA's aglu, aglut, agle and aglsmap libraries run on our
+  agl.library unchanged. Take them from Aminet (util/libs/StormMesa_*).
+  wipEout 68k needs aglu and aglut.
+- A context on a window draws into a bitmap of its own. On swap it is
+  copied into the window, so other windows clip it. A fullscreen context
+  draws into the screen's bitmap.
+- Limits:
+  - Warp3D V4 draws texture unit 0 only.
+  - minigl's MGLLockBack returns FALSE.
+  - Paletted textures are expanded when they are uploaded.
+  - The CLUT (8-bit) Workbench is not a Warp3D destination yet; use a
+    16-bit Workbench for 3D in windows.
+
+Design and details: work/docs/W3_GPU_PRESENTER.md, W4_3D_NOTES.md and
+W5_GL_APIS.md.
+
+### PowerPC (amiga/ppc, userspace/ppc)
+
+| File | What | Install as |
+|---|---|---|
+| powerpc.library | WarpOS (68k side) | `LIBS:powerpc.library` |
+| powerpc.elf | its i386 half: the FIFO to the daemon, and the wake-up hook | `LIBS:powerpc.elf` |
+| ppc.library | PowerUp: the ELF loader, tasks, the 68k side of ports | `LIBS:ppc.library` |
+| Warp3DPPC.library | version 4: 84 PPC stubs that call Warp3D.library | `LIBS:Warp3DPPC.library` |
+| runelf | starts a PowerUp ELF program from the Shell: `runelf PROGRAM [ARGS]` | `C:runelf` |
+| wbrun | starts a program as Workbench would (for tests): `wbrun DRAWER NAME [STACK]` | `C:wbrun` |
+| amithlon-ppc | the daemon with the PPC CPU (in the initramfs) | `/amithlon-ppc` |
+
+- **The CPU:**
+  - a PowerPC 604e interpreter with FPU, compared with qemu-powerpc, plus
+    an x86-64 JIT of basic blocks;
+  - the JIT's code is flushed on icbi, on the cache calls and at every
+    RunPPC.
+- **WarpOS:**
+  - RunPPC, WaitForPPC and Run68K, nested both ways;
+  - tasks (CreateTaskPPC, and CreatePPCTask from the 68k);
+  - signals, semaphores, ports, messages and memory;
+  - programs started from Workbench.
+- **PowerUp:**
+  - an ELF loader with REL/RELA, SDA and imports;
+  - all 150 kernel functions of EGCS-WarpUP's protos;
+  - timer objects, threads, message ports and port lists on both sides;
+  - the symbol scan hook of PPCGetObjectAttrs.
+- **Memory:** the daemon maps the Amiga's memory, video memory included,
+  at the same addresses.
+  - Reads of the custom chip registers (0xdff000) and CIAs (0xbfd000) see
+    idle chips instead of faulting.
+- **The byte-swapping window of a PPC graphics card.** CyberVision PPC and
+  BVision let PPC code write big-endian pixels into a 16-bit PC-format
+  screen, and the card swapped the bytes. MKD DeathTrial and wipEout 2097
+  depend on this.
+  - While the screen shown is 16 bits in PC byte order, PPC reads and
+    writes of video memory (0x60000000–0x63ffffff) swap each 16-bit pair.
+    The interpreter and the JIT both do this.
+  - 68k code sees video memory unchanged.
+  - It follows mode switches within 20 ms.
+
+Design and details: work/docs/PPC_DESIGN.md, PPC_API_RESEARCH.md and PPC.md.
+
+## Building
+
+Everything builds on Linux, or in the build VM from macOS (work/tools/vm).
+You need:
+
+- clang/LLVM, for the kernel and the modules;
+- an x86-64 gcc with glibc, a static glibc, and the Mesa and libdrm
+  development files (`:amd64` packages when cross-building);
+- i686 binutils and gcc (`i686-linux-gnu-*`), for warp3d.elf and
+  powerpc.elf;
+- bebbo's m68k-amigaos-gcc (`$HOME/opt/amiga/bin`);
+- clang and ld.lld with the PowerPC target, for the PPC halves of the
+  tests;
+- amitools (`xdftool`), for the disk images of the tests.
+
+```
+cd runtime
+export PATH=$HOME/opt/amiga/bin:$HOME/venv-amitools/bin:$PATH
+
+# Amiga side: libraries, i386 halves and the 68k tests, into build/<dir>
+sh amiga/warp3d/build.sh     # build/warp3d: Warp3D.library, warp3d.elf, w3d_test, screen_test, ...
+sh amiga/gl/build.sh         # build/agl: agl, ogles2, ogles3, minigl.library and their tests
+sh amiga/minigl/build.sh     # build/minigl: libmgl.a, mgl_test
+sh amiga/ppc/build.sh        # build/ppc: powerpc/ppc/Warp3DPPC.library, powerpc.elf, runelf, wbrun, tests
+
+# Linux side: kernel, modules, supervisor, amithlon-gl (GL=1), amithlon-ppc (PPC=1)
+make GL=1 PPC=1 TARGET_CC="x86_64-linux-gnu-gcc -m64" GL_CC=x86_64-linux-gnu-gcc initramfs
+
+# a USB stick image, as in README.md
+python3 mkusb.py -o build/amithlon-usb.img
+```
+
+- `make gl` builds only amithlon-gl, and `make ppc` only amithlon-ppc.
+- With GL=1 the initramfs is about 84 MB instead of 13, because Mesa and
+  LLVM come with it. Under QEMU give it 1 GB or more (`boot.py --memory 1024`).
+- `glgen.py` (amiga/gl) and `mkw3dppc.py` (amiga/ppc) generate the
+  `*.auto.*` files and `include/amithlon_w3dppc.h`. Run them again when
+  the GL function list or Warp3D's functions change. `amiga/ppc/build.sh`
+  checks that the header is current.
+
+Put the Amiga files into the Amiga's LIBS: and C:, using the "Install as"
+names in the tables above. Do it from the Amiga, or with
+`tests/amiga_run.py --file build/ppc/powerpc.library:LIBS/powerpc.library ...`
+for a test disk.
+
+## Settings
+
+The settings below are kernel command-line options:
+
+- on a stick, `mkusb.py --append "..."` (every entry) or `--options`
+  (one entry);
+- under QEMU, `boot.py --append "..."`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `amithlon.presenter=cpu` | GPU | Show the screen with the supervisor's CPU presenter instead of amithlon-gl |
+| `amithlon.scale=fit\|integer\|stretch` | fit | How the Amiga screen is scaled to the panel |
+| `amithlon.cursor=0` | KMS cursor | The emulator draws the mouse pointer itself |
+| `amithlon.accel=off` | on | amithlon_fb refuses the emulator's drawing commands (the emulator draws itself) |
+| `amithlon.accel=none` | | No amithlon_fb at all: plain framebuffer, no GPU presenter, no 3D |
+| `amithlon.vram=N` | 64 | Video memory in MiB (16–256) |
+| `amithlon.rgb15=be\|pc` | both | Offer 15-bit screens only in the Amiga's (be) or the PC's (pc) byte order |
+| `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
+| `amithlon.trace3d=1` | off | Log Warp3D state changes |
+| `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
+| `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
+| `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
+| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results |
+
+- The PPC daemon starts when `/amithlon-ppc` is in the initramfs (PPC=1).
+  The 3D renderer starts when `/gl` is in it (GL=1).
+- The 15- and 16-bit modes appear in ScreenMode prefs and BestModeID like
+  the others. For 3D in a window, set the Workbench to a 16-bit mode.
+
+## Testing
+
+Most tests need no Amithlon. They run on the build machine, which is
+faster and never gets stuck:
+
+| Test | What | Command |
+|---|---|---|
+| tests/ppc_cpu | the PPC CPU against qemu-powerpc: C programs and random instructions, interpreted and JIT | `HOST=x86_64 JIT=1 sh tests/ppc_cpu/run.sh` |
+| tests/ppc_cpu/swap_test | the byte-swapping window, interpreted and JIT | `cc -O2 -o swap_test tests/ppc_cpu/swap_test.c userspace/ppc/ppc_cpu.c userspace/ppc/ppc_jit.c -lm && ./swap_test && ./swap_test --jit` (in runtime/) |
+| tests/ppc_host | real 68k PPC programs on Musashi with exec/dos in C and the real libraries; jobs in parallel | `sh tests/ppc_host/build.sh && tests/ppc_host/run_jobs.py --out build/host-jobs tests/ppc_host/jobs_aminet.txt` |
+| tests/gl_stream | GL commands through the encoders into glstream.c on llvmpipe | `sh tests/gl_stream/run.sh` |
+| tests/w3d_host | Warp3D's renderer on llvmpipe | `sh tests/w3d_host/run.sh` |
+
+In Amithlon under QEMU:
+
+- `tests/amiga_run.py` boots a copy of the disk, puts files on it, runs
+  Shell commands and takes screenshots. `--after-wb SECONDS` runs the
+  commands after the Workbench is up, so windows open in front of it.
+  `--wb-depth 16` sets a 16-bit Workbench.
+- `tests/run_parallel.py` boots several runs at once. Each stops as soon
+  as its commands are done (`rundone`, `boot.py --until`).
+- 68k tests: w3d_test, agl_test, es_test, mgl_test, screen_test (a band
+  per pixel format), warpos_test, powerup_test.
+
+### Results (December 2026)
+
+| Test | Result |
+|---|---|
+| gl_stream | 64/64 |
+| w3d_host | 53/53 |
+| ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
+| swap_test (interpreter and JIT) | pass |
+| w3d_test (in Amithlon) | 28/28 |
+| agl_test | 19/19 |
+| es_test (ES 2 / ES 3) | 24/24, 36/36 |
+| warpos_test | 20/20 |
+| powerup_test | 18/18 |
+
+### Software
+
+| Program | API | State |
+|---|---|---|
+| wipEout 2097, WarpOS port (CD image) | WarpOS + Warp3D | intro, menus and races draw with correct colours (needs the byte-swapping window) |
+| MKD DeathTrial | WarpOS + Warp3D | draws with correct colours; sometimes never opens its screen (see below) |
+| gears_ppc (3.9 CD) | WarpOS + Warp3D | runs at 640x480 and 320x240 |
+| MKD ProGearSpec | WarpOS | runs from Workbench (needs dbplayer.library V2) |
+| wipEout 68k | agl + aglu/aglut | runs, no banding |
+| gears68k | MiniGL | fullscreen and in a window |
+| GLSokoban | agl | in a window and fullscreen |
+| Bounce, Cybermand | Warp3D | draw (Cybermand with the swapping window on) |
+| PiStorm3D gears, cube, warp, library_test | minigl.library | draw |
+| BlockQuest, GLBench | GL | draw |
+| crc2, PPCUnArj, AFinch, AFlops, bzip2, lha, arc, siod, musicin, dhry | WarpOS / PowerUp | run (in ppc_host and in Amithlon) |
+| ppclibemu timerobj, threadtest, hello_world, msgtest, portlists, objattr_demo | PowerUp | run |
+| bzip2 writing to FFS, mpencode | PowerUp | fail through bugs of their own (also on real hardware) |
+| ImuBox | agl through aglut | GL calls arrive, but no window ever opens |
+| PixelOMania | | no window |
+
+## Still open
+
+- ImuBox and PixelOMania open no window.
+- Warp3D on an 8-bit (CLUT) Workbench.
+- Real hardware: everything above was tested under QEMU, with Mesa on
+  llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
+  measured.
+- The ELF LoadSeg patch: start PowerUp programs with `runelf` instead.
+- PowerUp exception and task hooks.
