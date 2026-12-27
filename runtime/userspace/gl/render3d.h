@@ -48,6 +48,10 @@ void render3d_take_stats(struct render3d *renderer, struct render3d_stats *stats
  * if the format is not known. With rgba 0 only the bytes per pixel. */
 unsigned int render3d_pack_rgba(uint32_t format, const uint8_t *rgba, uint8_t *to, unsigned int width);
 
+/* Set by the program: log each new combination of drawing states once
+ * (boot option amithlon.trace3d). */
+extern int render3d_trace_states;
+
 /* Given by the program: one line for its log. */
 void render3d_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
 

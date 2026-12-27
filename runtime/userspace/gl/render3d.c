@@ -45,6 +45,7 @@ struct texture {
     GLuint name;
     uint32_t width, height;
     enum texel_kind kind;
+    uint32_t format;            /* W3D_*, for the trace */
     int has_mipmaps;
     uint32_t min_filter;
     struct texture *next;
@@ -920,6 +921,7 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
         texture->has_mipmaps = 0;
     }
     texture->kind = kind_of(t->format);
+    texture->format = t->format;
 
     pixels = scratch(r, (size_t)width * height * 4 + (size_t)width * bytes);
     if (!pixels)
@@ -989,6 +991,31 @@ static int is_list(uint32_t primitive)
     return primitive == R3D_TRIANGLES || primitive == R3D_LINES || primitive == R3D_POINTS;
 }
 
+int render3d_trace_states;
+
+/* With render3d_trace_states, each new way of drawing once in the log:
+ * the states that decide what a pixel becomes. */
+static void trace_state(const struct context *c, const struct texture *t, uint32_t enable)
+{
+    static uint32_t seen[96][9];
+    static unsigned int count;
+    const struct r3d_state *s = &c->state;
+    uint32_t key[9] = {enable, s->blend_source << 16 | s->blend_destination, s->texture_env,
+                       t ? t->format : 0, s->chroma_mode, s->chroma_low, s->chroma_high,
+                       s->alpha_function, (uint32_t)(s->alpha_reference * 255.0f)};
+
+    for (unsigned int i = 0; i < count; ++i)
+        if (!memcmp(seen[i], key, sizeof(key)))
+            return;
+    if (count == sizeof(seen) / sizeof(seen[0]))
+        return;
+    memcpy(seen[count++], key, sizeof(key));
+    render3d_log("3D: drawn with states 0x%x, blend %u/%u, env %u, texture format %u (%ux%u), chroma %u "
+                 "0x%x..0x%x, alpha test %u at %u\n",
+                 enable, s->blend_source, s->blend_destination, s->texture_env, key[3], t ? t->width : 0,
+                 t ? t->height : 0, s->chroma_mode, s->chroma_low, s->chroma_high, s->alpha_function, key[8]);
+}
+
 static void batch_draw(struct render3d *r)
 {
     static const GLenum modes[R3D_PRIMITIVES] = {GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_LINES,
@@ -1003,6 +1030,8 @@ static void batch_draw(struct render3d *r)
         return;
     if (r->applied != c)
         apply(r, c);
+    if (render3d_trace_states)
+        trace_state(c, t, enable);
     glUniform1i(r->u_texturing, t != 0);
     if (t) {
         glActiveTexture(GL_TEXTURE0);

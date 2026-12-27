@@ -413,6 +413,27 @@ int main(void)
         w3dn_flush(native, 1);
         CHECK("modulated red", near565(pixel16(bitmap, bpr, 10, 10), 128, 0, 0));
 
+        /* A texture's colour key, with W3D_CHROMATEST never enabled: the mode
+         * of W3D_SetChromaTestBounds switches the test on (Wipeout 2097
+         * relies on that). The red texel is rejected; what was drawn before
+         * (the modulated, darker red) stays. */
+        a.r = a.g = a.b = b.r = b.g = b.b = c.r = c.g = c.b = d.r = d.g = d.b = 1.0f;
+        w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_REPLACE, 0u));
+        CHECK("chroma bounds",
+              w3dn_chroma(tnative, args(3, 0xffff0000u, 0xffff0000u, (uint32_t)W3D_CHROMATEST_EXCLUSIVE)) ==
+                  W3D_SUCCESS);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&b, &d, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("keyed red not drawn", near565(pixel16(bitmap, bpr, 10, 10), 128, 0, 0));
+        CHECK("unkeyed green drawn", pixel16(bitmap, bpr, 50, 10) == 0x07e0);
+        /* disabled by the program: every texel is drawn */
+        w3dn_set_state(native, W3D_CHROMATEST, W3D_DISABLE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("chroma test disabled: red drawn", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+        w3dn_chroma(tnative, args(3, 0u, 0u, (uint32_t)W3D_CHROMATEST_NONE));
+
         /* a chunky (palette) texture of 1x1 */
         {
             uint32_t chunky = amiga_alloc(4), palette = amiga_alloc(1024), t2, n2;

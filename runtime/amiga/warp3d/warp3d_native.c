@@ -359,6 +359,7 @@ struct native_context {
     uint32_t sent_enable, sent_env, sent_chroma_mode, sent_chroma_low, sent_chroma_high;
     float sent_env_color[4];
     uint32_t front_face;        /* W3D_CW, W3D_CCW (W3D_SetFrontFace) */
+    int chroma_disabled;        /* W3D_CHROMATEST was disabled by the program */
 };
 _Static_assert(sizeof(struct native_context) <= W3DN_CONTEXT_BYTES, "W3DN_CONTEXT_BYTES is too small");
 
@@ -511,6 +512,8 @@ ELFFUN uint32_t w3dn_set_state(uint32_t native, uint32_t bit, uint32_t action)
         c->enable |= bit;
     else
         c->enable &= ~bit;
+    if (bit & W3D_CHROMATEST)
+        c->chroma_disabled = action == W3D_DISABLE;
     if (bit & DRAWN_STATES)
         c->state_dirty = 1;
     return W3D_SUCCESS;
@@ -858,6 +861,14 @@ static int send_state(struct native_context *c, struct native_texture *t)
         chroma_mode = t->chroma_mode;
         chroma_low = t->chroma_low;
         chroma_high = t->chroma_high;
+        /* The autodoc of W3D_SetChromaTestBounds has its mode switch the
+         * test on and off (W3D_CHROMATEST_NONE "disable chroma testing"),
+         * and programs rely on that: Wipeout 2097 sets black as the key of
+         * its textures and never enables W3D_CHROMATEST, and its HUD and
+         * the ships' shadows came out as black boxes. A texture's key is
+         * therefore used unless the program disabled W3D_CHROMATEST. */
+        if (chroma_mode != W3D_CHROMATEST_NONE && !c->chroma_disabled)
+            enable |= W3D_CHROMATEST;
     }
     if (enable != c->sent_enable || env != c->sent_env || chroma_mode != c->sent_chroma_mode ||
         chroma_low != c->sent_chroma_low || chroma_high != c->sent_chroma_high ||
