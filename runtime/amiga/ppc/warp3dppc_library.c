@@ -23,7 +23,7 @@
 #include "../../include/amithlon_w3dppc.h"
 
 #define VERSION 4
-#define REVISION 0
+#define REVISION 2      /* 4.2: programs of 2001 on (MadWizards, Encore) ask for it */
 #define R(reg) __asm(#reg)
 
 int start(void)
@@ -32,7 +32,7 @@ int start(void)
 }
 
 static const char name[] = "Warp3DPPC.library";
-static const char id[] = "Warp3DPPC.library 3.0 (26.12.2026) Amithlon, Warp3D for amithlon-ppc\r\n";
+static const char id[] = "Warp3DPPC.library 4.2 (27.12.2026) Amithlon, Warp3D for amithlon-ppc\r\n";
 
 struct ExecBase *SysBase;
 

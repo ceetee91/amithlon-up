@@ -447,7 +447,12 @@ void free_all(struct task *t, uint32_t owner, uint32_t pool)
 #define TASKPPC_POWERPCBASE 188
 #define TASKPPC_ID 208
 #define TASKPPC_NICE 212
+#define TASKPPC_MSGPORT 216     /* V15: the task's own port, made with it */
 
+static uint32_t port_new(struct task *t);
+static void port_delete(uint32_t address);
+
+/* With the lock held. */
 void warpos_init_taskppc(struct task *t, const char *name)
 {
     uint32_t p = t->taskppc, n = p + 256;
@@ -468,6 +473,9 @@ void warpos_init_taskppc(struct task *t, const char *name)
     wr32(p + TASKPPC_POWERPCBASE, library_base);
     wr32(p + TASKPPC_ID, t->id);
     wr32(p + TASKPPC_NICE, (uint32_t)t->nice);
+    /* tp_Msgport: programs of WarpOS V15 on (MadWizards' demos) wait on it
+     * at once (WaitPortPPC(FindTaskPPC(0)->tp_Msgport)) */
+    wr32(p + TASKPPC_MSGPORT, port_new(t));
 }
 
 static void signals_written(struct task *t)
@@ -658,6 +666,52 @@ static struct port *port_of(uint32_t address)
         if (p->address == address)
             return p;
     return 0;
+}
+
+/* A MsgPortPPC of task t, signalling it with a signal bit of its own; 0 if
+ * there is no bit or memory. With the lock held. */
+static uint32_t port_new(struct task *t)
+{
+    int bit = alloc_signal(t, -1);
+    uint32_t port = bit >= 0 ? pool_alloc(PORT_BYTES) : 0;
+    struct port *p = port ? calloc(1, sizeof(*p)) : 0;
+
+    if (!p) {
+        pool_free(port);
+        if (bit >= 0)
+            t->allocated &= ~(1u << bit);
+        return 0;
+    }
+    wr8(port + 8, NT_MSGPORT);
+    wr8(port + 14, 0);          /* PA_SIGNAL */
+    wr8(port + PORT_SIGBIT, (uint8_t)bit);
+    wr32(port + PORT_SIGTASK, t->taskppc);
+    list_new(port + PORT_MSGLIST);
+    list_new(port + 34);
+    semaphore_init(port + 48);
+    p->address = port;
+    p->next = ports;
+    ports = p;
+    return port;
+}
+
+/* Frees a port of port_new and its owner's signal bit. With the lock held. */
+static void port_delete(uint32_t address)
+{
+    if (!address)
+        return;
+    for (struct port **p = &ports; *p; p = &(*p)->next)
+        if ((*p)->address == address) {
+            struct port *gone = *p;
+            struct task *owner = task_of_taskppc(rd32(address + PORT_SIGTASK));
+
+            if (owner)
+                owner->allocated &= ~(1u << rd8(address + PORT_SIGBIT));
+            *p = gone->next;
+            free(gone);
+            pool_free(address);
+            return;
+        }
 }
 
 static uint32_t port_find(const char *name)
@@ -1042,47 +1096,15 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
     }
     case 50: {  /* CreateMsgPortPPC() */
         uint32_t port;
-        int bit;
-        struct port *p;
 
         lock();
-        bit = alloc_signal(t, -1);
-        port = bit >= 0 ? pool_alloc(PORT_BYTES) : 0;
-        p = port ? calloc(1, sizeof(*p)) : 0;
-        if (!p) {
-            pool_free(port);
-            if (bit >= 0)
-                t->allocated &= ~(1u << bit);
-            unlock();
-            return 0;
-        }
-        wr8(port + 8, NT_MSGPORT);
-        wr8(port + 14, 0);      /* PA_SIGNAL */
-        wr8(port + PORT_SIGBIT, (uint8_t)bit);
-        wr32(port + PORT_SIGTASK, t->taskppc);
-        list_new(port + PORT_MSGLIST);
-        list_new(port + 34);
-        semaphore_init(port + 48);
-        p->address = port;
-        p->next = ports;
-        ports = p;
+        port = port_new(t);
         unlock();
         return port;
     }
     case 51: {  /* DeleteMsgPortPPC(port) */
         lock();
-        for (struct port **p = &ports; *p; p = &(*p)->next)
-            if ((*p)->address == R(4)) {
-                struct port *gone = *p;
-                struct task *owner = task_of_taskppc(rd32(R(4) + PORT_SIGTASK));
-
-                if (owner)
-                    owner->allocated &= ~(1u << rd8(R(4) + PORT_SIGBIT));
-                *p = gone->next;
-                free(gone);
-                pool_free(R(4));
-                break;
-            }
+        port_delete(R(4));
         unlock();
         return 0;
     }
@@ -1119,8 +1141,11 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
         return found;
     }
     case 55: {  /* WaitPortPPC(port) */
-        uint32_t port = R(4), bit = 1u << rd8(port + PORT_SIGBIT);
+        uint32_t port = R(4), bit;
 
+        if (!port)
+            return 0;
+        bit = 1u << rd8(port + PORT_SIGBIT);
         lock();
         while (list_empty(port + PORT_MSGLIST))
             wait_signals(t, bit, 0);
@@ -1133,6 +1158,8 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
     case 57: {  /* GetMsgPPC(port) */
         uint32_t m;
 
+        if (!R(4))
+            return 0;
         lock();
         m = list_rem_head(R(4) + PORT_MSGLIST);
         unlock();
@@ -1374,6 +1401,8 @@ void warpos_reset(void)
  * memory stays: freeing it takes the 68k. */
 void warpos_task_gone(struct task *t)
 {
+    port_delete(rd32(t->taskppc + TASKPPC_MSGPORT));
+    wr32(t->taskppc + TASKPPC_MSGPORT, 0);
     for (struct semaphore *s = semaphores; s; s = s->next)
         if (s->owner == t) {
             s->owner = 0;

@@ -91,4 +91,9 @@ uint64_t ppc_time_base(struct ppc_cpu *cpu);
  * and does nothing, outside ppc_run. */
 int ppc_fault_now(void);
 
+/* The interpreter's store watch (a debugging aid; the JIT's stores pass by) */
+extern uint32_t ppc_watch_start, ppc_watch_size;
+extern void (*ppc_watch_hook)(struct ppc_cpu *cpu, uint32_t address, unsigned int bytes,
+                              uint64_t value);
+
 #endif

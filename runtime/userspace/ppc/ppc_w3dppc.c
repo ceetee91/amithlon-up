@@ -10,8 +10,51 @@
  * The stubs are an array of (native call, blr) pairs; the two longs
  * before the array are AMITHLON_W3DPPC_MAGIC and Warp3D.library's base. */
 #include <stdio.h>
+#include <string.h>
 #include "ppc_kernel.h"
 #include "../../include/amithlon_w3dppc.h"
+
+/* With amithlon.ppc_trace and amithlon.ppc_nojit: the first vertices given
+ * to W3D_DrawTriFan are watched, and each piece of code that stores into
+ * them later is told once, with the code around it, for finding what
+ * computes a program's vertices (a W3D_Vertex is 72 bytes on the PPC). A
+ * program that builds its vertices in place each frame shows its code at
+ * the second frame. */
+#define WATCHED_PCS 48
+static uint32_t watched_pcs[WATCHED_PCS];
+static unsigned int watched_count;
+
+static void vertex_store(struct ppc_cpu *cpu, uint32_t address, unsigned int bytes, uint64_t value)
+{
+    struct task *t = cpu->user;
+    uint32_t pc = cpu->pc;
+
+    for (unsigned int i = 0; i < watched_count; ++i)
+        if (watched_pcs[i] == pc)
+            return;
+    if (watched_count == WATCHED_PCS)
+        return;
+    watched_pcs[watched_count++] = pc;
+    say("task %u: watch: pc %08x stores %u bytes at +%u (in a vertex of 72: +%u) = %llx\n",
+        t->id, pc, bytes, address - ppc_watch_start, (address - ppc_watch_start) % 72,
+        (unsigned long long)value);
+    for (uint32_t line = pc - 4 * 96; line <= pc + 4 * 16; line += 32)
+        say("watch %08x: %08x %08x %08x %08x %08x %08x %08x %08x\n", line, rd32(line),
+            rd32(line + 4), rd32(line + 8), rd32(line + 12), rd32(line + 16), rd32(line + 20),
+            rd32(line + 24), rd32(line + 28));
+}
+
+static void watch_vertices(struct task *t, uint32_t triangles)
+{
+    uint32_t count = rd32(triangles), vertices = rd32(triangles + 4);
+
+    if (ppc_watch_hook || !vertices || count > 4096)
+        return;
+    say("task %u: watching %u vertices at 0x%08x\n", t->id, count, vertices);
+    ppc_watch_start = vertices;
+    ppc_watch_size = count * 72;
+    ppc_watch_hook = vertex_store;
+}
 
 int w3dppc_call(struct ppc_cpu *cpu, uint32_t index)
 {
@@ -40,6 +83,8 @@ int w3dppc_call(struct ppc_cpu *cpu, uint32_t index)
         if (tracing)
             say("task %u: %s(%08x, %08x, %08x) = %08x\n", t->id, amithlon_w3dppc_names[index], r3,
                 cpu->gpr[4], cpu->gpr[5], cpu->gpr[3]);
+        if (tracing && !strcmp(amithlon_w3dppc_names[index], "W3D_DrawTriFan"))
+            watch_vertices(t, regs[9]);
     }
     return 0;
 }

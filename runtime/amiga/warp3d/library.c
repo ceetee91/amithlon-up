@@ -40,7 +40,7 @@
 #include "warp3d_types.h"
 
 #define VERSION 4
-#define REVISION 0
+#define REVISION 2      /* 4.2: programs of 2001 on (MadWizards, Encore) ask for it */
 #define R(reg) __asm(#reg)
 
 int start(void)
@@ -49,7 +49,7 @@ int start(void)
 }
 
 static const char name[] = "Warp3D.library";
-static const char id[] = "Warp3D.library 4.0 (27.12.2026) Amithlon, OpenGL ES through Mesa\r\n";
+static const char id[] = "Warp3D.library 4.2 (27.12.2026) Amithlon, OpenGL ES through Mesa\r\n";
 
 struct ExecBase *SysBase;
 struct GfxBase *GfxBase;

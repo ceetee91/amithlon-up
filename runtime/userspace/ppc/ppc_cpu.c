@@ -102,8 +102,20 @@ static inline uint64_t load64(struct ppc_cpu *cpu, uint32_t a)
     return __builtin_bswap64(v);
 }
 
+/* A debugging aid: the interpreter's stores into [ppc_watch_start,
+ * ppc_watch_start + ppc_watch_size) are passed to ppc_watch_hook. */
+uint32_t ppc_watch_start, ppc_watch_size;
+void (*ppc_watch_hook)(struct ppc_cpu *cpu, uint32_t address, unsigned int bytes, uint64_t value);
+
+static inline void watch(struct ppc_cpu *cpu, uint32_t a, unsigned int n, uint64_t v)
+{
+    if (__builtin_expect(a - ppc_watch_start < ppc_watch_size, 0) && ppc_watch_hook)
+        ppc_watch_hook(cpu, a, n, v);
+}
+
 static inline void store32(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
+    watch(cpu, a, 4, v);
     if (swapped(cpu, a)) {
         swapped_store(cpu, a, 4, v);
         return;
@@ -116,6 +128,7 @@ static inline void store16(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
     uint16_t w = __builtin_bswap16((uint16_t)v);
 
+    watch(cpu, a, 2, v);
     if (swapped(cpu, a)) {
         swapped_store(cpu, a, 2, v);
         return;
@@ -125,6 +138,7 @@ static inline void store16(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 
 static inline void store8(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
+    watch(cpu, a, 1, v);
     if (swapped(cpu, a)) {
         swapped_store(cpu, a, 1, v);
         return;
@@ -134,6 +148,7 @@ static inline void store8(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 
 static inline void store64(struct ppc_cpu *cpu, uint32_t a, uint64_t v)
 {
+    watch(cpu, a, 8, v);
     if (swapped(cpu, a)) {
         swapped_store(cpu, a, 8, v);
         return;

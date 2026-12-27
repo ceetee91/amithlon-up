@@ -422,6 +422,9 @@ ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
     c->state.scissor_width = c->state.scissor_height = 0x7fff;
     c->state.chroma_mode = W3D_CHROMATEST_NONE;
     c->state.logic_op = W3D_LO_COPY;
+    /* W3D_MODULATE until W3D_SetTexEnv says otherwise: Warp3D 4.2a's
+     * W3D_CreateContext sets it, and W3D_Permedia2 clears its texture data
+     * (Permedia2 mode 0, modulate) */
     c->env = W3D_MODULATE;
     c->state_dirty = c->target_dirty = c->buffers_dirty = 1;
     return 0;

@@ -997,6 +997,24 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
             return -1;
         texels(t->format, source, palette, pixels + (size_t)i * width * 4, width);
     }
+    if (render3d_trace_states) {
+        /* what came: the mean colour, and the mean difference of
+         * neighbouring texels (pictures: small, noise: large) */
+        uint64_t sum[4] = {0, 0, 0, 0}, step = 0;
+        size_t n = (size_t)width * height;
+
+        for (size_t i = 0; i < n; ++i)
+            for (unsigned int k = 0; k < 4; ++k) {
+                sum[k] += pixels[i * 4 + k];
+                if (i % width)
+                    step += (uint64_t)abs((int)pixels[i * 4 + k] - (int)pixels[i * 4 + k - 4]);
+            }
+        render3d_log("3D: texture %u level %u: format %u, %ux%u (part %u,%u %ux%u), %u bytes a row, at 0x%x: "
+                     "mean RGBA %u %u %u %u, neighbour difference %u\n",
+                     t->id, t->level, t->format, t->width, t->height, x, y, width, height, row, t->address,
+                     (unsigned int)(sum[0] / n), (unsigned int)(sum[1] / n), (unsigned int)(sum[2] / n),
+                     (unsigned int)(sum[3] / n), (unsigned int)(step / (n * 4)));
+    }
     if (width == t->width && height == t->height)
         glTexImage2D(GL_TEXTURE_2D, (GLint)t->level, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA,
                      GL_UNSIGNED_BYTE, pixels);
@@ -1121,6 +1139,23 @@ static void batch_draw(struct render3d *r)
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(struct r3d_vertex), (void *)offsetof(struct r3d_vertex, r));
     glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(struct r3d_vertex),
                           (void *)offsetof(struct r3d_vertex, specular));
+    if (render3d_trace_states) {
+        /* the first vertices of every 500th batch, 60 times */
+        static unsigned int traced, batches;
+
+        for (uint32_t i = 0; traced < 60 && batches % 500 == 0 && i < b->count && i < 3; ++i) {
+            const struct r3d_vertex *v = &r->vertices[i];
+
+            render3d_log("3D: batch %u (%u vertices, primitive %u, texture %ux%u) vertex %u: xyzw %.2f %.2f %.4f %.4f "
+                         "uv %.3f %.3f rgba %.3f %.3f %.3f %.3f\n",
+                         traced, b->count, b->primitive, t ? t->width : 0, t ? t->height : 0, i, (double)v->x,
+                         (double)v->y, (double)v->z, (double)v->w, (double)v->u, (double)v->v, (double)v->r,
+                         (double)v->g, (double)v->b, (double)v->a);
+        }
+        if (traced < 60 && batches % 500 == 0)
+            traced++;
+        batches++;
+    }
     glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
     r->stats.draws++;
     r->stats.vertices += b->count;
