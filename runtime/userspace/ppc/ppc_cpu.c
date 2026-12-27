@@ -25,10 +25,52 @@ static inline uint8_t *at(struct ppc_cpu *cpu, uint32_t address, uint32_t bytes)
     return cpu->base + address;
 }
 
+/* The swapping window (ppc_cpu.h): n bytes at a, guest byte a + i being
+ * host byte (a + i) ^ 1. */
+static inline int swapped(const struct ppc_cpu *cpu, uint32_t a)
+{
+    return a - cpu->swap_start < cpu->swap_size;
+}
+
+static uint64_t swapped_load(struct ppc_cpu *cpu, uint32_t a, unsigned int n)
+{
+    const uint8_t *m = at(cpu, a & ~1u, n + 2) - (a & ~1u);
+    uint64_t v = 0;
+
+    for (unsigned int i = 0; i < n; ++i)
+        v = v << 8 | m[(a + i) ^ 1];
+    return v;
+}
+
+static void swapped_store(struct ppc_cpu *cpu, uint32_t a, unsigned int n, uint64_t v)
+{
+    uint8_t *m = at(cpu, a & ~1u, n + 2) - (a & ~1u);
+
+    for (unsigned int i = n; i-- > 0; v >>= 8)
+        m[(a + i) ^ 1] = (uint8_t)v;
+}
+
+uint32_t ppc_swapped_access(struct ppc_cpu *cpu, uint32_t address, uint32_t value, uint32_t how)
+{
+    unsigned int n = how & 0xff;
+    uint32_t v;
+
+    if (how & 0x100) {
+        swapped_store(cpu, address, n, value);
+        return value;
+    }
+    v = (uint32_t)swapped_load(cpu, address, n);
+    if ((how & 0x200) && n == 2)
+        v = (uint32_t)(int32_t)(int16_t)v;
+    return v;
+}
+
 static inline uint32_t load32(struct ppc_cpu *cpu, uint32_t a)
 {
     uint32_t v;
 
+    if (swapped(cpu, a))
+        return (uint32_t)swapped_load(cpu, a, 4);
     memcpy(&v, at(cpu, a, 4), 4);
     return __builtin_bswap32(v);
 }
@@ -37,12 +79,16 @@ static inline uint32_t load16(struct ppc_cpu *cpu, uint32_t a)
 {
     uint16_t v;
 
+    if (swapped(cpu, a))
+        return (uint32_t)swapped_load(cpu, a, 2);
     memcpy(&v, at(cpu, a, 2), 2);
     return __builtin_bswap16(v);
 }
 
 static inline uint32_t load8(struct ppc_cpu *cpu, uint32_t a)
 {
+    if (swapped(cpu, a))
+        return (uint32_t)swapped_load(cpu, a, 1);
     return *at(cpu, a, 1);
 }
 
@@ -50,12 +96,18 @@ static inline uint64_t load64(struct ppc_cpu *cpu, uint32_t a)
 {
     uint64_t v;
 
+    if (swapped(cpu, a))
+        return swapped_load(cpu, a, 8);
     memcpy(&v, at(cpu, a, 8), 8);
     return __builtin_bswap64(v);
 }
 
 static inline void store32(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
+    if (swapped(cpu, a)) {
+        swapped_store(cpu, a, 4, v);
+        return;
+    }
     v = __builtin_bswap32(v);
     memcpy(at(cpu, a, 4), &v, 4);
 }
@@ -64,16 +116,28 @@ static inline void store16(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
     uint16_t w = __builtin_bswap16((uint16_t)v);
 
+    if (swapped(cpu, a)) {
+        swapped_store(cpu, a, 2, v);
+        return;
+    }
     memcpy(at(cpu, a, 2), &w, 2);
 }
 
 static inline void store8(struct ppc_cpu *cpu, uint32_t a, uint32_t v)
 {
+    if (swapped(cpu, a)) {
+        swapped_store(cpu, a, 1, v);
+        return;
+    }
     *at(cpu, a, 1) = (uint8_t)v;
 }
 
 static inline void store64(struct ppc_cpu *cpu, uint32_t a, uint64_t v)
 {
+    if (swapped(cpu, a)) {
+        swapped_store(cpu, a, 8, v);
+        return;
+    }
     v = __builtin_bswap64(v);
     memcpy(at(cpu, a, 8), &v, 8);
 }

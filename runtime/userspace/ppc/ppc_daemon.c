@@ -29,10 +29,12 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "../../include/amithlon_fb_abi.h"
 #include "../../include/amithlon_ppc.h"
 #include "../../include/amithlon_powerup.h"
 #include "../../include/amithlon_w3dppc.h"
@@ -195,6 +197,55 @@ static void kick_emulator(void)
  * 0 (no mouse movement) except POTINP (0xdff016, buttons not pressed), the
  * CIAs read 0xff (their buttons are active low). What is written stays
  * there and does nothing. */
+/* The byte-swapping window of the graphics cards of PPC Amigas
+ * (CyberVision PPC, BVision): through it, PPC code wrote pixels of a
+ * little-endian ("PC") screen in its own byte order, and programs of the
+ * time count on it: MKD DeathTrial and Wipeout 2097 write big-endian
+ * pixels into screens of R5G5B5PC and R5G6B5PC. Here the PPC's loads and
+ * stores in video memory are swapped every 16 bits (ppc_cpu.h) while the
+ * screen shown has 16-bit pixels in the PC's order; the 68k and the
+ * emulator's drawing see memory as it is. amithlon.ppc_swap=0: never. */
+static int swap_wanted = 1;
+static uint32_t vram_start, vram_size;
+static int vram_fd = -1;        /* the emulator's /dev/amithlon_fb, from map_files */
+static uint32_t swap_size_now;
+
+static void swap_update(struct ppc_cpu *cpu)
+{
+    static struct timespec last;
+    static int told;
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
+    if ((now.tv_sec - last.tv_sec) * 1000000000L + (now.tv_nsec - last.tv_nsec) < 20000000L)
+        goto set;
+    last = now;
+    if (!swap_wanted || vram_fd < 0) {
+        if (!told++)
+            say(swap_wanted ? "no video memory among the emulator's mappings: it is never swapped for the PPC\n"
+                            : "amithlon.ppc_swap=0: video memory is never swapped for the PPC\n");
+    } else {
+        struct amithlon_fb_mode mode;
+        uint32_t size = 0;
+        int got = ioctl(vram_fd, AMITHLON_FB_GET_MODE, &mode);
+
+        if (got && errno != ENODATA && !told++)
+            say("AMITHLON_FB_GET_MODE: %s\n", strerror(errno));
+        if (got == 0 && mode.bpp == 16 &&
+            (mode.format == AMITHLON_FORMAT_USUAL || mode.format == AMITHLON_FORMAT_R5G6B5PC ||
+             mode.format == AMITHLON_FORMAT_R5G5B5PC))
+            size = vram_size;
+        if (size != __atomic_load_n(&swap_size_now, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&swap_size_now, size, __ATOMIC_RELAXED);
+            say("video memory 0x%08x..0x%08x %s\n", vram_start, vram_start + vram_size - 1,
+                size ? "swapped for the PPC, as by a card's window (a 16-bit PC screen)" : "as it is");
+        }
+    }
+set:
+    cpu->swap_start = vram_start;
+    cpu->swap_size = __atomic_load_n(&swap_size_now, __ATOMIC_RELAXED);
+}
+
 static void chip_registers(void)
 {
     static const struct {
@@ -257,7 +308,17 @@ static int map_emulator(int fresh)
             continue;
         }
         at = mmap(amiga + start, end - start, prot, MAP_SHARED | MAP_FIXED, fd, (off_t)offset);
-        close(fd);
+        /* video memory: the emulator's mapping of /dev/amithlon_fb (the largest); the file
+         * is kept, for AMITHLON_FB_GET_MODE */
+        if (at != MAP_FAILED && strstr(file, "/dev/amithlon_fb") && end - start > vram_size) {
+            vram_start = (uint32_t)start;
+            vram_size = (uint32_t)(end - start);
+            if (vram_fd >= 0)
+                close(vram_fd);
+            vram_fd = fd;
+        } else {
+            close(fd);
+        }
         if (at == MAP_FAILED) {
             say("0x%08lx-0x%08lx (%s) cannot be mapped: %s\n", start, end, file, strerror(errno));
             continue;
@@ -673,6 +734,9 @@ static int run_until(struct task *t, int want)
         enum ppc_stop why;
 
         segv_hit = 0;
+#ifndef PPC_HOST
+        swap_update(&t->cpu);
+#endif
         why = ppc_run(&t->cpu, SLICE);
         if (t->quit)
             quit_now();
@@ -1199,6 +1263,7 @@ int main(int argc, char **argv)
         tracing = strstr(line, "amithlon.ppc_trace") != 0;
         /* amithlon.ppc_nojit: interpreted only */
         use_jit = !strstr(line, "amithlon.ppc_nojit");
+        swap_wanted = !strstr(line, "amithlon.ppc_swap=0");
     }
 #endif
     setvbuf(stderr, 0, _IOLBF, 0);

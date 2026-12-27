@@ -436,6 +436,21 @@ static long cursor_position(const struct amithlon_poscursor *p)
 
 /* --- /dev/amithlon_fb0: the emulator's /dev/fb0 -------------------------- */
 
+/* AMITHLON_FB_GET_MODE: the mode the supervisor set, for amithlon-ppc. */
+static long get_mode(void __user *argument)
+{
+	struct amithlon_fb_mode mode;
+	bool have;
+
+	mutex_lock(&fb.draw);
+	mode = fb.mode;
+	have = fb.have_mode;
+	mutex_unlock(&fb.draw);
+	if (!have)
+		return -ENODATA;
+	return copy_to_user(argument, &mode, sizeof(mode)) ? -EFAULT : 0;
+}
+
 static long emulator_command(unsigned int command, void __user *argument)
 {
 	union {
@@ -498,12 +513,16 @@ done:
 
 static long emulator_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
+	if (command == AMITHLON_FB_GET_MODE)
+		return get_mode((void __user *)argument);
 	return emulator_command(command, (void __user *)argument);
 }
 
 #ifdef CONFIG_COMPAT
 static long emulator_compat_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
+	if (command == AMITHLON_FB_GET_MODE)
+		return get_mode(compat_ptr((compat_uptr_t)argument));
 	return emulator_command(command, compat_ptr((compat_uptr_t)argument));
 }
 #endif
@@ -525,6 +544,8 @@ static long control_ioctl(struct file *file, unsigned int command, unsigned long
 	void __user *user = (void __user *)argument;
 
 	switch (command) {
+	case AMITHLON_FB_GET_MODE:
+		return get_mode(user);
 	case AMITHLON_FB_SET_MODE: {
 		struct amithlon_fb_mode mode;
 

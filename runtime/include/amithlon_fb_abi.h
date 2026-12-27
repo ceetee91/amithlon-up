@@ -153,6 +153,9 @@ struct amithlon_fb_stats {
  * it starts, so a presenter says this before. Pointer changes that
  * GET_CURSOR has not yet returned make the control device report POLLPRI. */
 #define AMITHLON_FB_SET_POINTER _IOW(AMITHLON_FB_IOCTL, 5, __u32)
+/* The mode last set, on /dev/amithlon_fb0 too (amithlon-ppc's swapping
+ * window); ENODATA before the first. */
+#define AMITHLON_FB_GET_MODE _IOR(AMITHLON_FB_IOCTL, 6, struct amithlon_fb_mode)
 
 /* /dev/amithlon_3d: the doorbell between the Warp3D code in the emulator
  * (the client, warp3d.elf, i386) and the 3D renderer (the server). The

@@ -253,10 +253,40 @@ static uint32_t rlw_mask(int mb, int me)
     return m;
 }
 
+#define F_SWAP_START ((uint32_t)offsetof(struct ppc_cpu, swap_start))
+#define F_SWAP_SIZE ((uint32_t)offsetof(struct ppc_cpu, swap_size))
+#define F_SCRATCH ((uint32_t)offsetof(struct ppc_cpu, jit_scratch))
+
 /* A load or store of n bytes at eax (after check_address): ecx is the
- * value. Loads leave it in ecx. */
+ * value. Loads leave it in ecx. In the swapping window (ppc_cpu.h) it is
+ * ppc_swapped_access's. */
 static void memory_access(struct out *o, int n, int store, int sign)
 {
+    uint8_t *normal, *done;
+
+    b1(o, 0x89); b1(o, 0xc2);                                       /* mov edx, eax */
+    op_field(o, 0x2b, EDX, F_SWAP_START);                           /* sub edx, [swap_start] */
+    op_field(o, 0x3b, EDX, F_SWAP_SIZE);                            /* cmp edx, [swap_size] */
+    b1(o, 0x0f); b1(o, 0x83);                                       /* jae normal */
+    normal = o->p;
+    b4(o, 0);
+    store_field(o, EAX, F_SCRATCH);
+    b1(o, 0x48); b1(o, 0x89); b1(o, 0xdf);                          /* mov rdi, rbx */
+    b1(o, 0x89); b1(o, 0xc6);                                       /* mov esi, eax */
+    b1(o, 0x89); b1(o, 0xca);                                       /* mov edx, ecx */
+    mov_imm(o, ECX, (uint32_t)n | (store ? 0x100u : 0) | (sign ? 0x200u : 0));
+    b1(o, 0x48); b1(o, 0xb8); b8(o, (uint64_t)(uintptr_t)ppc_swapped_access);  /* mov rax, ... */
+    b1(o, 0xff); b1(o, 0xd0);                                       /* call rax */
+    b1(o, 0x89); b1(o, 0xc1);                                       /* mov ecx, eax */
+    load_field(o, EAX, F_SCRATCH);
+    b1(o, 0xe9);                                                    /* jmp done */
+    done = o->p;
+    b4(o, 0);
+    {
+        uint32_t rel = (uint32_t)(o->p - (normal + 4));
+
+        memcpy(normal, &rel, 4);
+    }
     if (store) {
         if (n == 4) {
             b1(o, 0x0f); b1(o, 0xc9);                                       /* bswap ecx */
@@ -267,9 +297,7 @@ static void memory_access(struct out *o, int n, int store, int sign)
         } else {
             b1(o, 0x41); b1(o, 0x88); b1(o, 0x0c); b1(o, 0x04);             /* mov [r12+rax], cl */
         }
-        return;
-    }
-    if (n == 4) {
+    } else if (n == 4) {
         b1(o, 0x41); b1(o, 0x8b); b1(o, 0x0c); b1(o, 0x04);                 /* mov ecx, [r12+rax] */
         b1(o, 0x0f); b1(o, 0xc9);                                           /* bswap ecx */
     } else if (n == 2) {
@@ -280,6 +308,11 @@ static void memory_access(struct out *o, int n, int store, int sign)
         }
     } else {
         b1(o, 0x41); b1(o, 0x0f); b1(o, 0xb6); b1(o, 0x0c); b1(o, 0x04);    /* movzx ecx, byte [r12+rax] */
+    }
+    {
+        uint32_t rel = (uint32_t)(o->p - (done + 4));
+
+        memcpy(done, &rel, 4);
     }
 }
 

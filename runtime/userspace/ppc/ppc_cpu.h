@@ -46,6 +46,12 @@ struct ppc_cpu {
     int stop_value;             /* what the handler returned */
     void *user;
 
+    /* A byte-swapping window, as on the graphics cards of PPC Amigas: in
+     * [swap_start, swap_start + swap_size) every 16 bits are stored with
+     * their bytes swapped, guest byte a being host byte a ^ 1. Size 0: none. */
+    uint32_t swap_start, swap_size;
+    uint32_t jit_scratch;       /* the JIT's, over a call */
+
     uint64_t instructions;      /* executed, in all */
     void *jit;                  /* the JIT's blocks (ppc_jit_enable), or 0: interpreted */
 };
@@ -66,6 +72,11 @@ void ppc_jit_flush(void);
 int ppc_step(struct ppc_cpu *cpu, uint32_t i, uint32_t pc);
 int ppc_jit_run(struct ppc_cpu *cpu, uint64_t *done, uint64_t limit);
 int ppc_jit_depth(struct ppc_cpu *cpu, int set);
+
+/* For the JIT: a load or store in the swapping window. how: the size in
+ * bytes, | 0x100 for a store, | 0x200 for a sign-extended load. Returns
+ * the value loaded. */
+uint32_t ppc_swapped_access(struct ppc_cpu *cpu, uint32_t address, uint32_t value, uint32_t how);
 
 /* For the handlers: the guest's memory, big-endian. */
 uint32_t ppc_read32(struct ppc_cpu *cpu, uint32_t address);
