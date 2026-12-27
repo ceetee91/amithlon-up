@@ -39,4 +39,6 @@ $X86OBJCOPY --remove-section=.note.gnu.property --remove-section=.comment --remo
      "$OUT/warp3d.elf"
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3d_test" ../../tests/warp3d/w3d_test.c -lm
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/reqmode_test" ../../tests/warp3d/reqmode_test.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/screen_test" ../../tests/warp3d/screen_test.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/screenwatch" ../../tests/warp3d/screenwatch.c
 echo "built $OUT/Warp3D.library $OUT/warp3d.elf $OUT/w3d_test"

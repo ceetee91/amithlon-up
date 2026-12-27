@@ -89,7 +89,17 @@ struct amithlon_line {
  * and FBIOPAN_DISPLAY. The drawing commands are refused until there is one. */
 struct amithlon_fb_mode {
 	__u32 xres, yres, xres_virtual, bpp, xoffset, yoffset;
+	__u32 format;	/* AMITHLON_FORMAT_* */
 };
+
+/* The pixel format of a mode of 16 bits, as Picasso96 numbers them
+ * (RGBFB_*): AmigaOS has screens of 15 bits as well as of 16, which the
+ * emulator does not tell apart. 0 is the depth's usual format. */
+#define AMITHLON_FORMAT_USUAL 0
+#define AMITHLON_FORMAT_R5G6B5PC 4
+#define AMITHLON_FORMAT_R5G5B5PC 5
+#define AMITHLON_FORMAT_R5G6B5 10	/* big-endian, as on the Amiga */
+#define AMITHLON_FORMAT_R5G5B5 11
 #define AMITHLON_FB_SET_MODE _IOW(AMITHLON_FB_IOCTL, 1, struct amithlon_fb_mode)
 
 /* What has changed since the last call, for the presenter:

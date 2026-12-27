@@ -23,10 +23,10 @@ struct palette {
 /* The screen mode the emulator has set. A row of video memory is
  * xres_virtual pixels long, and the visible picture starts xoffset pixels
  * plus yoffset rows into video memory. bpp is 8 (palette), 16 (RGB565) or
- * 32 (XRGB8888), little-endian.
+ * 32 (XRGB8888), little-endian. format is AMITHLON_FORMAT_*.
  */
 struct screen_mode {
-    __u32 xres, yres, xres_virtual, bpp, xoffset, yoffset;
+    __u32 xres, yres, xres_virtual, bpp, xoffset, yoffset, format;
 };
 
 /* One page shared between the supervisor, which writes the palette and the

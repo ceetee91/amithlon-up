@@ -211,7 +211,8 @@ static int same_bytes(const void *a, const void *b, unsigned long bytes)
 }
 
 /* Converts one row of Amiga pixels into native XRGB8888. */
-static void convert_row(const __u32 *colours, const __u8 *line, __u32 size, __u32 *out, __u32 columns)
+static void convert_row(const __u32 *colours, const __u8 *line, __u32 size, __u32 format, __u32 *out,
+                        __u32 columns)
 {
     if (size == 1) {
         for (__u32 x = 0; x < columns; ++x)
@@ -221,7 +222,18 @@ static void convert_row(const __u32 *colours, const __u8 *line, __u32 size, __u3
 
         for (__u32 x = 0; x < columns; ++x) {
             __u32 pixel = in[x];
-            __u32 red = pixel >> 11, green = (pixel >> 5) & 63, blue = pixel & 31;
+            __u32 red, green, blue;
+
+            if (format == AMITHLON_FORMAT_R5G6B5 || format == AMITHLON_FORMAT_R5G5B5)
+                pixel = (pixel >> 8 | pixel << 8) & 0xffff;    /* big-endian */
+            red = pixel >> 11;
+            green = (pixel >> 5) & 63;
+            blue = pixel & 31;
+            if (format == AMITHLON_FORMAT_R5G5B5PC || format == AMITHLON_FORMAT_R5G5B5) {  /* green to 6 bits */
+                red = (pixel >> 10) & 31;
+                green = (pixel >> 5) & 31;
+                green = green << 1 | green >> 4;
+            }
 
             /* Widen 5 and 6 bits to 8 by repeating the top bits. */
             out[x] = (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 |
@@ -360,7 +372,7 @@ static const __u32 *wide_row(struct layout *layout, const struct shown *shown, c
         return layout->wide[1];
     slot = layout->held[0] == other;
     out = layout->wide[slot];
-    convert_row(palette, shown->rows + (unsigned long)row * layout->columns * size, size, in,
+    convert_row(palette, shown->rows + (unsigned long)row * layout->columns * size, size, shown->mode.format, in,
                 layout->columns);
     /* The last pixel once more: the next pixel is read even where nothing
      * of it is mixed in. */
@@ -459,7 +471,7 @@ static int draw_frame(const struct palette *palette, const struct screen_mode *m
         if (!layout->changed[from] && !(share && layout->changed[from + 1]))
             continue;
         if (layout->exact) {
-            convert_row(colours, shown->rows + (unsigned long)from * kept, size, out, columns);
+            convert_row(colours, shown->rows + (unsigned long)from * kept, size, shown->mode.format, out, columns);
         } else if (!share) {
             memcpy(out, wide_row(layout, shown, colours, size, from, from),
                    (unsigned long)layout->width * 4);

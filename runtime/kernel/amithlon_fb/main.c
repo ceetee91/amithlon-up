@@ -317,11 +317,21 @@ static long copy(const struct amithlon_copy *c)
 	return 0;
 }
 
+/* A colour of a template in a 16-bit mode, as a pixel of RGB565PC. The
+ * emulator (picasso_BlitTemplate) sends each pen either as 0xffRRGGBB or as
+ * the pixel value: a screen_test of 2026-12-27 got colour0 0xfff80000 (red)
+ * and colour1 0x0000ffff (white) for white text on red. */
+static u32 colour16(u32 c)
+{
+	if (c >> 24 != 0xff)
+		return c & 0xffff;
+	return ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+}
+
 /* A one-bit template drawn in two colours (Picasso96's JAM2). The emulator
  * also sends JAM1 (background left alone) in 16-bit modes, with colour0 0,
  * which cannot be told apart from JAM2 with a black background: both are
- * refused and drawn by the emulator. In 16-bit modes colour1 comes as
- * 0xffRRGGBB, colour0 as the pixel value (picasso_BlitTemplate). */
+ * refused and drawn by the emulator. */
 static long template(const struct amithlon_blittemplate *t)
 {
 	unsigned long first, last;
@@ -339,9 +349,13 @@ static long template(const struct amithlon_blittemplate *t)
 	case 16:
 		if (!t->colour0)
 			return -EINVAL;
-		fg = ((t->colour1 >> 8) & 0xf800) | ((t->colour1 >> 5) & 0x07e0) |
-		     ((t->colour1 >> 3) & 0x001f);
-		bg = t->colour0 & 0xffff;
+		/* The emulator's colours are those of RGB565PC, the one format
+		 * of 16 bits it knows; in the others (screens of 15 bits, the
+		 * big-endian ones) the template is left to it. */
+		if (fb.mode.format != AMITHLON_FORMAT_USUAL && fb.mode.format != AMITHLON_FORMAT_R5G6B5PC)
+			return -EINVAL;
+		fg = colour16(t->colour1);
+		bg = colour16(t->colour0);
 		break;
 	default:
 		fg = t->colour1;

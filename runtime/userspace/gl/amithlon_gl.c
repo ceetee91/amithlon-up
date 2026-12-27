@@ -343,6 +343,7 @@ static const char *convert_source =
     "uniform highp sampler2D frame;\n"
     "uniform highp sampler2D palette;\n"
     "uniform int depth;\n"
+    "uniform int format;\n"             /* AMITHLON_FORMAT_*: 5 and 11 0rrrrrgggggbbbbb, 10 and 11 big-endian */
     "in vec2 at;\n"
     "out vec4 colour;\n"
     "void main() {\n"
@@ -354,7 +355,16 @@ static const char *convert_source =
     "        colour = texelFetch(palette, ivec2(int(v.r * 255.0 + 0.5), 0), 0);\n"
     "    else if (depth == 32)\n"
     "        colour = vec4(v.b, v.g, v.r, 1.0);\n"   /* XRGB8888 little-endian: B, G, R, X in memory */
-    "    else\n"
+    "    else if (format == 5 || format == 10 || format == 11) {\n"
+    /* uploaded as 5:6:5; the 16 bits again, swapped if big-endian, then
+     * as 1:5:5:5 or 5:6:5 */
+    "        int p = int(v.r * 31.0 + 0.5) << 11 | int(v.g * 63.0 + 0.5) << 5 | int(v.b * 31.0 + 0.5);\n"
+    "        if (format != 5) p = (p >> 8 | p << 8) & 65535;\n"
+    "        if (format == 10)\n"
+    "            colour = vec4(float(p >> 11) / 31.0, float(p >> 5 & 63) / 63.0, float(p & 31) / 31.0, 1.0);\n"
+    "        else\n"
+    "            colour = vec4(vec3(float(p >> 10 & 31), float(p >> 5 & 31), float(p & 31)) / 31.0, 1.0);\n"
+    "    } else\n"
     "        colour = vec4(v.rgb, 1.0);\n"
     "}\n";
 
@@ -574,6 +584,7 @@ static int picture_update(struct picture *p, const struct screen_mode *mode, con
     glUniform1i(glGetUniformLocation(p->convert, "frame"), 0);
     glUniform1i(glGetUniformLocation(p->convert, "palette"), 1);
     glUniform1i(glGetUniformLocation(p->convert, "depth"), (GLint)mode->bpp);
+    glUniform1i(glGetUniformLocation(p->convert, "format"), (GLint)mode->format);
     glBindVertexArray(p->vertices);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisable(GL_SCISSOR_TEST);
