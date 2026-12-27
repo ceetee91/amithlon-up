@@ -425,6 +425,30 @@ static int swap_command(struct glstream *gs, const struct r3d_memory *memory, co
     return 0;
 }
 
+/* amithlon.gl_trace=N on the kernel's command line: the first N calls are
+ * all logged, not only each function's first */
+static int trace_all(void)
+{
+    static long left = -1;
+
+    if (left < 0) {
+        FILE *f = fopen("/proc/cmdline", "r");
+        char line[1024] = "";
+        const char *at;
+
+        left = 0;
+        if (f) {
+            if (fgets(line, sizeof(line), f) && (at = strstr(line, "amithlon.gl_trace=")))
+                left = strtol(at + 18, 0, 10);
+            fclose(f);
+        }
+    }
+    if (!left)
+        return 0;
+    left--;
+    return 1;
+}
+
 /* ---- calls ---- */
 
 static const GLenum array_caps[] = {GL_VERTEX_ARRAY, GL_NORMAL_ARRAY, GL_COLOR_ARRAY, GL_INDEX_ARRAY,
@@ -1403,7 +1427,8 @@ static int call_command(struct glstream *gs, const struct r3d_memory *memory, co
                     k.function == GLF_glCopyTexSubImage2D || k.function == GLF_glPixelZoom ||
                     k.function == GLF_glRasterPos2i || k.function == GLF_glRasterPos2f;
 
-        if (!(gs->seen[k.function / 8] & 1 << k.function % 8) || (image && gs->image_logs < 40)) {
+        if (!(gs->seen[k.function / 8] & 1 << k.function % 8) || (image && gs->image_logs < 40) ||
+            trace_all()) {
             uint32_t w[10] = {0};
 
             gs->seen[k.function / 8] |= (unsigned char)(1 << k.function % 8);

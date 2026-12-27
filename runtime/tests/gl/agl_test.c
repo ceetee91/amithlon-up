@@ -175,6 +175,8 @@ static void scene(double angle)
     glEnd();
 }
 
+static int hold;    /* seconds the big window's still frame stays */
+
 /* One window: a context, checks, and the scene for some seconds */
 static void run(const char *where, struct Window *w, int seconds)
 {
@@ -204,6 +206,8 @@ static void run(const char *where, struct Window *w, int seconds)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 64, 64, 0, GL_RGB, GL_UNSIGNED_BYTE, texels);
     scene(0.0);
+    if (w->Width - w->BorderLeft - w->BorderRight != 300)
+        goto animate;
     /* the drawing area is 300x200: the texture covers x 15..135, y 20..180 from the bottom, 2.5 rows a texel */
     glReadPixels(20, 25, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
     sprintf(what, "%s: texel at the texture's bottom left is red: %d %d %d", where, px[0], px[1], px[2]);
@@ -216,6 +220,7 @@ static void run(const char *where, struct Window *w, int seconds)
     check(what, px[0] >= 24 && px[0] <= 28 && px[1] >= 49 && px[1] <= 53 && px[2] >= 100 && px[2] <= 104);
     sprintf(what, "%s: glGetError", where);
     check(what, glGetError() == 0);
+animate:
     DateStamp(&start);
     do {
         scene(frames * 10.0);
@@ -225,12 +230,58 @@ static void run(const char *where, struct Window *w, int seconds)
     } while ((now.ds_Days - start.ds_Days) * 86400 + (now.ds_Minute - start.ds_Minute) * 60 +
                  (now.ds_Tick - start.ds_Tick) / TICKS_PER_SECOND < seconds);
     printf("agl_test: %s: %lu frames in %d seconds\n", where, (unsigned long)frames, seconds);
+    /* after the animation a still frame, white on the left, black on the
+     * right, read back from the window: every row must be all of it */
+    {
+        LONG width = w->Width - w->BorderLeft - w->BorderRight, height = w->Height - w->BorderTop - w->BorderBottom;
+        LONG bad_rows = 0, first_bad = -1;
+        ULONG white, black;
+
+        glClearColor(0.0, 0.0, 0.0, 1.0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
+        glOrtho(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+        glMatrixMode(GL_MODELVIEW);
+        glLoadIdentity();
+        glColor3f(1.0, 1.0, 1.0);
+        glBegin(GL_QUADS);
+        glVertex2f(-1.0, -1.0);
+        glVertex2f(0.0, -1.0);
+        glVertex2f(0.0, 1.0);
+        glVertex2f(-1.0, 1.0);
+        glEnd();
+        AmigaMesaSwapBuffers(c);
+        white = (ULONG)ReadPixel(w->RPort, w->BorderLeft + 2, w->BorderTop + 2);
+        black = (ULONG)ReadPixel(w->RPort, w->BorderLeft + width - 3, w->BorderTop + 2);
+        for (LONG y = 0; y < height; ++y)
+            for (LONG x = 0; x < width; x += 7) {
+                ULONG pen = (ULONG)ReadPixel(w->RPort, w->BorderLeft + x, w->BorderTop + y);
+
+                if ((x < width / 2 - 4 && pen != white) || (x > width / 2 + 4 && pen != black)) {
+                    if (first_bad < 0)
+                        first_bad = y;
+                    bad_rows++;
+                    break;
+                }
+            }
+        sprintf(what, "%s: the still frame in the window (%ldx%ld, pens %lu %lu): %ld wrong rows, the first %ld",
+                where, (long)width, (long)height, (unsigned long)white, (unsigned long)black, (long)bad_rows,
+                (long)first_bad);
+        check(what, bad_rows == 0 && white != black);
+        if (hold && w->Width >= 600) {
+            printf("agl_test: holding the still frame for %d seconds\n", hold);
+            Delay(hold * 50);
+        }
+    }
     AmigaMesaDestroyContext(c);
 }
 
 int main(int argc, char **argv)
 {
     int seconds = argc > 1 ? atoi(argv[1]) : 40;
+
+    hold = argc > 2 ? atoi(argv[2]) : 0;
     struct Window *w;
     struct Screen *s;
     ULONG mode;
@@ -257,6 +308,14 @@ int main(int argc, char **argv)
     check("a window on the Workbench", w != 0);
     if (w) {
         run("Workbench", w, seconds);
+        CloseWindow(w);
+    }
+    /* a big one, as games and demos have: bigger than a 640x480 Workbench,
+     * which Intuition makes smaller */
+    w = OpenWindowTags(0, WA_Left, 0, WA_Top, 0, WA_InnerWidth, 640, WA_InnerHeight, 480, WA_Title,
+                       (ULONG) "agl_test: Workbench, big", WA_DragBar, TRUE, WA_Activate, TRUE, TAG_DONE);
+    if (w) {
+        run("Workbench, too big", w, seconds);
         CloseWindow(w);
     }
 

@@ -168,10 +168,19 @@ static long collect(struct amithlon_fb_changes __user *user)
 
 	mutex_lock(&fb.track);
 	bitmap_copy(found, fb.dirty, bits);
+	/* Each page locked while it is made read-only: a write fault holds the
+	 * lock from vram_page_mkwrite() until its PTE is writable. Without it,
+	 * a page whose bit was set but whose PTE was not yet writable would be
+	 * found clean here, its bit cleared, and then made writable for good:
+	 * no write to it would ever fault, nor be shown, again. */
 	if (fb.mapping)
-		for_each_set_bit(page, found, bits)
-			mapping_wrprotect_range(fb.mapping, page,
-						vmalloc_to_pfn(fb.vram + (page << PAGE_SHIFT)), 1);
+		for_each_set_bit(page, found, bits) {
+			struct page *p = vmalloc_to_page(fb.vram + (page << PAGE_SHIFT));
+
+			lock_page(p);
+			mapping_wrprotect_range(fb.mapping, page, page_to_pfn(p), 1);
+			unlock_page(p);
+		}
 	bitmap_andnot(fb.dirty, fb.dirty, found, bits);
 	changes->rect_count = fb.rect_count;
 	changes->lost = fb.lost;

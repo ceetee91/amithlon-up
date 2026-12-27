@@ -60,6 +60,18 @@ int main(int argc, char **argv)
                               chunky, W);
         }
     }
+    if (argc > 2 && argv[2][0] == 'a') {
+        /* does WriteChunkyPixels read its source after it returns? Stripes
+         * drawn, then the source overwritten at once with red: any red on
+         * the screen says so */
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                chunky[y * W + x] = (UBYTE)pens[(x / 40) & 1 ? 2 : 1];
+        WriteChunkyPixels(w->RPort, w->BorderLeft, w->BorderTop, w->BorderLeft + W - 1, w->BorderTop + H - 1,
+                          chunky, W);
+        memset(chunky, (int)pens[0], W * H);
+        printf("blit_test: blue and white stripes; red would be a late read\n");
+    }
     WaitBlit();
     printf("blit_test: done; white from now on\n");
     Delay(50 * 600);

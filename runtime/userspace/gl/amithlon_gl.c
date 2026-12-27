@@ -849,7 +849,20 @@ int main(int argc, char **argv)
         }
         pointer_update(&output, &pointer, &at, &mode);
         if (now_ns() - since > 60000000000ULL) {
-            say("GPU presenter: %lu frames shown in the last minute\n", (unsigned long)frames);
+            struct amithlon_fb_stats stats;
+            static uint64_t last_faults, last_ops;
+            uint64_t ops = 0;
+
+            memset(&stats, 0, sizeof(stats));
+            ioctl(control, AMITHLON_FB_GET_STATS, &stats);
+            for (int i = 0; i < 8; ++i)
+                ops += stats.done[i];
+            say("GPU presenter: %lu frames shown in the last minute (%lu with new pixels; %llu write faults, "
+                "%llu drawing commands)\n",
+                (unsigned long)frames, (unsigned long)uploads, (unsigned long long)(stats.write_faults - last_faults),
+                (unsigned long long)(ops - last_ops));
+            last_faults = stats.write_faults;
+            last_ops = ops;
             frames = uploads = 0;
             since = now_ns();
         }

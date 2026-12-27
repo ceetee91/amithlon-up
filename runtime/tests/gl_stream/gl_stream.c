@@ -847,6 +847,7 @@ int main(int argc, char **argv)
         agl("glDisableClientState", GL_VERTEX_ARRAY);
     }
 
+
     /* a texture of 2x2 RGB texels, then a textured quad */
     {
         uint32_t tex = amiga_alloc(16), name = amiga_alloc(4);
@@ -890,6 +891,55 @@ int main(int argc, char **argv)
         agl("glReadPixels", 4u, 60u, 2u, 2u, GL_RGBA, GL_UNSIGNED_BYTE, px);
         CHECK("glReadPixels sees the red triangle",
               host_amiga[px] == 255 && host_amiga[px + 1] == 0 && host_amiga[px + 2] == 0);
+    }
+
+    /* a mesh too big to go in the command (by address): a grid of 40x40
+     * cells over the picture, red on the left, green on the right */
+    {
+        enum { N = 40, V = (N + 1) * (N + 1) };
+        uint32_t pos = amiga_alloc(V * 12), col = amiga_alloc(V * 4), idx = amiga_alloc(N * N * 12);
+        uint32_t k = 0, bad = 0;
+        char line[96];
+
+        for (int y = 0; y <= N; ++y)
+            for (int x = 0; x <= N; ++x) {
+                uint32_t i = (uint32_t)(y * (N + 1) + x);
+
+                putf(pos + 12 * i, 64.0f * (float)x / N), putf(pos + 12 * i + 4, 64.0f * (float)y / N);
+                putf(pos + 12 * i + 8, 0.0f);
+                host_amiga[col + 4 * i] = x < N / 2 ? 255 : 0, host_amiga[col + 4 * i + 1] = x < N / 2 ? 0 : 255;
+                host_amiga[col + 4 * i + 2] = 0, host_amiga[col + 4 * i + 3] = 255;
+            }
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) {
+                uint16_t a = (uint16_t)(y * (N + 1) + x), b = (uint16_t)(a + 1), c = (uint16_t)(a + N + 1),
+                         d = (uint16_t)(c + 1);
+                uint16_t t[6] = {a, b, c, c, b, d};
+
+                for (int j = 0; j < 6; ++j)
+                    put16(idx + 2 * k++, t[j]);
+            }
+        agl("glShadeModel", 0x1D00u);   /* GL_FLAT: each cell has its last vertex's colour */
+        agl("glColorPointer", 4u, GL_UNSIGNED_BYTE, 0u, col);
+        agl("glVertexPointer", 3u, GL_FLOAT, 0u, pos);
+        agl("glEnableClientState", GL_COLOR_ARRAY);
+        agl("glEnableClientState", GL_VERTEX_ARRAY);
+        agl("glClearColor", 0.0, 0.0, 1.0, 1.0);
+        agl("glClear", 0x4000u);
+        agl("glDrawElements", GL_TRIANGLES, k, GL_UNSIGNED_SHORT, idx);
+        swap();
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                if ((x < 28 && !near(pixel(x, y), 0xff0000)) || (x > 36 && !near(pixel(x, y), 0x00ff00)))
+                    bad++;
+        sprintf(line, "a big mesh by glDrawElements: %u wrong pixels, (10,10) %06x", bad, pixel(10, 10));
+        CHECK(line, bad == 0);
+        agl("glClear", 0x4000u);
+        agl("glDrawArrays", 5u, 0u, (uint32_t)V);
+        swap();
+        agl("glDisableClientState", GL_COLOR_ARRAY);
+        agl("glDisableClientState", GL_VERTEX_ARRAY);
+        agl("glShadeModel", 0x1D01u);
     }
 
     /* display lists, called with 16-bit numbers */
