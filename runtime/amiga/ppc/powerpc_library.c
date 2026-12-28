@@ -220,22 +220,42 @@ static call_block *server_block;
 static struct Task *server_parent;
 static BYTE server_ready_signal;
 
+/* It also takes the 68k's replies to messages of PutXMsgPPC: their reply
+ * port is this process's "xreply" port (amithlon_ppc.h), and each goes on
+ * to the MsgPortPPC that was theirs. */
+static void xreplies(struct MsgPort *port)
+{
+    struct Message *m;
+
+    while ((m = GetMsg(port))) {
+        ULONG *header = (ULONG *)((UBYTE *)m - AMITHLON_XMSG_HEADER);
+
+        if (header[0] != AMITHLON_XMSG_MAGIC)
+            continue;
+        m->mn_ReplyPort = (struct MsgPort *)header[1];
+        native.ppcn_send(AMITHLON_PPC_XREPLY, header[1], (ULONG)m);
+    }
+}
+
 static void server_main(void)
 {
     call_block *c = server_block;
     BYTE s = AllocSignal(-1);
+    struct MsgPort *port = CreateMsgPort();
 
-    if (s >= 0) {
+    if (s >= 0 && port) {
         c->task = (ULONG)FindTask(0);
         c->mask = 1ul << s;
+        control->xreply = (ULONG)port;
     }
     Signal(server_parent, 1ul << server_ready_signal);
-    if (s < 0)
+    if (s < 0 || !port)
         return;
     for (;;) {
-        Wait(c->mask);
+        Wait(c->mask | 1ul << port->mp_SigBit);
         if (c->state == AMITHLON_PPC_CALL68K)
             serve(c);
+        xreplies(port);
     }
 }
 

@@ -124,6 +124,10 @@ W5_GL_APIS.md.
   - RunPPC, WaitForPPC and Run68K, nested both ways;
   - tasks (CreateTaskPPC, and CreatePPCTask from the 68k);
   - signals, semaphores, ports, messages and memory;
+  - XMsgs both ways. The 68k answers a PutXMsgPPC message with exec's
+    ReplyMsg, and exec cannot signal a PPC task, so PutXMsgPPC gives the
+    message the library's 68k process as its reply port, and that process
+    passes each reply on to the MsgPortPPC it belongs to;
   - programs started from Workbench.
 - **PowerUp:**
   - an ELF loader with REL/RELA, SDA and imports;
@@ -311,20 +315,16 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Option (Potion, 64k) | WarpOS | the raytraced scenes animate |
 | Future Visions (Potion, 64k) | WarpOS | loading screen for about 3 minutes, then the intro with correct colours |
 | Cull Bazaar (MadWizards) | WarpOS + Warp3DPPC | after its screen-mode requester (presskey clicks a 16-bit mode and OK) the scenes draw, up to 230,000 vertices a minute |
-| Heavy Traffic, Fate fits karma (MadWizards) | WarpOS + Warp3DPPC | need Warp3D 4.2 and tp_Msgport (both done); open their 16-bit screen, then the whole Amiga side stops (see below) |
-| Sulaco (Encore) | WarpOS + MiniGL/Warp3DPPC | `sulaco.wos -screen`: opens its screen and Warp3D context, then stops like the MadWizards demos |
+| Heavy Traffic (MadWizards) | WarpOS + Warp3DPPC | plays to its end and returns to the Workbench (needs Warp3D 4.2, tp_Msgport and XMsg replies); about 4 minutes of black screen while it loads under QEMU; some objects are drawn solid magenta (open) |
+| Fate fits karma (MadWizards) | WarpOS + Warp3DPPC | works; first scene at about 150 s under QEMU |
+| Sulaco (Encore) | WarpOS + MiniGL/Warp3DPPC | `sulaco.wos -screen`: works, with its music |
 | Rebirth (Push, 4k) | Warp3D | opens a 320x240 16-bit screen, uploads its textures and exits after 3 s without drawing (not looked into) |
 
 ## Still open
 
-- Heavy Traffic, Fate fits karma and Sulaco stop the whole Amiga side
-  once their screen is open: every 68k task waits (most for timer.device,
-  the demo in Wait for signal 31 or Ctrl-C), the emulator idles in
-  sigsuspend at about 3 % of a CPU, and the PPC tasks wait too. The
-  timer is not the cause: amithlon_compat keeps delivering about 52
-  events a second, none dropped. The demos make no 68k calls of their
-  own beyond RunPPC and Forbid, and replacing their snd_server changes
-  nothing.
+- Heavy Traffic draws some objects in solid magenta, with ragged
+  texture-shaped edges: probably a transparency key or alpha test it
+  relies on.
 
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be

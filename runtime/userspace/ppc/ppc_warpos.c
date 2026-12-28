@@ -12,6 +12,7 @@
  */
 #define _GNU_SOURCE
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -748,15 +749,15 @@ static void put_message(struct task *t, uint32_t port, uint32_t message, uint8_t
         exec_68k(t, LVO_PUTMSG, 0, 0, port, message);
 }
 
-void warpos_put_from_68k(uint32_t port, uint32_t message)
+void warpos_put_from_68k(uint32_t port, uint32_t message, int reply)
 {
     struct task *owner;
 
     if (!port_of(port)) {
-        say("PutXMsg to 0x%08x, which is no PPC port\n", port);
+        say("%s to 0x%08x, which is no PPC port\n", reply ? "XMsg reply" : "PutXMsg", port);
         return;
     }
-    wr8(message + 8, NT_MESSAGE);
+    wr8(message + 8, reply ? NT_REPLYMSG : NT_MESSAGE);
     list_add_tail(port + PORT_MSGLIST, message);
     owner = task_of_taskppc(rd32(port + PORT_SIGTASK));
     if (owner && (rd8(port + 14) & 3) == 0)
@@ -1180,21 +1181,44 @@ static uint32_t warpos_function(struct ppc_cpu *cpu, struct task *t, uint32_t nu
     case 60:    /* CopyMemPPC(source, destination, size) */
         memmove(amiga + R(5), amiga + R(4), R(6));
         return 0;
-    case 61: {  /* AllocXMsgPPC(body size, reply port) */
-        uint32_t m = alloc_vec(t, 20 + R(4), MEMF_PUBLIC | MEMF_CLEAR, 0, 0);
+    case 61: {  /* AllocXMsgPPC(body size, reply port): behind the header of amithlon_ppc.h */
+        uint32_t m = alloc_vec(t, AMITHLON_XMSG_HEADER + 20 + R(4), MEMF_PUBLIC | MEMF_CLEAR, 0, 0);
 
-        if (m) {
-            wr32(m + MESSAGE_REPLYPORT, R(5));
-            wr16(m + 18, (uint16_t)(20 + R(4)));
-        }
+        if (!m)
+            return 0;
+        wr32(m, AMITHLON_XMSG_MAGIC);
+        m += AMITHLON_XMSG_HEADER;
+        wr32(m + MESSAGE_REPLYPORT, R(5));
+        wr16(m + 18, (uint16_t)(20 + R(4)));
         return m;
     }
     case 62:    /* FreeXMsgPPC(message) */
-        free_vec(t, R(4));
+        if (R(4) && rd32(R(4) - AMITHLON_XMSG_HEADER) == AMITHLON_XMSG_MAGIC) {
+            wr32(R(4) - AMITHLON_XMSG_HEADER, 0);
+            free_vec(t, R(4) - AMITHLON_XMSG_HEADER);
+        } else {
+            free_vec(t, R(4));
+        }
         return 0;
-    case 63:    /* PutXMsgPPC(68k port, message) */
-        exec_68k(t, LVO_PUTMSG, 0, 0, R(4), R(5));
+    case 63: {  /* PutXMsgPPC(68k port, message) */
+        uint32_t m = R(5), reply = m ? rd32(m + MESSAGE_REPLYPORT) : 0;
+        uint32_t server_port = control_address ? rd32(control_address +
+                                                      offsetof(struct amithlon_ppc_control, xreply)) : 0;
+        int ours;
+
+        /* a reply to a PPC port must come back through the server */
+        lock();
+        ours = reply && port_of(reply);
+        unlock();
+        if (ours && server_port && rd32(m - AMITHLON_XMSG_HEADER) == AMITHLON_XMSG_MAGIC) {
+            wr32(m - 4, reply);
+            wr32(m + MESSAGE_REPLYPORT, server_port);
+        } else if (ours) {
+            say("task %u: PutXMsgPPC of 0x%08x, no XMsg: its reply cannot reach the PPC\n", t->id, m);
+        }
+        exec_68k(t, LVO_PUTMSG, 0, 0, R(4), m);
         return 0;
+    }
     case 64:    /* GetSysTimePPC(timeval) */
         sys_time(R(4));
         return 0;

@@ -36,6 +36,7 @@ enum amithlon_ppc_message_type {
     AMITHLON_PPC_SIGNAL = 5,    /* a = TaskPPC, b = signals (from the 68k) */
     AMITHLON_PPC_PUTMSG = 6,    /* a = MsgPortPPC, b = message (PutXMsg) */
     AMITHLON_PPC_KERNEL = 7,    /* a = struct amithlon_ppc_kernel: a PowerUp call from the 68k */
+    AMITHLON_PPC_XREPLY = 8,    /* a = MsgPortPPC, b = XMsg of PutXMsgPPC the 68k has replied */
 };
 
 struct amithlon_ppc_message {
@@ -57,7 +58,8 @@ struct amithlon_ppc_control {
     amithlon_ppc_u32 server;            /* the call block of the library's 68k process */
     amithlon_ppc_u32 cpu_mhz;           /* for GetInfo, 0 = the daemon's choice */
     amithlon_ppc_u32 trace;             /* written by the daemon: the library logs its own steps */
-    amithlon_ppc_u32 reserved[7];
+    amithlon_ppc_u32 xreply;            /* the server's 68k port for replies to PutXMsgPPC's messages */
+    amithlon_ppc_u32 reserved[6];
     /* host order: Signal(task, mask) requests, daemon to ppc.elf */
     amithlon_ppc_u32 ring_head;         /* the daemon's next entry */
     amithlon_ppc_u32 ring_tail;         /* ppc.elf's next entry */
@@ -65,6 +67,17 @@ struct amithlon_ppc_control {
         amithlon_ppc_u32 task, mask;
     } ring[AMITHLON_PPC_RING];
 };
+
+/* --- XMsgs of AllocXMsgPPC -------------------------------------------------- */
+
+/* The daemon puts 8 bytes in front of each: this magic and the message's
+ * own reply port, a MsgPortPPC. PutXMsgPPC sends the message to the 68k
+ * with the server's port (xreply) as its reply port, so that an exec
+ * ReplyMsg reaches the server, which puts the reply port back and hands
+ * the message to the daemon (AMITHLON_PPC_XREPLY). Exec cannot signal a
+ * PPC task itself. */
+#define AMITHLON_XMSG_MAGIC 0x584d5347u    /* "XMSG" */
+#define AMITHLON_XMSG_HEADER 8u
 
 /* --- a call block: one RunPPC, from the 68k task that waits in it -------- */
 

@@ -549,7 +549,11 @@ static void emulator_state(void)
             snprintf(line + strlen(line), sizeof(line) - strlen(line), " %s %s", names[k],
                      value[0] ? value : "?");
         }
+#if defined(__x86_64__) || defined(__i386__)
         __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+#else
+        lo = hi = 0;    /* tests/ppc_host on another machine */
+#endif
         say("watch: timer:%s; counter now %llu\n", line, (unsigned long long)hi << 32 | lo);
     }
 }
@@ -1366,8 +1370,9 @@ static void message(const struct amithlon_ppc_message *m)
         }
         break;
     case AMITHLON_PPC_PUTMSG:
+    case AMITHLON_PPC_XREPLY:
         if (control_address)
-            warpos_put_from_68k(m->a, m->b);
+            warpos_put_from_68k(m->a, m->b, m->type == AMITHLON_PPC_XREPLY);
         break;
     case AMITHLON_PPC_KERNEL:
         if (control_address)
