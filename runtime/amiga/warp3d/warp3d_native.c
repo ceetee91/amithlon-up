@@ -372,6 +372,10 @@ struct native_texture {
     uint32_t chroma_mode, chroma_low, chroma_high;
     struct r3d_texture_params params;
     int params_dirty, mipmaps;
+    /* W3D_AllocTexObj's image (and the program's mipmap list) not sent
+     * yet: it goes with the first drawing that uses the texture */
+    int image_pending;
+    uint32_t mipmap_list;
 };
 _Static_assert(sizeof(struct native_texture) <= W3DN_TEXTURE_BYTES, "W3DN_TEXTURE_BYTES is too small");
 
@@ -407,7 +411,7 @@ ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
     c->magic = CONTEXT_MAGIC;
     c->id = client.next_context++;
     c->enable = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE;
-    c->front_face = W3D_CCW;
+    c->front_face = W3D_CW;     /* Warp3D's default (library.c) */
     c->state.blend_source = W3D_SRC_ALPHA;
     c->state.blend_destination = W3D_ONE_MINUS_SRC_ALPHA;
     c->state.alpha_function = W3D_A_ALWAYS;
@@ -755,18 +759,33 @@ ELFFUN uint32_t w3dn_texture_new(uint32_t texture_native, uint32_t args)
      * program does not give) */
     t->mipmaps = !mipmaps;
     (void)mipmap_mask;
-    if (send_image(t, image, 0, 0, 0, 0, 0, 0))
-        return (uint32_t)W3D_QUEUEFAILED;
-    if (mipmaps) {
+    /* Warp3D's drivers take the image into video memory when a drawing
+     * first needs the texture, and the image must stay valid until then:
+     * programs may fill it after W3D_AllocTexObj. ReBirth makes its
+     * textures that way; taken at once they were single colours. */
+    t->mipmap_list = mipmaps;
+    t->image_pending = 1;
+    return W3D_SUCCESS;
+}
+
+/* The image of W3D_AllocTexObj, if not sent yet. */
+static int send_pending_image(struct native_texture *t)
+{
+    if (!t || !t->image_pending)
+        return 0;
+    t->image_pending = 0;
+    if (send_image(t, t->image, 0, 0, 0, 0, 0, 0))
+        return -1;
+    if (t->mipmap_list) {
         for (uint32_t level = 1; level < 16 && ((t->width >> level) || (t->height >> level)); ++level) {
-            uint32_t m = be32(mipmaps + 4 * (level - 1));
+            uint32_t m = be32(t->mipmap_list + 4 * (level - 1));
 
             if (!m)
                 break;
             send_image(t, m, level, 0, 0, 0, 0, 0);
         }
     }
-    return W3D_SUCCESS;
+    return 0;
 }
 
 ELFFUN uint32_t w3dn_texture_free(uint32_t texture_native)
@@ -797,6 +816,13 @@ ELFFUN uint32_t w3dn_texture_image(uint32_t texture_native, uint32_t args)
         return (uint32_t)W3D_NOPALETTE;
     if (!level)
         t->image = image;
+    if (scissor || level) {
+        /* a part or another level: on top of the whole first image */
+        if (send_pending_image(t))
+            return (uint32_t)W3D_QUEUEFAILED;
+    } else {
+        t->image_pending = 0;   /* the new image replaces it */
+    }
     if (scissor) {
         /* W3D_UpdateTexSubImage: the image holds the rectangle only, rows
          * of source_bpr bytes (0: the rectangle's width) */
@@ -905,6 +931,8 @@ static int send_state(struct native_context *c, struct native_texture *t)
         c->sent_chroma_high = chroma_high;
         c->state_dirty = 0;
     }
+    if (send_pending_image(t))
+        return -1;
     if (t && t->params_dirty) {
         if (send(R3D_TEXTURE_PARAMS, &t->params, sizeof(t->params)))
             return -1;
@@ -1222,6 +1250,12 @@ ELFFUN uint32_t w3dn_draw_array(uint32_t native, uint32_t p)
     a.cmode = be32(p + W3DN_ARRAY_CMODE);
     for (int i = 0; i < 4; ++i)
         a.color[i] = bef(p + W3DN_ARRAY_COLOR + 4 * (uint32_t)i);
+    /* Flat shading takes W3D_SetCurrentColor's colour, not the colour
+     * array: Heavy Traffic turns W3D_GOURAUD off and draws with the
+     * current colour while an old colour pointer still points at numbers
+     * such as (127, 0, 50), which came out as solid magenta. */
+    if (!(c->enable & W3D_GOURAUD))
+        a.colors = 0;
     if (primitive > W3D_PRIMITIVE_LINESTRIP || !a.vertices || a.vmode > W3D_VERTEX_D_D_D ||
         (a.index_type != 0xffffffffu && (a.index_type > W3D_INDEX_ULONG || !a.indices)))
         return (uint32_t)W3D_ILLEGALINPUT;

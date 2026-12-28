@@ -357,7 +357,11 @@ static W3D_Context *W3D_CreateContext(ULONG *error R(a0), struct TagItem *tags R
     c->globaltexenvmode = W3D_MODULATE;
     c->DriverBase = &base->library;
     c->EnableMask = c->DisableMask = 0x0ffffffeu & ~(W3D_TEXMAPPING3D);
-    c->FrontFaceOrder = W3D_CCW;
+    /* Warp3D 4.2a clears the context (AllocVec MEMF_CLEAR) and leaves
+     * FrontFaceOrder at 0, W3D_CW; its Permedia2 driver then draws the
+     * triangles that are clockwise on the screen. ReBirth enables
+     * W3D_CULLFACE with that default, and lost all its quads under CCW. */
+    c->FrontFaceOrder = W3D_CW;
     c->CurrentChip = W3D_CHIP_UNKNOWN;
     c->DriverVersion = VERSION;
     if (!bitmap) {

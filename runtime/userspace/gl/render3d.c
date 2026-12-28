@@ -697,6 +697,30 @@ static int flush(struct render3d *r, const struct r3d_memory *memory, struct con
         return -1;
     glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
     glReadPixels(c->x0, c->y0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, pixels + row);
+    if (render3d_trace_states && width >= 16 && height >= 8) {
+        /* now and then what was drawn, as 16x8 mean colours (rows as GL
+         * reads them, from the bottom) */
+        static unsigned int flushes, said;
+
+        if (++flushes % 300 == 100 && said++ < 12) {
+            render3d_log("3D: flush %u of %ux%u at (%d,%d) to 0x%08x:\n", flushes, width, height, c->x0, c->y0,
+                         c->target.address);
+            for (unsigned int gy = 0; gy < 8; ++gy) {
+                char line[16 * 7 + 1];
+
+                for (unsigned int gx = 0; gx < 16; ++gx) {
+                    unsigned long sum[3] = {0, 0, 0}, n = 0;
+
+                    for (unsigned int y = gy * height / 8; y < (gy + 1) * height / 8; ++y)
+                        for (unsigned int x = gx * width / 16; x < (gx + 1) * width / 16; ++x, ++n)
+                            for (int k = 0; k < 3; ++k)
+                                sum[k] += pixels[row + ((size_t)y * width + x) * 4 + (size_t)k];
+                    snprintf(line + gx * 7, 8, "%02lx%02lx%02lx ", sum[0] / n, sum[1] / n, sum[2] / n);
+                }
+                render3d_log("3D:   %s\n", line);
+            }
+        }
+    }
     for (unsigned int y = 0; y < height; ++y) {
         if (l->bytes == 1)
             pack_clut(c, pixels + row + (size_t)y * width * 4, pixels, width);
@@ -797,7 +821,13 @@ static void apply(struct render3d *r, struct context *c)
     glUniform1i(r->u_fog_mode, (e & W3D_FOGGING) ? (int)(s->fog_mode == W3D_FOG_INTERPOLATED ? W3D_FOG_LINEAR
                                                                                               : s->fog_mode)
                                                  : 0);
-    glUniform3f(r->u_fog, s->fog_start, s->fog_end, s->fog_density);
+    /* fog_start and fog_end are W (1/z) values, start > end: the drivers
+     * of Warp3D 4.2a keep their reciprocals (W3D_Virge's SetFogParams) and
+     * compare a vertex's W with them, so linear fog runs over the
+     * distance from 1/fog_start to 1/fog_end. ReBirth gives 1 and 5.2e-5
+     * with white fog; taken as distances everything came out white. */
+    glUniform3f(r->u_fog, s->fog_start > 0.0f ? 1.0f / s->fog_start : 0.0f,
+                s->fog_end > 0.0f ? 1.0f / s->fog_end : 1e30f, s->fog_density);
     glUniform3fv(r->u_fog_color, 1, s->fog_color);
     glUniform1i(r->u_chroma, (e & W3D_CHROMATEST) ? (int)s->chroma_mode : 0);
     glUniform3f(r->u_chroma_low, (float)(s->chroma_low >> 16 & 255) / 255.0f,
@@ -1079,12 +1109,13 @@ int render3d_trace_states;
  * the states that decide what a pixel becomes. */
 static void trace_state(const struct context *c, const struct texture *t, uint32_t enable)
 {
-    static uint32_t seen[96][9];
+    static uint32_t seen[96][11];
     static unsigned int count;
     const struct r3d_state *s = &c->state;
-    uint32_t key[9] = {enable, s->blend_source << 16 | s->blend_destination, s->texture_env,
-                       t ? t->format : 0, s->chroma_mode, s->chroma_low, s->chroma_high,
-                       s->alpha_function, (uint32_t)(s->alpha_reference * 255.0f)};
+    uint32_t key[11] = {enable, s->blend_source << 16 | s->blend_destination, s->texture_env,
+                        t ? t->format : 0, s->chroma_mode, s->chroma_low, s->chroma_high,
+                        s->alpha_function, (uint32_t)(s->alpha_reference * 255.0f), s->depth_function,
+                        (uint32_t)(s->fog_color[0] * 255.0f) << 16 | s->fog_mode};
 
     for (unsigned int i = 0; i < count; ++i)
         if (!memcmp(seen[i], key, sizeof(key)))
@@ -1093,9 +1124,11 @@ static void trace_state(const struct context *c, const struct texture *t, uint32
         return;
     memcpy(seen[count++], key, sizeof(key));
     render3d_log("3D: drawn with states 0x%x, blend %u/%u, env %u, texture format %u (%ux%u), chroma %u "
-                 "0x%x..0x%x, alpha test %u at %u\n",
+                 "0x%x..0x%x, alpha test %u at %u, fog %u %g..%g density %g colour %.2f %.2f %.2f, Z %u\n",
                  enable, s->blend_source, s->blend_destination, s->texture_env, key[3], t ? t->width : 0,
-                 t ? t->height : 0, s->chroma_mode, s->chroma_low, s->chroma_high, s->alpha_function, key[8]);
+                 t ? t->height : 0, s->chroma_mode, s->chroma_low, s->chroma_high, s->alpha_function, key[8],
+                 s->fog_mode, s->fog_start, s->fog_end, s->fog_density, s->fog_color[0], s->fog_color[1],
+                 s->fog_color[2], s->depth_function);
 }
 
 static void batch_draw(struct render3d *r)
@@ -1159,7 +1192,6 @@ static void batch_draw(struct render3d *r)
     glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
     r->stats.draws++;
     r->stats.vertices += b->count;
-
     /* where it may have drawn: the vertices' box, and the scissor */
     for (uint32_t i = 0; i < b->count; ++i) {
         const struct r3d_vertex *v = &r->vertices[i];
@@ -1504,6 +1536,16 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
             break;
         case R3D_TARGET:
             NEEDS(r3d_target);
+            if (render3d_trace_states) {
+                static unsigned int said;
+                static uint32_t last;
+                const struct r3d_target *k = BODY(r3d_target);
+
+                if (k->address != last && said++ < 40)
+                    render3d_log("3D: target 0x%08x, %ux%u, %u bytes a row, format %u\n", k->address, k->width,
+                                 k->height, k->bytes_per_row, k->format);
+                last = k->address;
+            }
             if (target(r, memory, BODY(r3d_target)))
                 goto malformed;
             break;
@@ -1518,6 +1560,14 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
             break;
         case R3D_CLEAR:
             NEEDS(r3d_clear);
+            if (render3d_trace_states) {
+                static unsigned int said;
+                const struct r3d_clear *k = BODY(r3d_clear);
+
+                if (said++ < 20)
+                    render3d_log("3D: clear %u: colour 0x%08x, Z %g, stencil %u\n", k->buffers, k->color, k->depth,
+                                 k->stencil);
+            }
             if (clear(r, memory, BODY(r3d_clear)))
                 goto malformed;
             break;

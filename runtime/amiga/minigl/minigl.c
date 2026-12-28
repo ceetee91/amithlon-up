@@ -426,8 +426,15 @@ static void send_fog(void)
 {
     ULONG mode = g.fog_mode == GL_EXP ? W3D_FOG_EXP : g.fog_mode == GL_EXP2 ? W3D_FOG_EXP_2 : W3D_FOG_LINEAR;
 
+    W3D_Fog fog = g.fog_params;
+
+    /* Warp3D takes the fog's start and end as W (1/z), as its drivers
+     * read them (W3D_Virge's SetFogParams keeps 1/fog_start and
+     * 1/fog_end); GL gives distances. */
+    fog.fog_start = g.fog_params.fog_start > 0.0f ? 1.0f / g.fog_params.fog_start : 1e30f;
+    fog.fog_end = g.fog_params.fog_end > 0.0f ? 1.0f / g.fog_params.fog_end : 1e30f;
     if (g.w3d)
-        W3D_SetFogParams(g.w3d, &g.fog_params, mode);
+        W3D_SetFogParams(g.w3d, &fog, mode);
 }
 
 /* Everything GL keeps that Warp3D needs, to a new Warp3D context. */

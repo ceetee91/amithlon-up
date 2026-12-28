@@ -88,6 +88,18 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
 - A context on a window draws into a bitmap of its own. On swap it is
   copied into the window, so other windows clip it. A fullscreen context
   draws into the screen's bitmap.
+- Behaviour checked against Warp3D 4.2a and its drivers (Aminet
+  driver/video/Warp3D-4.2a):
+  - A new context's front face is clockwise (`W3D_CW`, as 4.2a's
+    zero-filled context has it). With W3D_CULLFACE on, counter-clockwise
+    triangles are not drawn.
+  - Fog start and end are W values (1/z), as the ViRGE driver's
+    SetFogParams treats them; MiniGL converts its GL distances.
+  - Without W3D_GOURAUD, V4 vertex arrays are drawn in
+    W3D_SetCurrentColor's colour, and the colour array is ignored.
+  - W3D_AllocTexObj takes the image's address, not its texels: they are
+    read at the first draw that uses the texture, so a program may fill
+    the image after allocating it.
 - Limits:
   - Warp3D V4 draws texture unit 0 only.
   - minigl's MGLLockBack returns FALSE.
@@ -315,16 +327,12 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Option (Potion, 64k) | WarpOS | the raytraced scenes animate |
 | Future Visions (Potion, 64k) | WarpOS | loading screen for about 3 minutes, then the intro with correct colours |
 | Cull Bazaar (MadWizards) | WarpOS + Warp3DPPC | after its screen-mode requester (presskey clicks a 16-bit mode and OK) the scenes draw, up to 230,000 vertices a minute |
-| Heavy Traffic (MadWizards) | WarpOS + Warp3DPPC | plays to its end and returns to the Workbench (needs Warp3D 4.2, tp_Msgport and XMsg replies); about 4 minutes of black screen while it loads under QEMU; some objects are drawn solid magenta (open) |
+| Heavy Traffic (MadWizards) | WarpOS + Warp3DPPC | plays to its end and returns to the Workbench (needs Warp3D 4.2, tp_Msgport and XMsg replies); about 4 minutes of black screen while it loads under QEMU |
 | Fate fits karma (MadWizards) | WarpOS + Warp3DPPC | works; first scene at about 150 s under QEMU |
 | Sulaco (Encore) | WarpOS + MiniGL/Warp3DPPC | `sulaco.wos -screen`: works, with its music |
-| Rebirth (Push, 4k) | Warp3D | opens a 320x240 16-bit screen, uploads its textures and exits after 3 s without drawing (not looked into) |
+| Rebirth (Push, 4k) | Warp3D (68040) | works: tunnel, sprites and texts (needs the AHI prefs above; it relies on Warp3D's clockwise default front face) |
 
 ## Still open
-
-- Heavy Traffic draws some objects in solid magenta, with ragged
-  texture-shaped edges: probably a transparency key or alpha test it
-  relies on.
 
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be

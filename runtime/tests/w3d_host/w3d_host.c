@@ -344,6 +344,24 @@ int main(void)
         w3dn_set_state(native, W3D_GOURAUD, W3D_ENABLE);
     }
 
+    /* linear fog: start and end are W values (1/z), as Warp3D's drivers
+     * take them: W 1 to 0.25 is the distance 1 to 4; a white triangle at
+     * W 0.5 (distance 2) in black fog keeps two thirds of its colour */
+    {
+        struct v a = {0, 0, 0.5, 0.5f, 0, 0, 1, 1, 1, 1}, b = {64, 0, 0.5, 0.5f, 0, 0, 1, 1, 1, 1},
+                 c = {0, 64, 0.5, 0.5f, 0, 0, 1, 1, 1, 1};
+        uint32_t fog = amiga_alloc(W3D_FOG_SIZE);
+
+        putf(fog, 1.0f), putf(fog + 4, 0.25f), putf(fog + 8, 0.0f);
+        putf(fog + 12, 0.0f), putf(fog + 16, 0.0f), putf(fog + 20, 0.0f);
+        CHECK("fog params", w3dn_fog(native, fog, W3D_FOG_LINEAR) == W3D_SUCCESS);
+        w3dn_set_state(native, W3D_FOGGING, W3D_ENABLE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        CHECK("fog in W: two thirds of white", near565(pixel16(bitmap, bpr, 4, 4), 170, 170, 170));
+        w3dn_set_state(native, W3D_FOGGING, W3D_DISABLE);
+    }
+
     /* the Z buffer: green at 0.3 in front of red at 0.6 drawn after it */
     {
         struct v g1 = at(0, 0, 0.3, 0, 1, 0, 1), g2 = at(128, 0, 0.3, 0, 1, 0, 1), g3 = at(0, 128, 0.3, 0, 1, 0, 1);
@@ -393,8 +411,11 @@ int main(void)
         struct v a = {0, 0, 0.5, 1, 0, 0, 1, 1, 1, 1}, b = {64, 0, 0.5, 1, 2, 0, 1, 1, 1, 1};
         struct v c = {0, 64, 0.5, 1, 0, 2, 1, 1, 1, 1}, d = {64, 64, 0.5, 1, 2, 2, 1, 1, 1, 1};
 
-        memcpy(host_amiga + image, texels, 16);
+        /* the image is taken at the first drawing, not at W3D_AllocTexObj:
+         * made from zeros, filled afterwards */
+        memset(host_amiga + image, 0, 16);
         texture = texture_new(W3D_A8R8G8B8, 2, 2, image, 0);
+        memcpy(host_amiga + image, texels, 16);
         tnative = (texture + W3D_TEXTURE_SIZE + 7) & ~7u;
         CHECK("filter", w3dn_texture_filter(tnative, W3D_NEAREST, W3D_NEAREST) == W3D_SUCCESS);
         CHECK("env", w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_REPLACE, 0u)) == W3D_SUCCESS);
@@ -466,6 +487,31 @@ int main(void)
         w3dn_flush(native, 1);
         CHECK("blended: purple", near565(pixel16(bitmap, bpr, 10, 10), 128, 0, 128));
         w3dn_set_state(native, W3D_BLENDING, W3D_DISABLE);
+    }
+
+    /* ReBirth's sprites: an R8G8B8 texture added (ONE, ONE) onto black,
+     * perspective with w = z = 0.0449, vertex colour white with alpha 0,
+     * W3D_CHROMATEST on with the texture's mode NONE */
+    {
+        uint32_t image = amiga_alloc(4 * 4 * 3), texture;
+        struct v a = {0, 0, 0.0449, 0.0449f, 0, 0, 1, 1, 1, 0}, b = {64, 0, 0.0449, 0.0449f, 4, 0, 1, 1, 1, 0};
+        struct v c = {0, 64, 0.0449, 0.0449f, 0, 4, 1, 1, 1, 0};
+
+        for (int i = 0; i < 16; ++i)
+            host_amiga[image + 3 * i] = 99, host_amiga[image + 3 * i + 1] = 20, host_amiga[image + 3 * i + 2] = 10;
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff000000u, 0u, 0u));
+        texture = texture_new(W3D_R8G8B8, 4, 4, image, 0);
+        w3dn_texture_filter((texture + W3D_TEXTURE_SIZE + 7) & ~7u, W3D_LINEAR_MIP_LINEAR, W3D_LINEAR);
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_ENABLE);
+        w3dn_set_state(native, W3D_CHROMATEST, W3D_ENABLE);
+        w3dn_set_state(native, W3D_BLENDING, W3D_ENABLE);
+        w3dn_blend_mode(native, W3D_ONE, W3D_ONE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("ReBirth's sprite: the texture added onto black", near565(pixel16(bitmap, bpr, 8, 8), 99, 20, 10));
+        w3dn_set_state(native, W3D_BLENDING, W3D_DISABLE);
+        w3dn_set_state(native, W3D_CHROMATEST, W3D_DISABLE);
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_DISABLE);
     }
 
     /* a fan of 3001 vertices (more than one command): a disc around (32, 32) */
@@ -553,6 +599,12 @@ int main(void)
         putf(block + W3DN_ARRAY_COLOR, 1.0f), putf(block + W3DN_ARRAY_COLOR + 4, 1.0f);
         putf(block + W3DN_ARRAY_COLOR + 8, 0.0f), putf(block + W3DN_ARRAY_COLOR + 12, 1.0f);
         CHECK("V4: culling on", w3dn_set_state(native, W3D_CULLFACE, W3D_ENABLE) == W3D_SUCCESS);
+        /* Warp3D's default front face is clockwise: the triangle is drawn */
+        w3dn_draw_array(native, block);
+        w3dn_flush(native, 1);
+        CHECK("V4: front faces clockwise by default", pixel16(bitmap, bpr, 10, 10) == 0xffe0);
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xffff0000u, 0u, 0u));
+        CHECK("V4: front faces counter-clockwise", w3dn_front_face(native, W3D_CCW) == W3D_SUCCESS);
         w3dn_draw_array(native, block);
         w3dn_flush(native, 1);
         CHECK("V4: a clockwise triangle culled (front: counter-clockwise)", pixel16(bitmap, bpr, 10, 10) == 0xf800);
@@ -561,7 +613,14 @@ int main(void)
         w3dn_flush(native, 1);
         CHECK("V4: now drawn, in the current colour (yellow)", pixel16(bitmap, bpr, 10, 10) == 0xffe0);
         w3dn_set_state(native, W3D_CULLFACE, W3D_DISABLE);
-        w3dn_front_face(native, W3D_CCW);
+        /* flat shading: the current colour (now green), not the colour array (red) */
+        put32(block + W3DN_ARRAY_COLORS, fcol);
+        putf(block + W3DN_ARRAY_COLOR, 0.0f);
+        w3dn_set_state(native, W3D_GOURAUD, W3D_DISABLE);
+        w3dn_draw_array(native, block);
+        w3dn_flush(native, 1);
+        CHECK("V4: flat shading takes the current colour, not the array", pixel16(bitmap, bpr, 10, 10) == 0x07e0);
+        w3dn_set_state(native, W3D_GOURAUD, W3D_ENABLE);
         CHECK("V4: a bad primitive refused", (put32(block + W3DN_ARRAY_PRIMITIVE, 7),
                                               w3dn_draw_array(native, block)) == (uint32_t)W3D_ILLEGALINPUT);
     }
