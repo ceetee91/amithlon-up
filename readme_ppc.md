@@ -76,8 +76,9 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   signal stayed blocked and the emulator slept forever (MKD DeathTrial hung
   at startup in about one run of three).
 - **Amithlon's sound driver is fixed on the setup CD.** `mksetupcd.py`
-  passes Devs/AHI/amithlon.elf (update 1.31) through
-  `runtime/ahi_driver_fix.py`, which fixes two bugs of its native half:
+  passes Devs/AHI/amithlon.elf (update 1.31) and Devs/AHI/amithlon.audio
+  through `runtime/ahi_driver_fix.py`, which fixes two bugs of the native
+  half and one of the 68k half:
   - *A start while the card plays.* AHI calls the driver's Start for every
     `AHI_ControlAudio(AHIC_Play, TRUE)`, and the driver reopened the card
     without stopping the process that follows it. That process waits in
@@ -92,6 +93,19 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
     %eax. It got 13, what write_log() had just returned, and turned the
     stop into a start of an unmapped card: EPIPE, then the emulator died.
     It now passes 0x103 in %eax.
+  - *A start while the card plays, in amithlon.audio.* Start allocates the
+    play software interrupt anew, cleared, and publishes it in the driver's
+    data before it fills it in. The driver's process, which runs Cause()
+    on it for every free buffer the card reports, has a higher priority
+    than the program that calls AHI. When a buffer came free in between,
+    Exec ran an interrupt whose code was 0. The 68k jumped to 0, ran the
+    vector table, and the emulator died a moment later (a CHK exception
+    at pc 0xc, then a jump into the middle of an x86 instruction of the
+    JIT's code). The process now calls a routine appended to the code
+    hunk. Under Forbid(), it causes the interrupt only once it is filled
+    in (is_Data set), and otherwise ends the round, until the Start's own
+    Signal() begins the next. Stop takes the interrupt out of the driver's
+    data before it frees it, instead of after.
 
   With `amithlon.sound_trace` the supervisor logs the driver's opens,
   mmaps, closes and ioctls on the card with their results. After a failed
@@ -312,7 +326,7 @@ The settings below are kernel command-line options:
 | `amithlon.sound_trace` | off | Log the sound driver's opens, mmaps, closes and ioctls on /dev/dsp0 and /dev/mixer0 with their results; after a failed open, the processes that may hold the card |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
 | `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
-| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it |
+| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it. Also the first three 68k exceptions of each kind other than interrupts and privilege violations, with the task, the registers and the code at the pc; and at a reset, the 68k registers and stack then |
 
 - The PPC daemon starts when `/amithlon-ppc` is in the initramfs (PPC=1).
   The 3D renderer starts when `/gl` is in it (GL=1).
@@ -406,7 +420,7 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | By Night (Encore) | WarpOS + Warp3DPPC | `bynight.wos -screen`: works |
 | Kheshkhash (Encore & Scenic) | WarpOS + StormMESA PPC (aglppc, agluppc, aglutppc from Aminet's StormMesa_LibsPPC) + Warp3DPPC | after its AHI and screen-mode requesters (presskey clicks them) the scenes draw with fog, textures and lighting |
 | Third eye conqueror, New dawn fades, Till I feel you (MadWizards) | WarpOS + Warp3DPPC | work |
-| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays after its screen-mode requester, with its music since the sound driver fix (about 3.5 minutes of it). Under QEMU it does not reach its end: the emulator dies in the middle, with music or without (`-nomusic`), at different places (see Still open) |
+| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | works after its screen-mode requester, with its music. Before the fixes of the sound driver it played 0.06 s of music, and the emulator died in about half of the runs (see the driver's third bug) |
 | Another dream away (MadWizards) | WarpOS + Warp3DPPC | plays and quits by itself after 168 s (its mp3 lasts 215 s) |
 | Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it gives up, and as it ends its main task waits for ever for a reply from its sound server, which has already ended (Glare's own error path; it would hang on any machine) |
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
@@ -423,11 +437,6 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 
 ## Still open
 
-- Cruel karma forms kills the emulator part of the way through, in
-  every run, also with `-nomusic`, so its sound is not the cause. The
-  places differ: a fault in JIT-compiled code right after a RunPPC
-  returned; a Guru 80000006 in the emulator's `amithlon_x86cb` task.
-  Not yet found.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
   measured.

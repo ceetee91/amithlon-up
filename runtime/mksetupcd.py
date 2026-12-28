@@ -341,6 +341,10 @@ def main():
             data, reason = ahi_driver_fix.patch(data)   # restarts while playing; the stop at AHI_FreeAudio
             if reason:
                 print('amithlon.elf: %s' % reason)
+        elif name == 'Devs/AHI/amithlon.audio':
+            data, reason = ahi_driver_fix.patch_audio(data)    # a start while playing
+            if reason:
+                print('amithlon.audio: %s' % reason)
         store(os.path.join(tree, name), data)
     for name, member in FROM_CD.items():
         store(os.path.join(tree, name), extract(a.iso, member))

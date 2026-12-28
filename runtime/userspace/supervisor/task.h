@@ -45,6 +45,24 @@ struct task {
      * address, read while the task still exists, for a fault outside the
      * emulator's own program (main.c, fault_where). */
     char fault_code_map[160], fault_data_map[160];
+    /* For the log: the bytes around that instruction (16 before it, 32
+     * from it), the task's registers then, and the emulator's 68k ones. */
+    unsigned char fault_bytes[48];
+    int fault_bytes_read;
+    struct user_regs_struct fault_regs;
+    __u32 fault_68k[25];                /* d0-a7, usp isp msp, flags, pc pc_p pc_oldp */
+    int fault_68k_read;
+    unsigned char fault_68k_code[16];   /* at the 68k pc - 8 */
+    int fault_68k_code_read;
+    __u32 fault_68k_task;               /* ExecBase->ThisTask */
+    char fault_68k_task_name[32];
+    __u32 fault_stack[16];
+    /* The faults before it, oldest first from fault_ring_next. */
+    struct {
+        unsigned long instruction, address;
+        int code;
+    } fault_ring[8];
+    unsigned int fault_ring_next;
     /* The last fault whose instruction address was wild (a jump to
      * nowhere), with the top of the stack then: what called it. */
     unsigned long wild_instruction, wild_stack;

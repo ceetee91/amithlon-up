@@ -300,6 +300,42 @@ static void fault_note(struct task *task, unsigned int signal)
     task->fault_code = info.si_code;
     task->fault_address = (unsigned long)info.si_addr;
     task->fault_instruction = regs.rip;
+    task->fault_ring[task->fault_ring_next % 8].instruction = task->fault_instruction;
+    task->fault_ring[task->fault_ring_next % 8].address = task->fault_address;
+    task->fault_ring[task->fault_ring_next % 8].code = task->fault_code;
+    ++task->fault_ring_next;
+    task->fault_regs = regs;
+    if (tracee_read(task->pid, (__u32)regs.rsp, task->fault_stack, sizeof(task->fault_stack)))
+        task->fault_stack[0] = task->fault_stack[1] = 0;
+    task->fault_bytes_read =
+        tracee_read(task->pid, (__u32)(regs.rip - 16), task->fault_bytes, sizeof(task->fault_bytes)) == 0;
+    task->fault_68k_read = tracee_read(task->pid, EMULATOR_REGS, task->fault_68k, sizeof(task->fault_68k)) == 0;
+    /* What the 68k ran: its code at pc_p (Amiga addresses are the
+     * emulator's own) and the task, ExecBase (at 4) -> ThisTask -> name. */
+    task->fault_68k_code_read = task->fault_68k_read && task->fault_68k[23] >= 8 &&
+                                tracee_read(task->pid, task->fault_68k[23] - 8, task->fault_68k_code,
+                                            sizeof(task->fault_68k_code)) == 0;
+    task->fault_68k_task = 0;
+    task->fault_68k_task_name[0] = 0;
+    {
+        __u32 base, at;
+
+        if (tracee_read(task->pid, 4, &base, 4) == 0 &&
+            tracee_read(task->pid, __builtin_bswap32(base) + 0x114, &at, 4) == 0) {
+            task->fault_68k_task = __builtin_bswap32(at);
+            if (tracee_read(task->pid, task->fault_68k_task + 10, &at, 4) == 0 &&
+                tracee_read(task->pid, __builtin_bswap32(at), task->fault_68k_task_name,
+                            sizeof(task->fault_68k_task_name) - 1) == 0) {
+                unsigned int c;
+
+                task->fault_68k_task_name[sizeof(task->fault_68k_task_name) - 1] = 0;
+                for (c = 0; task->fault_68k_task_name[c]; ++c)
+                    if (task->fault_68k_task_name[c] < ' ' || task->fault_68k_task_name[c] > '~')
+                        task->fault_68k_task_name[c] = '.';
+            } else
+                task->fault_68k_task_name[0] = 0;
+        }
+    }
     fault_where(task);
     if (regs.rip < 0x10000 || regs.rip >= 0xc0000000UL) {
         task->wild_instruction = regs.rip;
@@ -356,6 +392,60 @@ static int supervise(void)
                 print("supervisor: a task of the emulator was ended by signal %d: the last fault "
                       "it was given was at the address 0x%lx (code %d), by the instruction at 0x%lx\n",
                       status & 0x7f, task->fault_address, task->fault_code, task->fault_instruction);
+            if ((status & 0x7f) && (status & 0x7f) == task->fault_signal) {
+                const struct user_regs_struct *g = &task->fault_regs;
+                const unsigned char *b = task->fault_bytes;
+                const __u32 *r = task->fault_68k;
+                char hex[3 * sizeof(task->fault_bytes) + 4];
+                unsigned int i, at = 0;
+
+                for (i = 0; task->fault_bytes_read && i < sizeof(task->fault_bytes); ++i) {
+                    if (i == 16)
+                        hex[at++] = '|';
+                    hex[at++] = "0123456789abcdef"[b[i] >> 4];
+                    hex[at++] = "0123456789abcdef"[b[i] & 15];
+                    hex[at++] = ' ';
+                }
+                hex[at] = 0;
+                print("supervisor: the code there: %s\n", hex);
+                print("supervisor: eax %lx ebx %lx ecx %lx edx %lx esi %lx edi %lx ebp %lx esp %lx eflags %lx\n",
+                      (unsigned long)g->rax, (unsigned long)g->rbx, (unsigned long)g->rcx, (unsigned long)g->rdx,
+                      (unsigned long)g->rsi, (unsigned long)g->rdi, (unsigned long)g->rbp, (unsigned long)g->rsp,
+                      (unsigned long)g->eflags);
+                {
+                    const __u32 *k = task->fault_stack;
+                    unsigned int f;
+
+                    print("supervisor: its stack: %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x\n", k[0], k[1],
+                          k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12], k[13], k[14], k[15]);
+                    for (f = 0; f < 8; ++f) {
+                        unsigned int n = task->fault_ring_next - 8 + f;
+
+                        if (task->fault_ring_next >= 8 - f && n < task->fault_ring_next - 1)
+                            print("supervisor: an earlier fault: at 0x%lx (code %d), by 0x%lx\n",
+                                  task->fault_ring[n % 8].address, task->fault_ring[n % 8].code,
+                                  task->fault_ring[n % 8].instruction);
+                    }
+                }
+                if (task->fault_68k_read) {
+                    print("supervisor: 68k registers then: d0-d7 %x %x %x %x %x %x %x %x\n", r[0], r[1], r[2],
+                          r[3], r[4], r[5], r[6], r[7]);
+                    print("supervisor: 68k registers then: a0-a7 %x %x %x %x %x %x %x %x\n", r[8], r[9], r[10],
+                          r[11], r[12], r[13], r[14], r[15]);
+                    print("supervisor: 68k pc then (as of the last block): %x (pc_p %x, oldp %x), supervisor %u, "
+                          "task %x \"%s\"\n",
+                          r[22] + (r[23] - r[24]), r[23], r[24], r[20] & 0xff, task->fault_68k_task,
+                          task->fault_68k_task_name);
+                    if (task->fault_68k_code_read) {
+                        const unsigned char *k = task->fault_68k_code;
+
+                        print("supervisor: 68k code at pc-8: %02x%02x %02x%02x %02x%02x %02x%02x | %02x%02x "
+                              "%02x%02x %02x%02x %02x%02x\n",
+                              k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], k[10], k[11], k[12],
+                              k[13], k[14], k[15]);
+                    }
+                }
+            }
             if ((status & 0x7f) && (status & 0x7f) == task->fault_signal && task->fault_code_map[0])
                 print("supervisor: the instruction is in %s\nsupervisor: the address is in %s\n",
                       task->fault_code_map, task->fault_data_map);
