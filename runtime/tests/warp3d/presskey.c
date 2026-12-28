@@ -6,7 +6,10 @@
  *
  * EVENT is a key name (return, enter, esc, space, tab, up, down, left,
  * right, a-z, 0-9), "click X Y" (left button at screen position X Y), or
- * "wait SECONDS". Click positions are in the frontmost screen. For bebbo's m68k-amigaos-gcc (libnix). */
+ * "wait SECONDS", or "wbfront" (the Workbench screen to the front, for a
+ * requester that opened behind a program's own screen, as demotron++'s
+ * AHI requester does) and "wbback" (behind the others again). Click
+ * positions are in the frontmost screen. For bebbo's m68k-amigaos-gcc (libnix). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,7 +108,7 @@ int main(int argc, char **argv)
     int i;
 
     if (argc < 3) {
-        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, wait S)\n");
+        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, wait S, wbfront, wbback)\n");
         return 20;
     }
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
@@ -123,6 +126,13 @@ int main(int argc, char **argv)
             i += 2;
         } else if (!strcmp(argv[i], "wait") && i + 1 < argc) {
             Delay(50 * atoi(argv[++i]));
+        } else if (!strcmp(argv[i], "wbfront")) {
+            WBenchToFront();
+            Delay(25);          /* until the screen is in front */
+            printf("presskey: wbfront\n");
+        } else if (!strcmp(argv[i], "wbback")) {
+            WBenchToBack();
+            printf("presskey: wbback\n");
         } else if (rawkey(argv[i]) >= 0) {
             key(io, rawkey(argv[i]));
             printf("presskey: %s\n", argv[i]);

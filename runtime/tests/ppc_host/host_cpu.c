@@ -376,6 +376,13 @@ unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory
 #define TRAP_RETURN 0           /* the end of a call68k */
 #define TRAP_EXIT 1             /* a task's code has returned */
 static struct trap traps[TRAPS];
+const char *volatile host_last_trap;   /* the last trap entered, for the watchdog */
+
+/* The 68k's PC as the CPU has it now (read without the scheduler's lock). */
+uint32_t host_pc_now(void)
+{
+    return m68k_get_reg(0, M68K_REG_PPC);
+}
 static unsigned int trap_count = 2;
 static pthread_mutex_t trap_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t return_code, exit_code_stub;
@@ -445,6 +452,7 @@ static int aline(unsigned int opcode, unsigned int pc)
         return M68K_ALINE_EXCEPT;
     }
     t = &traps[id];
+    host_last_trap = t->name;   /* for the watchdog */
     get_regs(&before);
     r = before;
     if (host_trace > 1)

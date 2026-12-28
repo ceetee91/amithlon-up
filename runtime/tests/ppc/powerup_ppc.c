@@ -29,6 +29,7 @@ unsigned long PPCWait(unsigned long signals);
 void PPCSignal(void *task, unsigned long signals);
 unsigned long PPCReadLong(void *address);
 unsigned long PPCGetAttr(unsigned long tag);
+unsigned long PPCGetTaskAttr(unsigned long tag);
 void *PPCObtainPort(void *tags);
 unsigned long PPCReleasePort(void *port);
 void *PPCCreatePort(void *tags);
@@ -127,6 +128,8 @@ unsigned long _start(unsigned long what, unsigned long x, unsigned long y, doubl
     case 9:
         /* a crash, for the exception hooks: a load from x, outside memory */
         return *(volatile unsigned long *)x;
+    case 10:
+        return PPCGetTaskAttr(x);
     case 7:
         common_thing = (int)x;
         return (unsigned long)common_thing + PPCGetAttr(PPCINFOTAG_CPU);

@@ -45,12 +45,16 @@ static ULONG call(LONG lvo, APTR a0, APTR a1)
     return r_d0;
 }
 
-/* vbcc 0.6's PowerUp startup (1998) begins with "VBCC 0.6" and takes stdin,
- * stdout and stderr from its startup data at +4, +8, +12; later ones have no
- * such mark and take argc, argv and the handles as below. */
+/* Which layout a program's startup wants in its startup data. vbcc's
+ * PowerUp startups that read it (V2.10 of vbcc 0.6, marked "VBCC 0.6", and
+ * V3.30 of vbcc 0.8, which Glare links with GCC code) take stdin, stdout
+ * and stderr from +4, +8 and +12: their code loads them one after the
+ * other, lwz r4,4(r3); lwz r5,8(r3); lwz r6,12(r3), with a store or two in
+ * between. vbcc 0.7's startup does not read it and gets the layout below,
+ * argc and argv first. */
 static int old_vbcc(const char *path)
 {
-    static char buffer[4096];
+    static unsigned char buffer[8192];
     BPTR file = Open((STRPTR)path, MODE_OLDFILE);
     LONG n, i;
     int found = 0;
@@ -61,6 +65,25 @@ static int old_vbcc(const char *path)
     for (i = 0; i + 8 <= n && !found; ++i)
         if (!memcmp(buffer + i, "VBCC 0.", 7) && buffer[i + 7] >= '0' && buffer[i + 7] <= '6')
             found = 1;
+    for (i = 0; i + 4 <= n && !found; i += 4)
+        if (buffer[i] == 0x80 && buffer[i + 1] == 0x83 && buffer[i + 2] == 0 && buffer[i + 3] == 4) {
+            /* lwz r4,4(r3): then lwz r5,8(r3) and lwz r6,12(r3) within 4 words each */
+            static const unsigned char next[2][4] = {{0x80, 0xa3, 0, 8}, {0x80, 0xc3, 0, 12}};
+            LONG at = i;
+            int k;
+
+            for (k = 0; k < 2; ++k) {
+                LONG j;
+
+                for (j = at + 4; j <= at + 16 && j + 4 <= n; j += 4)
+                    if (!memcmp(buffer + j, next[k], 4))
+                        break;
+                if (j > at + 16 || j + 4 > n)
+                    break;
+                at = j;
+            }
+            found = k == 2;
+        }
     Close(file);
     return found;
 }

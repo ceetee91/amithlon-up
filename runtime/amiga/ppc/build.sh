@@ -42,5 +42,6 @@ $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/w3dppc_open" ../../tests/ppc/
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/wbrun" ../../tests/ppc/wbrun.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/rundone" ../../tests/ppc/rundone.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/openstar" ../../tests/ppc/openstar.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/bmtest" ../../tests/ppc/bmtest.c
 echo "built $OUT/ppc.library $OUT/powerup_ppc.elf $OUT/powerup_test"
 echo "built $OUT/powerpc.library $OUT/powerpc.elf $OUT/amithlon-ppc $OUT/warpos_test"

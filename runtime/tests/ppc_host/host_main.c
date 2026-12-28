@@ -439,7 +439,19 @@ static int timeout_seconds;
 static void *watchdog(void *unused)
 {
     sleep((unsigned int)timeout_seconds);
-    host_log("still running after %d seconds: the tasks\n", timeout_seconds);
+    {
+        extern const char *volatile host_last_trap;
+        extern uint32_t host_pc_now(void);
+        const char *trap = host_last_trap;
+
+        uint32_t pc = host_pc_now();
+
+        host_log("still running after %d seconds: 68k pc 0x%08x, last trap %s; the tasks\n", timeout_seconds, pc,
+                 trap ? trap : "none");
+        if (pc >= 16 && pc < 0x01000000)
+            host_log("  code at pc-16: %08x %08x %08x %08x | %08x %08x %08x %08x\n", rd32(pc - 16), rd32(pc - 12),
+                     rd32(pc - 8), rd32(pc - 4), rd32(pc), rd32(pc + 4), rd32(pc + 8), rd32(pc + 12));
+    }
     /* the lock if it can be had: a thread that never lets it go is a finding too */
     {
         extern int sched_trylock_for(int ms);

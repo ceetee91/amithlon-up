@@ -240,6 +240,11 @@ def parser(description):
                         'no PS/2 controller, the CD-ROM drive on AHCI, the firmware\'s '
                         'framebuffer as the only display, 4 GiB of RAM, no virtio')
     p.add_argument('--memory', help='guest RAM in MiB (default: 512 for pc, 4096 for hw)')
+    p.add_argument('--pool', type=int, metavar='MIB',
+                   help='pc: the Amiga\'s fast memory is a pool of this size that amithlon_compat '
+                        'allocates from Linux, as on a stick, instead of the 64 MiB reserved at '
+                        'boot (programs such as Creative Minds\' demos want 64 MiB free); leave '
+                        'room for Linux in --memory')
     p.add_argument('--stick', help='hw: start this stick image as it is (e.g. '
                                    'build/amithlon-usb.img) and leave it as the machine leaves '
                                    'it. Default: a stick is built in OUT from --disk, --image '
@@ -583,6 +588,10 @@ def qemu_argv(a):
     if a.machine == 'hw':
         return hw_argv(a)
     append = APPEND
+    if a.pool:
+        # no reservations: the module then allocates the first 16 MiB and the pool
+        append = ' '.join(w for w in append.split() if not w.startswith('memmap='))
+        append += ' amithlon.memory=allocated amithlon.pool=%d' % a.pool
     if a.ne2k:
         # The card is kept away from Linux's ne2k-pci driver (userspace/pci_init.c).
         append += ' amithlon_pci.claim=10ec:8029'

@@ -60,7 +60,13 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   - four 320-pixel-wide modes (320x200, 320x240, 320x256, 320x400);
   - 15-bit screens (R5G5B5PC, R5G5B5);
   - 16-bit screens in the Amiga's byte order (R5G6B5), next to the usual
-    PC order (R5G6B5PC).
+    PC order (R5G6B5PC);
+  - 32-bit screens in the Amiga's byte order (A8R8G8B8, CyberVision's
+    ARGB32), next to the usual B8G8R8A8. Picasso96 lists them as their own
+    modes ("32bit ARGB"); the Workbench keeps its mode. Some PPC programs
+    pick ARGB32 by name (Universe's PowerUp demo asks BestCModeID for it).
+    Both presenters show it; the 2D fills and copies are the same in both
+    orders. `amithlon.argb=0` turns it off.
 - Write access to the sound card's recording buffer, and better reports of
   fatal faults.
 - **Injected calls stop only at their own syscall.** After the sound
@@ -146,6 +152,16 @@ W5_GL_APIS.md.
   - all 150 kernel functions of EGCS-WarpUP's protos;
   - timer objects, threads, message ports and port lists on both sides;
   - the symbol scan hook of PPCGetObjectAttrs;
+  - objects with no `_start` start at .text, after GCC 2.7's traceback
+    status word if there is one (a first word with no opcode), as
+    ppclibemu does (Demoskope's feanor.elf);
+  - PPCGetTaskAttr takes PPCTASKTAG_STACKSIZE and _PRIORITY as well as the
+    PPCTASKINFOTAG_ numbers: vbcc 0.8's startup asks for the stack size
+    that way and quits with 20 when it gets 0 (Glare);
+  - runelf gives a program the startup data layout its startup reads:
+    vbcc 0.6's (marked "VBCC 0.6") and vbcc 0.8's V3.30 read stdin,
+    stdout and stderr at +4, +8 and +12, found by their code
+    (`lwz r4,4(r3)`, `lwz r5,8(r3)`, `lwz r6,12(r3)`);
   - ELF programs by name: once ppc.library is open it patches LoadSeg and
     NewLoadSeg. An ELF file that dos.library cannot load becomes a small
     68k segment that loads the object and runs it as runelf does, from
@@ -170,6 +186,31 @@ W5_GL_APIS.md.
     The interpreter and the JIT both do this.
   - 68k code sees video memory unchanged.
   - It follows mode switches within 20 ms.
+  - Through the window the PPC sees big-endian pixels, so it is also told
+    so: when a PPC program asks cybergraphics.library for the pixel format
+    of a bitmap in video memory (LockBitMapTagList's LBMI_PIXFMT,
+    GetCyberMapAttr's CYBRMATTR_PIXFMT), RGB16PC becomes RGB16 and
+    RGB15PC RGB15 (BGR likewise). Glare reads the format and writes pixels
+    in it; told the PC format, its pixels were swapped twice.
+- **AllocBitMap from the PPC:** bits 16-23 of its flags are cleared.
+  No graphics.library gives them a meaning (the top byte is
+  BMF_SPECIALFMT's pixel format); CyberGraphX ignored them and Picasso96
+  refuses the bitmap. Universe's PowerUp demo passes 0x00050017.
+- **Bitmap locks from the PPC behave as CyberGraphX's did.** Picasso96's
+  LockBitMapTagList differs from CyberGraphX's in two ways that PowerUp
+  programs written for CyberGraphX run into (Universe's PowerUp demo hits
+  both; tests/ppc/bmtest.c shows each in 68k code):
+  - Picasso96 counts the locks of a bitmap; CyberGraphX did not. A
+    program that locks a bitmap twice and unlocks it once leaves it locked,
+    and FreeBitMap then waits for ever. The daemon passes a second lock of
+    a bitmap the PPC holds on (so the tags are filled in) and undoes it at
+    once. It does not pass on an unlock of a handle the PPC does not hold.
+  - While a bitmap is locked, Picasso96's ScrollVPort waits, even in the
+    task that holds the lock. With CyberGraphX it returned. Over
+    ScrollVPort, ChangeVPBitMap, CloseScreen, MoveScreen, ScreenToFront,
+    ScreenToBack, ScreenDepth and ScreenPosition, the daemon gives up the
+    PPC's locks and takes them again afterwards. The PPC keeps the handle it
+    was given, and its unlock is passed on with the current one.
 
 Design and details: work/docs/PPC_DESIGN.md, PPC_API_RESEARCH.md and PPC.md.
 
@@ -208,6 +249,11 @@ python3 mkusb.py -o build/amithlon-usb.img
 - `make gl` builds only amithlon-gl, and `make ppc` only amithlon-ppc.
 - With GL=1 the initramfs is about 84 MB instead of 13, because Mesa and
   LLVM come with it. Under QEMU give it 1 GB or more (`boot.py --memory 1024`).
+- `boot.py --pool N` gives the Amiga N MiB of fast memory
+  (`amithlon.memory=allocated amithlon.pool=N`, without the `memmap=`
+  reservation). The default leaves about 75 MB free, which demos that
+  allocate 64 MB and more (demotron++, Demoskope) run out of; `--pool 384`
+  with `--memory 1024` gives about 380 MB.
 - `glgen.py` (amiga/gl) and `mkw3dppc.py` (amiga/ppc) generate the
   `*.auto.*` files and `include/amithlon_w3dppc.h`. Run them again when
   the GL function list or Warp3D's functions change. `amiga/ppc/build.sh`
@@ -235,6 +281,9 @@ The settings below are kernel command-line options:
 | `amithlon.accel=none` | | No amithlon_fb at all: plain framebuffer, no GPU presenter, no 3D |
 | `amithlon.vram=N` | 64 | Video memory in MiB (16–256) |
 | `amithlon.rgb15=be\|pc` | both | Offer 15-bit screens only in the Amiga's (be) or the PC's (pc) byte order |
+| `amithlon.argb=0` | on | No 32-bit ARGB (big-endian) screens, only B8G8R8A8 |
+| `amithlon.memory=allocated` | reserved | Take the Amiga's fast memory from Linux's own memory at boot instead of a `memmap=` reservation |
+| `amithlon.pool=N` | 256 | With `amithlon.memory=allocated`: the fast memory pool in MiB |
 | `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
 | `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices |
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
@@ -288,7 +337,7 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 65/65 |
+| w3d_host | 72/72 |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
 | w3d_test (in Amithlon) | 28/28 |
@@ -331,6 +380,23 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Fate fits karma (MadWizards) | WarpOS + Warp3DPPC | works; first scene at about 150 s under QEMU |
 | Sulaco (Encore) | WarpOS + MiniGL/Warp3DPPC | `sulaco.wos -screen`: works, with its music |
 | Rebirth (Push, 4k) | Warp3D (68040) | works: tunnel, sprites and texts (needs the AHI prefs above; it relies on Warp3D's clockwise default front face) |
+| By Night (Encore) | WarpOS + Warp3DPPC | `bynight.wos -screen`: works |
+| Kheshkhash (Encore & Scenic) | WarpOS + StormMESA PPC (aglppc, agluppc, aglutppc from Aminet's StormMesa_LibsPPC) + Warp3DPPC | after its AHI and screen-mode requesters (presskey clicks them) the scenes draw with fog, textures and lighting |
+| Third eye conqueror, New dawn fades, Till I feel you (MadWizards) | WarpOS + Warp3DPPC | work |
+| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays for over 5 minutes after its screen-mode requester; the emulator crashes as it ends (open) |
+| Another dream away (MadWizards) | WarpOS + Warp3DPPC | plays and quits by itself after 168 s (its mp3 lasts 215 s) |
+| Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it quits at once |
+| Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
+| demotron++ (Creative Minds) | PowerUp, dbplayer on AHI | loads (its loading picture in correct ARGB colours with `--pool 384`), then closes its screens soon after its AHI requester (open) |
+| Demoskope (Creative Minds) | PowerUp | plays its 3D scenes and texts with `--pool 384`; with the default ~75 MB of fast memory its PPCAllocVecs run out and it crashes |
+
+68k Warp3D demos and diskmags from Aminet and ADA:
+
+| Demo | State |
+|---|---|
+| Cow3D | works (dithered on the 8-bit Workbench) |
+| Microbe3D | works after its requester |
+| The Vague #1 (diskmag) | works after its screen-mode requester |
 
 ## Still open
 

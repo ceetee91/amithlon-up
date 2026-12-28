@@ -54,28 +54,46 @@ static struct fb_var_screeninfo current_mode = {
 };
 _Static_assert(sizeof(struct fb_var_screeninfo) == 160, "same layout for i386 and x86-64");
 
-/* The pixel format of the current mode if it has 16 bits
+/* The pixel format of the current mode if it has 16 or 32 bits
  * (AMITHLON_FORMAT_*). The emulator asks for 16 bits per pixel for 15-bit
- * screens as well; Picasso96 passes the format to the board's SetPanning in
+ * screens as well, and for 32 for both orders of 32-bit pixels; Picasso96 passes the format to the board's SetPanning in
  * D7, and the emulator sets the mode from there, so D7 of its 68k
  * registers says which it is while it asks. It is kept when D7 holds
  * something else (the mode set from SetGC, before SetPanning). */
 #define EMULATOR_D7 0xb824209cUL
-static __u32 current_format = AMITHLON_FORMAT_R5G6B5PC;
+static __u32 current_format = AMITHLON_FORMAT_R5G6B5PC, current_format32 = AMITHLON_FORMAT_B8G8R8A8;
+/* how many more pans to print (amithlon.debug_pans=N) */
+static unsigned int debug_pans;
 
 static void format_note(long pid, __u32 depth)
 {
     __u32 d7;
 
-    if (depth != 16 || tracee_read(pid, EMULATOR_D7, &d7, sizeof(d7)))
+    if ((depth != 16 && depth != 32) || tracee_read(pid, EMULATOR_D7, &d7, sizeof(d7)))
         return;
-    if (d7 == AMITHLON_FORMAT_R5G6B5PC || d7 == AMITHLON_FORMAT_R5G5B5PC || d7 == AMITHLON_FORMAT_R5G6B5 ||
-        d7 == AMITHLON_FORMAT_R5G5B5)
+    if (depth == 16 && (d7 == AMITHLON_FORMAT_R5G6B5PC || d7 == AMITHLON_FORMAT_R5G5B5PC ||
+                        d7 == AMITHLON_FORMAT_R5G6B5 || d7 == AMITHLON_FORMAT_R5G5B5))
         current_format = d7;
+    if (depth == 32 && (d7 == AMITHLON_FORMAT_A8R8G8B8 || d7 == AMITHLON_FORMAT_B8G8R8A8))
+        current_format32 = d7;
 }
 
-static const char *format_name(void)
+/* What mode_publish tells: 0 for the usual format of the depth. */
+static __u32 format_of(__u32 depth)
 {
+    if (depth == 16)
+        return current_format;
+    if (depth == 32 && current_format32 == AMITHLON_FORMAT_A8R8G8B8)
+        return AMITHLON_FORMAT_A8R8G8B8;
+    return AMITHLON_FORMAT_USUAL;
+}
+
+static const char *format_name(__u32 depth)
+{
+    if (depth == 32)
+        return current_format32 == AMITHLON_FORMAT_A8R8G8B8 ? " (ARGB, big-endian)" : "";
+    if (depth != 16)
+        return "";
     switch (current_format) {
     case AMITHLON_FORMAT_R5G5B5PC:
         return " (15 used)";
@@ -238,15 +256,21 @@ static void extra_modes_apply(long pid)
 }
 
 /* The emulator's table "picforms": for each number of bytes a pixel takes,
- * the Picasso96 pixel formats (RGBFF_*) its board offers. Pixels of 2
- * bytes have only RGBFB_R5G6B5PC. Added: RGBFB_R5G5B5PC, which gives
+ * the Picasso96 pixel formats (RGBFF_*) its board offers, 32 bytes apart
+ * (1, 2 and 4 bytes; 3 is skipped). Pixels of 2 bytes have only
+ * RGBFB_R5G6B5PC, of 4 only RGBFB_B8G8R8A8. Added: RGBFB_R5G5B5PC, which gives
  * AmigaOS screens of 15 bits (MKD DeathTrial will not run without one),
  * and the big-endian RGBFB_R5G6B5 and RGBFB_R5G5B5, the Amiga's own byte
  * order, which programs of 1999 write into the screen whatever its format
- * (DeathTrial, Wipeout 2097's pictures). The emulator ORs these words into
- * BoardInfo's RGBFormats in InitCard.
+ * (DeathTrial, Wipeout 2097's pictures). Of 4 bytes: RGBFB_A8R8G8B8 as
+ * well, the big-endian ARGB of CyberVision cards, which some PPC programs
+ * ask for by name (Universe's PowerUp demo). The emulator ORs these words
+ * into BoardInfo's RGBFormats in InitCard.
  */
 #define PICFORMS_2_BYTES 0xb819e998U
+#define PICFORMS_4_BYTES 0xb819e9d8U
+#define RGBFF_A8R8G8B8 (1u << 6)
+#define RGBFF_B8G8R8A8 (1u << 9)
 #define RGBFF_R5G6B5PC (1u << 4)
 #define RGBFF_R5G5B5PC (1u << 5)
 #define RGBFF_R5G6B5 (1u << 10)
@@ -276,6 +300,20 @@ static void formats_apply(long pid)
         return;
     if (now != RGBFF_R5G6B5PC || tracee_write(pid, PICFORMS_2_BYTES, &wanted, sizeof(wanted))) {
         print("supervisor: this emulator's pixel formats are not the known ones; no 15-bit screens\n");
+        formats_refused = 1;
+        return;
+    }
+    if (boot_option_value("amithlon.debug_pans", option, sizeof(option)))
+        for (const char *c = option; *c >= '0' && *c <= '9'; ++c)
+            debug_pans = debug_pans * 10 + (unsigned int)(*c - '0');
+    /* amithlon.argb=0 leaves 32-bit screens in the PC's byte order only */
+    wanted = RGBFF_B8G8R8A8 | RGBFF_A8R8G8B8;
+    if (boot_option_value("amithlon.argb", option, sizeof(option)) && text_equal(option, "0"))
+        wanted = RGBFF_B8G8R8A8;
+    if (tracee_read(pid, PICFORMS_4_BYTES, &now, sizeof(now)))
+        now = 0;
+    if (now != wanted && (now != RGBFF_B8G8R8A8 || tracee_write(pid, PICFORMS_4_BYTES, &wanted, sizeof(wanted)))) {
+        print("supervisor: this emulator's 32-bit pixel formats are not the known ones; no ARGB screens\n");
         formats_refused = 1;
     }
 }
@@ -409,14 +447,14 @@ static void mode_publish(void)
     display->mode.bpp = current_mode.bits_per_pixel;
     display->mode.xoffset = current_mode.xoffset;
     display->mode.yoffset = current_mode.yoffset;
-    display->mode.format = current_mode.bits_per_pixel == 16 ? current_format : AMITHLON_FORMAT_USUAL;
+    display->mode.format = format_of(current_mode.bits_per_pixel);
     display_unlock();
     if (video_memory_tracked) {
         struct amithlon_fb_mode mode = {
             .xres = current_mode.xres, .yres = current_mode.yres,
             .xres_virtual = current_mode.xres_virtual, .bpp = current_mode.bits_per_pixel,
             .xoffset = current_mode.xoffset, .yoffset = current_mode.yoffset,
-            .format = current_mode.bits_per_pixel == 16 ? current_format : AMITHLON_FORMAT_USUAL,
+            .format = format_of(current_mode.bits_per_pixel),
         };
 
         if (sys(__NR_ioctl, VIDEO_MEMORY_RDWR_FD, AMITHLON_FB_SET_MODE, &mode))
@@ -500,7 +538,7 @@ static long mode_set(long pid, __u32 pointer)
     format_note(pid, depth);
     current_mode = mode;
     mode_publish();
-    print("supervisor: screen mode %ux%u, %u bits%s\n", mode.xres, mode.yres, depth, depth == 16 ? format_name() : "");
+    print("supervisor: screen mode %ux%u, %u bits%s\n", mode.xres, mode.yres, depth, format_name(depth));
     return 0;
 }
 
@@ -513,14 +551,25 @@ static long mode_pan(long pid, __u32 pointer)
         return -EFAULT;
     moved.xoffset = asked.xoffset;
     moved.yoffset = asked.yoffset;
-    if (!mode_fits(&moved))
+    if (!mode_fits(&moved)) {
+        static unsigned int refusals;
+
+        if (refusals++ < 8)
+            print("supervisor: pan to %u,%u refused: %ux%u in rows of %u, %u bits, does not fit %u MB\n",
+                  asked.xoffset, asked.yoffset, moved.xres, moved.yres, moved.xres_virtual, moved.bits_per_pixel,
+                  VIDEO_MEMORY_BYTES >> 20);
         return -EINVAL;
+    }
+    if (debug_pans && debug_pans--)
+        print("supervisor: pan to %u,%u (%ux%u in rows of %u, %u bits)\n", asked.xoffset, asked.yoffset, moved.xres,
+              moved.yres, moved.xres_virtual, moved.bits_per_pixel);
     {
-        __u32 before = current_format;
+        __u32 before = format_of(moved.bits_per_pixel);
 
         format_note(pid, moved.bits_per_pixel);
-        if (current_format != before)
-            print("supervisor: screen mode %ux%u, 16 bits%s\n", moved.xres, moved.yres, format_name());
+        if (format_of(moved.bits_per_pixel) != before)
+            print("supervisor: screen mode %ux%u, %u bits%s\n", moved.xres, moved.yres, moved.bits_per_pixel,
+                  format_name(moved.bits_per_pixel));
     }
     current_mode = moved;
     mode_publish();

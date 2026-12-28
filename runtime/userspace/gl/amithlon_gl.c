@@ -343,7 +343,7 @@ static const char *convert_source =
     "uniform highp sampler2D frame;\n"
     "uniform highp sampler2D palette;\n"
     "uniform int depth;\n"
-    "uniform int format;\n"             /* AMITHLON_FORMAT_*: 5 and 11 0rrrrrgggggbbbbb, 10 and 11 big-endian */
+    "uniform int format;\n"             /* AMITHLON_FORMAT_*: 5 and 11 0rrrrrgggggbbbbb, 10 and 11 big-endian, 6 ARGB */
     "in vec2 at;\n"
     "out vec4 colour;\n"
     "void main() {\n"
@@ -353,6 +353,8 @@ static const char *convert_source =
     "    vec4 v = texelFetch(frame, texel, 0);\n"
     "    if (depth == 8)\n"
     "        colour = texelFetch(palette, ivec2(int(v.r * 255.0 + 0.5), 0), 0);\n"
+    "    else if (depth == 32 && format == 6)\n"
+    "        colour = vec4(v.g, v.b, v.a, 1.0);\n"   /* A8R8G8B8: A, R, G, B in memory */
     "    else if (depth == 32)\n"
     "        colour = vec4(v.b, v.g, v.r, 1.0);\n"   /* XRGB8888 little-endian: B, G, R, X in memory */
     "    else if (format == 5 || format == 10 || format == 11) {\n"

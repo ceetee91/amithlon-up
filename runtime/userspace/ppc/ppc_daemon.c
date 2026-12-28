@@ -40,6 +40,7 @@
 #include "../../include/amithlon_powerup.h"
 #include "../../include/amithlon_w3dppc.h"
 #include "ppc_daemon.h"
+#include "ppc_kernel.h"
 
 #define SPACE (1ull << 32)
 #define MIRROR_STACK (256u << 10)
@@ -725,19 +726,298 @@ static const char *text_at(uint32_t a, char *out, size_t size)
     return out;
 }
 
+/* --- the pixel format a PPC card's swapping window shows -----------------------------
+ *
+ * While the screen shown is 16 bits in PC byte order, PPC accesses to video
+ * memory are swapped, as through the byte-swapping window of a CyberVision
+ * PPC or BVision. Through such a window the PPC saw big-endian pixels, so a
+ * PPC program that asks cybergraphics.library for a bitmap's pixel format
+ * (LockBitMapTagList's LBMI_PIXFMT, GetCyberMapAttr's CYBRMATTR_PIXFMT) is
+ * told the big-endian one when the bitmap lies in video memory: Glare reads
+ * it and writes the pixels in that order, which the window then swaps
+ * again otherwise. Programs that write big-endian pixels without asking
+ * (MKD DeathTrial, wipEout 2097) are not affected. */
+#define CGX_LOCKBITMAPTAGLIST (-168)
+#define CGX_GETCYBERMAPATTR (-96)
+#define CYBRMATTR_PIXFMT 0x80000004u
+#define LBMI_PIXFMT 0x84001004u
+#define LBMI_BASEADDRESS 0x84001007u
+
+static uint32_t big_endian_pixfmt(uint32_t pixfmt)
+{
+    switch (pixfmt) {
+    case 3: return 1;   /* PIXFMT_RGB15PC -> PIXFMT_RGB15 */
+    case 4: return 2;   /* BGR15PC -> BGR15 */
+    case 7: return 5;   /* RGB16PC -> RGB16 */
+    case 8: return 6;   /* BGR16PC -> BGR16 */
+    default: return pixfmt;
+    }
+}
+
+#ifdef PPC_HOST
+static uint32_t swap_size_now, vram_start;    /* no video memory under ppc_host: never swapped */
+#endif
+
+static int in_swapped_memory(uint32_t address)
+{
+    uint32_t size = __atomic_load_n(&swap_size_now, __ATOMIC_RELAXED);
+
+    return size && address - vram_start < size;
+}
+
+/* Which of the two calls args is, if the base is cybergraphics.library. */
+static int cgx_format_call(uint32_t args)
+{
+    int32_t offset = (int32_t)rd32(args + PPC_ARGS_OFFSET);
+    const char *library;
+
+    if ((offset != CGX_LOCKBITMAPTAGLIST && offset != CGX_GETCYBERMAPATTR) ||
+        !__atomic_load_n(&swap_size_now, __ATOMIC_RELAXED))
+        return 0;
+    library = amiga_string(rd32(rd32(args + PPC_ARGS_CODE) + 10));
+    if (!library || strcmp(library, "cybergraphics.library"))
+        return 0;
+    if (offset == CGX_GETCYBERMAPATTR && rd32(args + PPC_ARGS_REGS) != CYBRMATTR_PIXFMT)
+        return 0;
+    return offset;
+}
+
+/* After the call: the big-endian format, for a bitmap in video memory. */
+static void cgx_format_fix(struct task *t, int call, uint32_t args, uint32_t bitmap, uint32_t tags)
+{
+    static int told;
+    uint32_t base = bitmap ? rd32(bitmap + 8) : 0;   /* Planes[0]: an RTG bitmap's memory */
+
+    if (call == CGX_GETCYBERMAPATTR) {
+        uint32_t pixfmt = rd32(args + PPC_ARGS_REGS), now = big_endian_pixfmt(pixfmt);
+
+        if (now != pixfmt && in_swapped_memory(base)) {
+            wr32(args + PPC_ARGS_REGS, now);
+            if (!told++)
+                say("task %u: GetCyberMapAttr(PIXFMT) %u is %u through the swapping window\n", t->id, pixfmt, now);
+        }
+        return;
+    }
+    if (!rd32(args + PPC_ARGS_REGS))
+        return;                 /* no lock */
+    {
+        uint32_t format_at = 0, tag = tags;
+
+        for (int n = 0; tag && n < 64; ++n, tag += 8) {
+            uint32_t id = rd32(tag), data = rd32(tag + 4);
+
+            if (id == 0)        /* TAG_DONE */
+                break;
+            if (id == 2) {      /* TAG_MORE */
+                tag = data - 8;
+                continue;
+            }
+            if (id == 3) {      /* TAG_SKIP */
+                tag += 8 * data;
+                continue;
+            }
+            if (id == LBMI_PIXFMT)
+                format_at = data;
+            else if (id == LBMI_BASEADDRESS && data)
+                base = rd32(data);
+        }
+        if (format_at && in_swapped_memory(base)) {
+            uint32_t pixfmt = rd32(format_at), now = big_endian_pixfmt(pixfmt);
+
+            if (now != pixfmt) {
+                wr32(format_at, now);
+                if (!told++)
+                    say("task %u: LockBitMap's LBMI_PIXFMT %u is %u through the swapping window\n", t->id, pixfmt,
+                        now);
+            }
+        }
+    }
+}
+
+/* --- bitmap locks as CyberGraphX had them ----------------------------------------
+ *
+ * Two differences of Picasso96's LockBitMapTagList from CyberGraphX's, for
+ * calls from the PPC (Universe's PowerUp demo has both):
+ * - Picasso96 counts locks of a bitmap, and the bitmap stays locked until
+ *   each has its UnLockBitMap; CyberGraphX did not count them. Universe
+ *   locks its screen's bitmap twice and unlocks it once, and FreeBitMap
+ *   then waits for ever. Here a second lock of a bitmap the PPC holds is
+ *   passed on (it fills in the tags) and undone at once, and an unlock of a
+ *   handle the PPC does not hold is not passed on.
+ * - While any bitmap is locked, Picasso96's ScrollVPort waits, also in the
+ *   task that holds the lock; with CyberGraphX it returned. Universe
+ *   double-buffers with ScrollVPort with its screen's bitmap locked. Here
+ *   the PPC's locks are given up over the calls that move or change what a
+ *   screen shows (board_call) and taken again after; the PPC keeps using
+ *   the handle it was given, and its unlock is passed on with the new one.
+ */
+#define CGX_UNLOCKBITMAP (-174)
+#define CGX_UNLOCKBITMAPTAGLIST (-180)
+static struct held_lock {
+    uint32_t handle;    /* as the PPC knows it; 0: a free slot */
+    uint32_t real;      /* as Picasso96 knows it now */
+    uint32_t bitmap, base;
+} held_locks[32];
+static __thread int lock_bookkeeping_off;
+static uint32_t tag_done;      /* an empty tag list in Amiga memory */
+
+static const char *call_library(uint32_t args)
+{
+    return amiga_string(rd32(rd32(args + PPC_ARGS_CODE) + 10));
+}
+
+static int cgx_lock_call(uint32_t args)
+{
+    int32_t offset = (int32_t)rd32(args + PPC_ARGS_OFFSET);
+    const char *library;
+
+    if (lock_bookkeeping_off || (offset != CGX_LOCKBITMAPTAGLIST && offset != CGX_UNLOCKBITMAP &&
+                                 offset != CGX_UNLOCKBITMAPTAGLIST))
+        return 0;
+    library = call_library(args);
+    return library && !strcmp(library, "cybergraphics.library") ? offset : 0;
+}
+
+/* graphics.library's ScrollVPort and ChangeVPBitMap, intuition.library's
+ * CloseScreen, MoveScreen, ScreenToBack, ScreenToFront, ScreenDepth and
+ * ScreenPosition */
+static int board_call(uint32_t args)
+{
+    static const int32_t graphics[] = {-588, -636}, intuition[] = {-66, -162, -246, -252, -786, -792};
+    int32_t offset = (int32_t)rd32(args + PPC_ARGS_OFFSET);
+    const char *library;
+    int any = 0;
+
+    for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
+        any |= held_locks[i].handle != 0;
+    if (lock_bookkeeping_off || !any || !(library = call_library(args)))
+        return 0;
+    if (!strcmp(library, "graphics.library")) {
+        for (unsigned int i = 0; i < sizeof(graphics) / sizeof(graphics[0]); ++i)
+            if (offset == graphics[i])
+                return 1;
+    } else if (!strcmp(library, "intuition.library")) {
+        for (unsigned int i = 0; i < sizeof(intuition) / sizeof(intuition[0]); ++i)
+            if (offset == intuition[i])
+                return 1;
+    }
+    return 0;
+}
+
+/* The slot of the handle the PPC was given, or -1. Under lock(). */
+static int held_slot(uint32_t handle)
+{
+    for (unsigned int i = 0; handle && i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
+        if (held_locks[i].handle == handle)
+            return (int)i;
+    return -1;
+}
+
+/* Give up the PPC's locks (again: 0) or take them again (1), in task t. */
+static void relock_all(struct task *t, int again)
+{
+    for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i) {
+        uint32_t regs[15] = {0};
+        struct held_lock h;
+
+        lock();
+        h = held_locks[i];
+        unlock();
+        if (!h.handle)
+            continue;
+        lock_bookkeeping_off = 1;
+        if (!again) {
+            regs[8] = h.real;           /* a0 */
+            function_68k(t, h.base, CGX_UNLOCKBITMAP, 0, regs);
+        } else {
+            regs[8] = h.bitmap;         /* a0 */
+            regs[9] = tag_done;         /* a1 */
+            h.real = function_68k(t, h.base, CGX_LOCKBITMAPTAGLIST, 0, regs);
+            if (!h.real)
+                say("task %u: the bitmap %08x could not be locked again\n", t->id, h.bitmap);
+            lock();
+            if (held_locks[i].handle == h.handle)
+                held_locks[i].real = h.real;
+            if (!h.real)
+                held_locks[i].handle = 0;
+            unlock();
+        }
+        lock_bookkeeping_off = 0;
+    }
+}
+
 uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint32_t b)
 {
     uint32_t block, result, before;
-    int server = 0;
+    int server = 0, cgx_call = kind == AMITHLON_PPC_RUN68K ? cgx_format_call(args) : 0,
+        lock_call = kind == AMITHLON_PPC_RUN68K ? cgx_lock_call(args) : 0, nested_lock = 0,
+        board = kind == AMITHLON_PPC_RUN68K ? board_call(args) : 0;
+    uint32_t nested_real = 0;
+    /* LockBitMapTagList (bitmap a0, tags a1), GetCyberMapAttr (bitmap a0, attribute d0) */
+    uint32_t cgx_bitmap = cgx_call ? rd32(args + PPC_ARGS_REGS + 32) : 0,
+             cgx_tags = cgx_call ? rd32(args + PPC_ARGS_REGS + 36) : 0;
+
+    if (lock_call == CGX_UNLOCKBITMAP || lock_call == CGX_UNLOCKBITMAPTAGLIST) {
+        uint32_t handle = rd32(args + PPC_ARGS_REGS + 32);     /* a0 */
+        int slot;
+
+        lock();
+        slot = held_slot(handle);
+        if (slot >= 0) {
+            wr32(args + PPC_ARGS_REGS + 32, held_locks[slot].real);
+            held_locks[slot].handle = 0;
+        }
+        unlock();
+        if (slot < 0) {
+            if (tracing)
+                say("task %u: UnLockBitMap(%08x): not locked by the PPC, not passed on\n", t->id, handle);
+            return 0;
+        }
+    }
+
+    if (board) {
+        static int told;
+
+        if (!tag_done) {
+            lock();
+            if (!tag_done && (tag_done = pool_alloc(8)))
+                wr32(tag_done, 0);
+            unlock();
+        }
+        if (!told++)
+            say("task %u: %s LVO %d with bitmaps locked: the locks are given up over it, as CyberGraphX "
+                "needed\n", t->id, call_library(args), (int32_t)rd32(args + PPC_ARGS_OFFSET));
+        relock_all(t, 0);
+    }
+
+    /* graphics.library's AllocBitMap (-918) from the PPC: bits 16-23 of its
+     * flags (d3) mean nothing in any graphics.library (the top byte is the
+     * pixel format of BMF_SPECIALFMT). CyberGraphX ignored them; Picasso96
+     * refuses the bitmap. Universe's PowerUp demo passes 0x00050017 and
+     * quits when it gets no bitmap. They are cleared. */
+    if (kind == AMITHLON_PPC_RUN68K && (int32_t)rd32(args + PPC_ARGS_OFFSET) == -918 &&
+        (rd32(args + PPC_ARGS_REGS + 12) & 0x00ff0000u)) {
+        const char *library = amiga_string(rd32(rd32(args + PPC_ARGS_CODE) + 10));
+        static int told;
+
+        if (library && !strcmp(library, "graphics.library")) {
+            uint32_t flags = rd32(args + PPC_ARGS_REGS + 12);
+
+            if (!told++)
+                say("task %u: AllocBitMap with flags %08x: bits 16-23 cleared, as CyberGraphX ignored them\n",
+                    t->id, flags);
+            wr32(args + PPC_ARGS_REGS + 12, flags & 0xff00ffffu);
+        }
+    }
 
     if (tracing && kind == AMITHLON_PPC_RUN68K) {
         char s1[56], s2[56], s3[56];
         uint32_t d1 = rd32(args + PPC_ARGS_REGS + 4), a0 = rd32(args + PPC_ARGS_REGS + 32),
                  a1 = rd32(args + PPC_ARGS_REGS + 36);
 
-        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s d2 %08x a0 %08x%s a1 %08x%s\n", t->id,
+        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s d2 %08x d3 %08x a0 %08x%s a1 %08x%s\n", t->id,
             rd32(args + PPC_ARGS_CODE), (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), d1,
-            text_at(d1, s1, sizeof(s1)), rd32(args + PPC_ARGS_REGS + 8),
+            text_at(d1, s1, sizeof(s1)), rd32(args + PPC_ARGS_REGS + 8), rd32(args + PPC_ARGS_REGS + 12),
             a0, text_at(a0, s2, sizeof(s2)), a1, text_at(a1, s3, sizeof(s3)));
     }
 
@@ -771,6 +1051,31 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
     serve_until_reply(t, block);
     t->waiting = before;
     result = rd32(block + offsetof(struct amithlon_ppc_call, result));
+    if (cgx_call)
+        cgx_format_fix(t, cgx_call, args, cgx_bitmap, cgx_tags);
+    if (lock_call == CGX_LOCKBITMAPTAGLIST && rd32(args + PPC_ARGS_REGS)) {
+        uint32_t handle = rd32(args + PPC_ARGS_REGS), bitmap = rd32(args + PPC_ARGS_REGS + 32);
+        int slot = -1;
+
+        for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
+            if (held_locks[i].handle && held_locks[i].bitmap == bitmap)
+                slot = (int)i;
+        if (slot >= 0) {
+            /* the PPC gets the handle it has; Picasso96's new one is undone below */
+            nested_lock = 1;
+            nested_real = handle;
+            wr32(args + PPC_ARGS_REGS, held_locks[slot].handle);
+            if (result == handle)
+                result = held_locks[slot].handle;
+        } else {
+            for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
+                if (!held_locks[i].handle) {
+                    held_locks[i] = (struct held_lock){handle, handle, rd32(args + PPC_ARGS_REGS + 32),
+                                                       rd32(args + PPC_ARGS_CODE)};
+                    break;
+                }
+        }
+    }
     if (tracing && kind == AMITHLON_PPC_RUN68K)
         say("task %u: 68k returns d0 %08x\n", t->id, rd32(args + PPC_ARGS_REGS));
     if (server) {
@@ -780,6 +1085,21 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
         wr32(block + offsetof(struct amithlon_ppc_call, state), AMITHLON_PPC_RUNNING);
     }
     unlock();
+    if (nested_lock) {
+        /* locked already: Picasso96 counted it, CyberGraphX did not */
+        uint32_t regs[15] = {0};
+        static int told;
+
+        regs[8] = nested_real;  /* a0: the handle */
+        if (!told++)
+            say("task %u: LockBitMap of a bitmap the PPC has locked: undone at once (CyberGraphX did not count "
+                "locks)\n", t->id);
+        lock_bookkeeping_off = 1;
+        function_68k(t, rd32(args + PPC_ARGS_CODE), CGX_UNLOCKBITMAP, 0, regs);
+        lock_bookkeeping_off = 0;
+    }
+    if (board)
+        relock_all(t, 1);
     return result;
 }
 
@@ -791,8 +1111,18 @@ static int native(struct ppc_cpu *cpu, uint32_t number)
         return STOP_RETURN;
     if (number == NATIVE_EXIT)
         return STOP_EXIT;
-    if (number >= AMITHLON_POWERUP_NATIVE && number <= AMITHLON_POWERUP_UNKNOWN)
+    if (number >= AMITHLON_POWERUP_NATIVE && number <= AMITHLON_POWERUP_UNKNOWN) {
+        if (tracing) {
+            struct task *t = cpu->user;
+            uint32_t r3 = cpu->gpr[3], r4 = cpu->gpr[4], r5 = cpu->gpr[5];
+            int r = powerup_call(cpu, number - AMITHLON_POWERUP_NATIVE);
+
+            say("task %u: PowerUp call %u (r3 %08x r4 %08x r5 %08x) = %08x\n", t->id,
+                number - AMITHLON_POWERUP_NATIVE, r3, r4, r5, cpu->gpr[3]);
+            return r;
+        }
         return powerup_call(cpu, number - AMITHLON_POWERUP_NATIVE);
+    }
     if (number >= AMITHLON_W3DPPC_NATIVE && number < AMITHLON_W3DPPC_NATIVE + 0x1000)
         return w3dppc_call(cpu, number - AMITHLON_W3DPPC_NATIVE);
     if (tracing) {
@@ -800,8 +1130,8 @@ static int native(struct ppc_cpu *cpu, uint32_t number)
         uint32_t r3 = cpu->gpr[3];
         int r = warpos_call(cpu, number);
 
-        say("task %u: WarpOS LVO %d (r3 %08x r4 %08x r5 %08x) = %08x\n", t->id, -300 - 6 * (int)number, r3,
-            cpu->gpr[4], cpu->gpr[5], cpu->gpr[3]);
+        say("task %u: WarpOS LVO %d (r3 %08x r4 %08x r5 %08x r6 %08x) = %08x\n", t->id, -300 - 6 * (int)number, r3,
+            cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[3]);
         return r;
     }
     return warpos_call(cpu, number);

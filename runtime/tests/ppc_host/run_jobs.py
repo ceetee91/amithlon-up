@@ -94,8 +94,11 @@ def run(job, a):
         t = time.time()
         with open(stdout, 'w') as so:
             try:
-                p = subprocess.run(argv + words, stdout=so, stderr=subprocess.PIPE, cwd=sys_dir,
-                                   timeout=seconds + 30)
+                # stdin: empty. A program whose Input() is not interactive may read
+                # it (lha reads names from it), and run_jobs's own stdin may never
+                # end (an ssh session): lha then hung in about one run of two.
+                p = subprocess.run(argv + words, stdin=subprocess.DEVNULL, stdout=so, stderr=subprocess.PIPE,
+                                   cwd=sys_dir, timeout=seconds + 30)
                 status, err = p.returncode, p.stderr.decode('latin-1')
             except subprocess.TimeoutExpired as e:
                 status, err = 124, (e.stderr or b'').decode('latin-1') + 'killed: its watchdog did not stop it\n'

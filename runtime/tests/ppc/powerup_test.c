@@ -249,6 +249,12 @@ int main(int argc, char **argv)
     }
 
     check(run_waiting(o, 0, 100, 0) == 305, "PPCCreateTask(WAITFINISH): 100 * 3 + a variable in .data");
+    {
+        /* vbcc's startup asks with PPCTASKTAG_STACKSIZE, others with PPCTASKINFOTAG_STACKSIZE */
+        ULONG by_task_tag = run_waiting(o, 10, 0x8002000dul, 0), by_info_tag = run_waiting(o, 10, 0x80021004ul, 0);
+
+        check(by_task_tag >= 8192 && by_task_tag == by_info_tag, "PPCGetTaskAttr: the stack size under both tags");
+    }
     memset(text, 'x', sizeof(text));
     result = run_waiting(o, 1, 0, (ULONG)text);
     check(result == 18 && !strcmp(text, "abc -42 beef  2.50"), "PPCsprintf on the PPC");

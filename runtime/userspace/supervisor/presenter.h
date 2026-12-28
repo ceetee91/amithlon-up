@@ -239,6 +239,11 @@ static void convert_row(const __u32 *colours, const __u8 *line, __u32 size, __u3
             out[x] = (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 |
                      (blue << 3 | blue >> 2);
         }
+    } else if (format == AMITHLON_FORMAT_A8R8G8B8) {
+        const __u32 *in = (const __u32 *)line;
+
+        for (__u32 x = 0; x < columns; ++x)    /* A, R, G, B in memory */
+            out[x] = __builtin_bswap32(in[x]);
     } else {
         const __u32 *in = (const __u32 *)line;
 

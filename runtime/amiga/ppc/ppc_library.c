@@ -631,6 +631,12 @@ static struct ElfObject *load(UBYTE *file, ULONG file_size, const char *object_n
     if (found < 0)
         found = find_symbol(o, "__start");
     o->entry = found > 0 ? symbol_value(o, (ULONG)found) : text;
+    /* Without a start symbol, the start of .text; GCC 2.7's PowerUp objects
+     * begin it with a traceback status word, which has no opcode (0 in the
+     * top 6 bits), and the code after it (as ppclibemu's loadprogram does).
+     * Demoskope's feanor.elf: 0x0000449c, then main. */
+    if (found <= 0 && o->entry && (*(const UBYTE *)o->entry & 0xfc) == 0)
+        o->entry += 4;
     if (!o->entry)
         goto fail;
     return o;

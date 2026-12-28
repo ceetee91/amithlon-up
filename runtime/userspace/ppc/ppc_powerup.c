@@ -939,8 +939,10 @@ static uint32_t powerup_function(struct ppc_cpu *cpu, struct task *t, uint32_t n
         return R(3);
     case POWERUP_PPCGetTaskAttr:
         switch (R(3)) {
-        case 0x80021004: return t->stack_size;     /* PPCTASKINFOTAG_STACKSIZE */
-        case 0x80021002: return (uint32_t)t->priority;
+        /* vbcc's PowerUp startup (V3.30, Glare) checks its stack with
+         * PPCTASKTAG_STACKSIZE and quits with 20 when it gets 0 */
+        case 0x80021004: case 0x8002000d: return t->stack_size;   /* PPCTASKINFOTAG_, PPCTASKTAG_STACKSIZE */
+        case 0x80021002: case 0x80020003: return (uint32_t)t->priority;
         case 0x80021006: return t->taskppc;        /* PPCTASKINFOTAG_TASK */
         case 0x80021009: return t->allocated;
         case 0x8002100b: return t->signals;
