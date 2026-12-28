@@ -56,6 +56,8 @@ import struct
 import subprocess
 import sys
 
+import ahi_driver_fix
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 AMIGA = os.path.join(HERE, 'amiga')
@@ -334,7 +336,12 @@ def main():
     inner = os.path.join(a.work, 'InstallData.lha')
     store(inner, extract(a.update, 'AmithlonUpdate/InstallData.lha'))
     for name, member in FROM_UPDATE.items():
-        store(os.path.join(tree, name), extract(inner, UPDATE + member))
+        data = extract(inner, UPDATE + member)
+        if name == 'Devs/AHI/amithlon.elf':
+            data, reason = ahi_driver_fix.patch(data)   # restarts while playing; the stop at AHI_FreeAudio
+            if reason:
+                print('amithlon.elf: %s' % reason)
+        store(os.path.join(tree, name), data)
     for name, member in FROM_CD.items():
         store(os.path.join(tree, name), extract(a.iso, member))
 

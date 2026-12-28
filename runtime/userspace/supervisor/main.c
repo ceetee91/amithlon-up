@@ -107,6 +107,7 @@ static void call_entry(struct task *task, __u32 architecture, unsigned long numb
     task->creating = 0;
     if (architecture != AUDIT_ARCH_I386)
         return;
+    sound_trace_entry(task, number, arguments);
     switch (number) {
     case I386_FORK:
     case I386_CLONE:

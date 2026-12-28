@@ -270,22 +270,140 @@ static int sound_injected_stop(struct task *task, long result)
     return 1;
 }
 
+/* amithlon.sound_trace: the driver's requests on the card that the filter
+ * selects, in order, with their results (for finding out what it does;
+ * its own messages go nowhere). */
+static const struct task *sound_traced;
+static char sound_traced_what[48];
+
+static int sound_starts(const char *text, const char *start)
+{
+    while (*start)
+        if (*text++ != *start++)
+            return 0;
+    return 1;
+}
+
+static int sound_contains(const char *text, const char *part)
+{
+    for (; *text; ++text)
+        if (sound_starts(text, part))
+            return 1;
+    return 0;
+}
+
+static void sound_trace_entry(struct task *task, unsigned long number, const __u64 *arguments)
+{
+    static int on = -1;
+    int fd = (int)arguments[0], value = 0;
+    struct old_mmap request;
+
+    if (on < 0)
+        on = boot_option("amithlon.sound_trace") ? 1 : 0;
+    if (!on)
+        return;
+    if (number == I386_OLD_MMAP) {
+        if (tracee_read(task->pid, (__u32)arguments[0], &request, sizeof(request)) ||
+            !fd_is_oss(task->pid, request.fd, OSS_DSP))
+            return;
+        (void)format(sound_traced_what, sizeof(sound_traced_what), "mmap(%d, length %d, prot %d)",
+                     request.fd, (int)request.length, (int)request.protection);
+    } else if (number == I386_CLOSE) {
+        if (!fd_is_oss(task->pid, fd, OSS_DSP) && !fd_is_oss(task->pid, fd, OSS_MIXER))
+            return;
+        (void)format(sound_traced_what, sizeof(sound_traced_what), "close(%d)", fd);
+    } else if (number == I386_IOCTL) {
+        __u32 request_number = (__u32)arguments[1];
+
+        if (!fd_is_oss(task->pid, fd, OSS_DSP) && !fd_is_oss(task->pid, fd, OSS_MIXER))
+            return;
+        (void)tracee_read(task->pid, (__u32)arguments[2], &value, sizeof(value));
+        (void)format(sound_traced_what, sizeof(sound_traced_what), "ioctl(%d, %x, %x)", fd,
+                     (int)request_number, value);
+    } else if (number == 5 /* open */) {
+        char path[16];
+
+        path[0] = 0;
+        if (tracee_read(task->pid, (__u32)arguments[0], path, sizeof(path)) ||
+            (!sound_starts(path, "/dev/dsp") && !sound_starts(path, "/dev/mixer")))
+            return;
+        path[sizeof(path) - 1] = 0;
+        (void)format(sound_traced_what, sizeof(sound_traced_what), "open(%s, %x)", path,
+                     (unsigned int)arguments[1]);
+    } else {
+        return;
+    }
+    sound_traced = task;
+}
+
+/* After a failed open of the card: what of the emulator still has it, its
+ * mappings and the threads with their system calls. */
+static void sound_trace_holders(long pid)
+{
+    char path[48], text[4096], *line, *end;
+    long fd, length;
+    int thread;
+    static int dumps;
+
+    if (dumps++ >= 2)
+        return;
+
+    (void)format(path, sizeof(path), "/proc/%ld/maps", pid);
+    fd = sys(__NR_open, path, O_RDONLY, 0);
+    length = fd < 0 ? 0 : sys(__NR_read, fd, text, sizeof(text) - 1);
+    if (fd >= 0)
+        (void)sys(__NR_close, fd);
+    text[length > 0 ? length : 0] = 0;
+    for (line = text; *line; line = end) {
+        for (end = line; *end && *end != '\n'; ++end)
+            ;
+        if (*end)
+            *end++ = 0;
+        if (sound_contains(line, "dsp") || sound_contains(line, "snd"))
+            print("supervisor: sound:   mapped %s\n", line);
+    }
+    for (thread = (int)pid - 16; thread < (int)pid + 64; ++thread) {
+        static const char *const what[] = {"comm", "syscall", "wchan", "stack"};
+        unsigned int i;
+
+        for (i = 0; i < sizeof(what) / sizeof(what[0]); ++i) {
+            (void)format(path, sizeof(path), "/proc/%d/%s", thread, what[i]);
+            fd = sys(__NR_open, path, O_RDONLY, 0);
+            if (fd < 0)
+                break;
+            length = sys(__NR_read, fd, text, 200);
+            (void)sys(__NR_close, fd);
+            text[length > 0 ? length : 0] = 0;
+            for (end = text; *end; ++end)
+                if (*end == '\n')
+                    *end = '|';
+            print("supervisor: sound:   process %d %s: %s\n", thread, what[i], text);
+        }
+    }
+}
+
 /* A traced system call of the task has ended with this result. */
 static void sound_call_exit(const struct task *task, long result)
 {
-    /* The driver of 2001 closes the card when it stops it. A call of its
-     * mixer functions after that opens the card again, without its buffers,
-     * and if the card is then started without a new AHI_AllocAudio, ALSA
-     * refuses with EPIPE (nothing is mapped to play from) and the driver
-     * goes on to use its buffer pointer, which is null: the emulator dies
-     * (MadWizards' Cruel karma forms as it ends). Only said here. */
+    if (task == sound_traced) {
+        sound_traced = 0;
+        print("supervisor: sound: task %d %s = %ld\n", (int)task->pid, sound_traced_what, result);
+        if (result < 0 && sound_starts(sound_traced_what, "open(/dev/dsp"))
+            sound_trace_holders(task->pid);
+    }
+    /* The driver of 2001 (update 1.31), as it was before ahi_driver_fix.py:
+     * when AHI_FreeAudio finds the card playing it means to stop it, but
+     * passes the request to trigger() on the stack instead of in %eax, and
+     * the stop becomes a start of a card with nothing mapped. ALSA refuses
+     * it (EPIPE); then the emulator dies (MadWizards' Cruel karma forms).
+     * Only said here. */
     if (task == sound_start_asked) {
         static int told;
 
         sound_start_asked = 0;
         if (result == -EPIPE && !told++)
-            print("supervisor: the sound driver started the card without its buffers (EPIPE): a bug of the "
-                  "driver, after a mixer call between a stop and a start; the emulator may now die\n");
+            print("supervisor: the sound driver started the card without its buffers (EPIPE): the bug of "
+                  "amithlon.elf that ahi_driver_fix.py fixes; the emulator may now die\n");
     }
     if (task == sound_starting) {
         sound_starting = 0;

@@ -88,7 +88,7 @@ static long disks_prepare_emulator(void)
     };
     long result = sys(__NR_prctl, PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &address);
 
-    if (!result && disks_read_only)
+    if (!result && (disks_read_only || boot_option("amithlon.sound_trace")))
         result = sys(__NR_prctl, PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &open);
     return result;
 }

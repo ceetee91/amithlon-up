@@ -75,6 +75,27 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   were taken for the injected call, the handler never returned, every
   signal stayed blocked and the emulator slept forever (MKD DeathTrial hung
   at startup in about one run of three).
+- **Amithlon's sound driver is fixed on the setup CD.** `mksetupcd.py`
+  passes Devs/AHI/amithlon.elf (update 1.31) through
+  `runtime/ahi_driver_fix.py`, which fixes two bugs of its native half:
+  - *A start while the card plays.* AHI calls the driver's Start for every
+    `AHI_ControlAudio(AHIC_Play, TRUE)`, and the driver reopened the card
+    without stopping the process that follows it. That process waits in
+    poll() on the card, which keeps the old file open. ALSA's OSS
+    emulation refuses the new open at once (EBUSY), where a driver of 2001
+    waited, and from then on every start failed: no sound. The symbol
+    setupDSP now names a stub in place of the unused nextFreq2(). It
+    stops the card first (trigger(0x103)) and then runs the original
+    setupDSP().
+  - *AHI_FreeAudio while the card plays.* uninstallHook_forcable() pushed
+    the argument of trigger(0x103) on the stack, but trigger() takes it in
+    %eax. It got 13, what write_log() had just returned, and turned the
+    stop into a start of an unmapped card: EPIPE, then the emulator died.
+    It now passes 0x103 in %eax.
+
+  With `amithlon.sound_trace` the supervisor logs the driver's opens,
+  mmaps, closes and ioctls on the card with their results. After a failed
+  open it also logs what still holds the card.
 
 ### 3D libraries (amiga/warp3d, amiga/gl, amiga/minigl)
 
@@ -196,21 +217,22 @@ W5_GL_APIS.md.
   No graphics.library gives them a meaning (the top byte is
   BMF_SPECIALFMT's pixel format); CyberGraphX ignored them and Picasso96
   refuses the bitmap. Universe's PowerUp demo passes 0x00050017.
-- **Bitmap locks from the PPC behave as CyberGraphX's did.** Picasso96's
-  LockBitMapTagList differs from CyberGraphX's in two ways that PowerUp
-  programs written for CyberGraphX run into (Universe's PowerUp demo hits
-  both; tests/ppc/bmtest.c shows each in 68k code):
-  - Picasso96 counts the locks of a bitmap; CyberGraphX did not. A
-    program that locks a bitmap twice and unlocks it once leaves it locked,
-    and FreeBitMap then waits for ever. The daemon passes a second lock of
-    a bitmap the PPC holds on (so the tags are filled in) and undoes it at
-    once. It does not pass on an unlock of a handle the PPC does not hold.
-  - While a bitmap is locked, Picasso96's ScrollVPort waits, even in the
-    task that holds the lock. With CyberGraphX it returned. Over
-    ScrollVPort, ChangeVPBitMap, CloseScreen, MoveScreen, ScreenToFront,
-    ScreenToBack, ScreenDepth and ScreenPosition, the daemon gives up the
-    PPC's locks and takes them again afterwards. The PPC keeps the handle it
-    was given, and its unlock is passed on with the current one.
+- **Bitmap locks from the PPC behave as CyberGraphX's did: they hold up
+  nobody.** While any bitmap is locked with Picasso96's LockBitMapTagList,
+  its ScrollVPort and Intuition's screen arranging (ScreenToFront,
+  WBenchToBack, dragging a screen) wait, even in the task that holds the
+  lock, and input.device waits behind them: the whole GUI stands still.
+  Picasso96 also counts the locks of a bitmap. CyberGraphX did neither, and
+  PPC programs of its time keep a bitmap locked while they run (demotron++
+  draws into its locked screen for the whole demo; Universe's PowerUp demo
+  double-buffers with ScrollVPort with its screen locked, and locks it
+  twice and unlocks it once). So the daemon passes a lock from the PPC on
+  (Picasso96 fills in the tags and finishes its drawing in the bitmap) and
+  gives Picasso96's lock back at once. The PPC keeps its handle, and its
+  unlock is not passed on. Picasso96 could move an unlocked bitmap that is
+  not shown out of video memory, but only when video memory runs short
+  (`amithlon.vram`). tests/ppc/bmtest.c shows the Picasso96 behaviour in
+  68k code.
 
 Design and details: work/docs/PPC_DESIGN.md, PPC_API_RESEARCH.md and PPC.md.
 
@@ -287,6 +309,7 @@ The settings below are kernel command-line options:
 | `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
 | `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices |
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
+| `amithlon.sound_trace` | off | Log the sound driver's opens, mmaps, closes and ioctls on /dev/dsp0 and /dev/mixer0 with their results; after a failed open, the processes that may hold the card |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
 | `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
 | `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it |
@@ -383,11 +406,11 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | By Night (Encore) | WarpOS + Warp3DPPC | `bynight.wos -screen`: works |
 | Kheshkhash (Encore & Scenic) | WarpOS + StormMESA PPC (aglppc, agluppc, aglutppc from Aminet's StormMesa_LibsPPC) + Warp3DPPC | after its AHI and screen-mode requesters (presskey clicks them) the scenes draw with fog, textures and lighting |
 | Third eye conqueror, New dawn fades, Till I feel you (MadWizards) | WarpOS + Warp3DPPC | work |
-| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays for over 5 minutes after its screen-mode requester; the emulator dies as it ends, by a bug of Amithlon's sound driver (amithlon.elf, see Still open) |
+| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays after its screen-mode requester, with its music since the sound driver fix (about 3.5 minutes of it). Under QEMU it does not reach its end: the emulator dies in the middle, with music or without (`-nomusic`), at different places (see Still open) |
 | Another dream away (MadWizards) | WarpOS + Warp3DPPC | plays and quits by itself after 168 s (its mp3 lasts 215 s) |
 | Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it gives up, and as it ends its main task waits for ever for a reply from its sound server, which has already ended (Glare's own error path; it would hang on any machine) |
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
-| demotron++ (Creative Minds) | WarpOS, dbplayer on AHI | loads (its loading picture in correct ARGB colours with `--pool 384`), starts its music, polls dbplayer's sync value about 790 times and ends before the module's first sync command (11 s into the music in 68k code) (open) |
+| demotron++ (Creative Minds) | WarpOS, software rendering into its locked screen; dbplayer on AHI | plays with `--pool 384` (`demo_buggy_ahi_req.exe`, the AHI version; presskey clicks its requester). It keeps its screen's bitmap locked for the whole demo, and with Picasso96's locks the GUI stood still: the Workbench, brought to the front for the requester, never went back, and the demo played unseen behind it (see the bitmap locks above) |
 | Demoskope (Creative Minds) | PowerUp | plays its 3D scenes and texts with `--pool 384`; with the default ~75 MB of fast memory its PPCAllocVecs run out and it crashes |
 
 68k Warp3D demos and diskmags from Aminet and ADA:
@@ -400,18 +423,11 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 
 ## Still open
 
-- Amithlon's sound driver (Devs/AHI/amithlon.elf, of 2001) closes the
-  card when it stops it, and its mixer functions open it again without
-  its buffers. A start after such a mixer call, without a new
-  AHI_AllocAudio, finds nothing mapped: ALSA refuses it with EPIPE and the
-  driver then uses its null buffer pointer, which kills the emulator.
-  Cruel karma forms does this as it ends. The supervisor says so on the
-  serial log; a fix would map the buffers for the driver (or replace it).
-- demotron++ ends soon after its music starts: its PPC code polls
-  dbplayer's sync value, which the module first sets 11 s into the music
-  (as bmtest shows in 68k code), and ends before it changes; whether that
-  is a time-out too short for QEMU's speed is not known yet.
-
+- Cruel karma forms kills the emulator part of the way through, in
+  every run, also with `-nomusic`, so its sound is not the cause. The
+  places differ: a fault in JIT-compiled code right after a RunPPC
+  returned; a Guru 80000006 in the emulator's `amithlon_x86cb` task.
+  Not yet found.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
   measured.
