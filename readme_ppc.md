@@ -437,6 +437,13 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 
 ## Still open
 
+- Cruel karma forms has a use-after-free of its own, in the teardown of
+  its scenes (mwi-ckf.exe, file offset 0x24842). It frees a node and then
+  reads a pointer from it to destroy what that pointed to. Its malloc
+  gives such big blocks back to Exec at once, so when another task
+  allocates in that moment, the pointer is garbage. About one run in
+  thirteen died so after the sound driver fix. The same race exists on
+  real hardware.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
   measured.
