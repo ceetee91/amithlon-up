@@ -56,6 +56,10 @@ static int sound_volume_fixed(void)
 static const struct task *sound_starting;
 static int sound_playing;
 
+/* The task whose request to start the card is under way, for the message
+ * in sound_call_exit. */
+static const struct task *sound_start_asked;
+
 /* The driver stops the card the moment AHI has handed over the last of a
  * sound, when the card still has a buffer of it to play: the end of every
  * sound was cut off. So the request to stop is held back here, with the
@@ -168,6 +172,8 @@ static int sound_ioctl(struct task *task, int fd, __u32 request, __u32 pointer)
          * why 3 is the one number it must not be. */
         call_cancel(task, 0);
     } else if (tracee_read(task->pid, pointer, &value, sizeof(value)) == 0) {
+        if (value & PCM_ENABLE_OUTPUT)
+            sound_start_asked = task;
         if (value & PCM_ENABLE_OUTPUT) {
             sound_starting = task;
         } else if (sound_playing) {
@@ -267,6 +273,20 @@ static int sound_injected_stop(struct task *task, long result)
 /* A traced system call of the task has ended with this result. */
 static void sound_call_exit(const struct task *task, long result)
 {
+    /* The driver of 2001 closes the card when it stops it. A call of its
+     * mixer functions after that opens the card again, without its buffers,
+     * and if the card is then started without a new AHI_AllocAudio, ALSA
+     * refuses with EPIPE (nothing is mapped to play from) and the driver
+     * goes on to use its buffer pointer, which is null: the emulator dies
+     * (MadWizards' Cruel karma forms as it ends). Only said here. */
+    if (task == sound_start_asked) {
+        static int told;
+
+        sound_start_asked = 0;
+        if (result == -EPIPE && !told++)
+            print("supervisor: the sound driver started the card without its buffers (EPIPE): a bug of the "
+                  "driver, after a mixer call between a stop and a start; the emulator may now die\n");
+    }
     if (task == sound_starting) {
         sound_starting = 0;
         sound_playing = result == 0;

@@ -952,7 +952,8 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
     int server = 0, cgx_call = kind == AMITHLON_PPC_RUN68K ? cgx_format_call(args) : 0,
         lock_call = kind == AMITHLON_PPC_RUN68K ? cgx_lock_call(args) : 0, nested_lock = 0,
         board = kind == AMITHLON_PPC_RUN68K ? board_call(args) : 0;
-    uint32_t nested_real = 0;
+    uint32_t nested_real = 0,
+             lock_bitmap = lock_call ? rd32(args + PPC_ARGS_REGS + 32) : 0;  /* a0, before the call changes it */
     /* LockBitMapTagList (bitmap a0, tags a1), GetCyberMapAttr (bitmap a0, attribute d0) */
     uint32_t cgx_bitmap = cgx_call ? rd32(args + PPC_ARGS_REGS + 32) : 0,
              cgx_tags = cgx_call ? rd32(args + PPC_ARGS_REGS + 36) : 0;
@@ -1054,7 +1055,7 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
     if (cgx_call)
         cgx_format_fix(t, cgx_call, args, cgx_bitmap, cgx_tags);
     if (lock_call == CGX_LOCKBITMAPTAGLIST && rd32(args + PPC_ARGS_REGS)) {
-        uint32_t handle = rd32(args + PPC_ARGS_REGS), bitmap = rd32(args + PPC_ARGS_REGS + 32);
+        uint32_t handle = rd32(args + PPC_ARGS_REGS), bitmap = lock_bitmap;
         int slot = -1;
 
         for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
@@ -1070,8 +1071,7 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
         } else {
             for (unsigned int i = 0; i < sizeof(held_locks) / sizeof(held_locks[0]); ++i)
                 if (!held_locks[i].handle) {
-                    held_locks[i] = (struct held_lock){handle, handle, rd32(args + PPC_ARGS_REGS + 32),
-                                                       rd32(args + PPC_ARGS_CODE)};
+                    held_locks[i] = (struct held_lock){handle, handle, bitmap, rd32(args + PPC_ARGS_CODE)};
                     break;
                 }
         }

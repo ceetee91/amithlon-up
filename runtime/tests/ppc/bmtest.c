@@ -303,6 +303,18 @@ static void db_stop(void)
     __asm volatile("jsr -36(%%a6)" : : "r"(r_a6) : "d0", "d1", "a0", "a1", "cc", "memory");
 }
 
+/* dbplayer's -60: the last value the module set with its sync command */
+static ULONG db_sync(void)
+{
+    register ULONG r_d0 __asm("d0");
+    register struct Library *r_a6 __asm("a6") = DBPlayerBase;
+
+    __asm volatile("jsr -60(%%a6)" : "=r"(r_d0) : "r"(r_a6) : "d1", "a0", "a1", "cc", "memory");
+    return r_d0;
+}
+
+static ULONG sync_seconds;    /* "sync": no scroll test, the sync values for this long */
+
 /* the scroll test while dbplayer plays FILE */
 static void music_test(const char *file, ULONG mode)
 {
@@ -334,12 +346,28 @@ static void music_test(const char *file, ULONG mode)
         CloseLibrary(DBPlayerBase);
         return;
     }
-    result = db_play(module, (ULONG)size, 0, 28000);
+    result = db_play(module, (ULONG)size, 0, sync_seconds ? 44100 : 28000);
     printf("music test: %s (%ld bytes) started: %lu\n", file, (long)size, (unsigned long)result);
     fflush(stdout);
-    Delay(100);
-    say("  two seconds played");
-    scroll_test(mode, 1, 0);
+    if (sync_seconds) {
+        ULONG last = 0xffffffff;
+
+        for (ULONG tick = 0; !result && tick < sync_seconds * 10; ++tick) {
+            ULONG value = db_sync();
+
+            if (value != last)
+                printf("  %lu.%lu s: sync %lu\n", (unsigned long)(tick / 10), (unsigned long)(tick % 10),
+                       (unsigned long)value);
+            fflush(stdout);
+            last = value;
+            Delay(5);
+        }
+        say("  done");
+    } else {
+        Delay(100);
+        say("  two seconds played");
+        scroll_test(mode, 1, 0);
+    }
     if (!result)
         db_stop();
     say("  stopped");
@@ -381,6 +409,12 @@ int main(int argc, char **argv)
             scroll_test(hex(argv[i + 1]), !strcmp(argv[i] + 6, "own") || !strcmp(argv[i] + 6, "lock"),
                         !strcmp(argv[i] + 6, "lock"));
             ++i;
+        } else if (!strcmp(argv[i], "sync") && i + 2 < argc) {
+            /* sync FILE SECONDS: dbplayer plays FILE, its sync values are printed */
+            sync_seconds = hex(argv[i + 2]);
+            music_test(argv[i + 1], 0);
+            sync_seconds = 0;
+            i += 2;
         } else if (!strcmp(argv[i], "music") && i + 2 < argc) {
             music_test(argv[i + 1], hex(argv[i + 2]));
             i += 2;

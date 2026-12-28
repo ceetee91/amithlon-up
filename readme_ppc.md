@@ -383,11 +383,11 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | By Night (Encore) | WarpOS + Warp3DPPC | `bynight.wos -screen`: works |
 | Kheshkhash (Encore & Scenic) | WarpOS + StormMESA PPC (aglppc, agluppc, aglutppc from Aminet's StormMesa_LibsPPC) + Warp3DPPC | after its AHI and screen-mode requesters (presskey clicks them) the scenes draw with fog, textures and lighting |
 | Third eye conqueror, New dawn fades, Till I feel you (MadWizards) | WarpOS + Warp3DPPC | work |
-| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays for over 5 minutes after its screen-mode requester; the emulator crashes as it ends (open) |
+| Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | plays for over 5 minutes after its screen-mode requester; the emulator dies as it ends, by a bug of Amithlon's sound driver (amithlon.elf, see Still open) |
 | Another dream away (MadWizards) | WarpOS + Warp3DPPC | plays and quits by itself after 168 s (its mp3 lasts 215 s) |
-| Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it quits at once |
+| Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it gives up, and as it ends its main task waits for ever for a reply from its sound server, which has already ended (Glare's own error path; it would hang on any machine) |
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
-| demotron++ (Creative Minds) | PowerUp, dbplayer on AHI | loads (its loading picture in correct ARGB colours with `--pool 384`), then closes its screens soon after its AHI requester (open) |
+| demotron++ (Creative Minds) | WarpOS, dbplayer on AHI | loads (its loading picture in correct ARGB colours with `--pool 384`), starts its music, polls dbplayer's sync value about 790 times and ends before the module's first sync command (11 s into the music in 68k code) (open) |
 | Demoskope (Creative Minds) | PowerUp | plays its 3D scenes and texts with `--pool 384`; with the default ~75 MB of fast memory its PPCAllocVecs run out and it crashes |
 
 68k Warp3D demos and diskmags from Aminet and ADA:
@@ -399,6 +399,18 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | The Vague #1 (diskmag) | works after its screen-mode requester |
 
 ## Still open
+
+- Amithlon's sound driver (Devs/AHI/amithlon.elf, of 2001) closes the
+  card when it stops it, and its mixer functions open it again without
+  its buffers. A start after such a mixer call, without a new
+  AHI_AllocAudio, finds nothing mapped: ALSA refuses it with EPIPE and the
+  driver then uses its null buffer pointer, which kills the emulator.
+  Cruel karma forms does this as it ends. The supervisor says so on the
+  serial log; a fix would map the buffers for the driver (or replace it).
+- demotron++ ends soon after its music starts: its PPC code polls
+  dbplayer's sync value, which the module first sets 11 s into the music
+  (as bmtest shows in 68k code), and ends before it changes; whether that
+  is a time-out too short for QEMU's speed is not known yet.
 
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
