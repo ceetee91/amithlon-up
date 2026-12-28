@@ -227,6 +227,19 @@ W5_GL_APIS.md.
     GetCyberMapAttr's CYBRMATTR_PIXFMT), RGB16PC becomes RGB16 and
     RGB15PC RGB15 (BGR likewise). Glare reads the format and writes pixels
     in it; told the PC format, its pixels were swapped twice.
+  - Picasso96's bitmaps keep their pixels elsewhere than Planes[0], so
+    for GetCyberMapAttr the daemon asks CYBRMATTR_DISPADR where they are.
+  - The answer goes by the video memory, not by the mode shown at that
+    moment: a program asks right after OpenScreen, before the window has
+    seen the new mode.
+  - A Warp3D context that draws into video memory gets the big-endian
+    format in its format field after W3D_CreateContext, W3D_SetDrawRegion
+    (WBM) and W3D_LockHardware, so Warp3D's own answers about the
+    destination (W3D_Query, W3D_GetTexFmtInfo) are for that format too.
+    The 68k side draws by the format that SetDrawRegion gave it.
+  - FreeSpace's PPC version reads both: it swaps its own 2D pixels for a
+    PC format, and with either answer left PC its screens came out
+    swapped twice.
 - **AllocBitMap from the PPC:** bits 16-23 of its flags are cleared.
   No graphics.library gives them a meaning (the top byte is
   BMF_SPECIALFMT's pixel format); CyberGraphX ignored them and Picasso96
@@ -361,8 +374,11 @@ In Amithlon under QEMU:
   `runelf` (run with `tests/run_parallel.py --jobs 1`).
 - tests/warp3d/presskey: `presskey SECONDS EVENT...` sends input.device
   events: key names (return, esc, space, up, a-z, 0-9...), `click X Y` at
-  a position of the front screen, and `wait S`. It gets demos past their
-  screen-mode requesters.
+  a position of the front screen, `wait S`, and `hold TICKS` (how long
+  the keys and buttons after it stay down, and the pointer rests on its
+  spot before a click, in 50ths of a second; 5 at first). It gets demos past their screen-mode requesters. A game that
+  looks at the input once a frame, at a few frames a second, misses
+  short presses: FreeSpace needs `hold 25`.
 - Demos with music need an AHI mode the machine has. The disk's own
   ahi.prefs selects VIAAC97, which QEMU's ICH card is not, so AHI fails
   quietly; demos that follow their music (Planet Potion's dbplayer sync)

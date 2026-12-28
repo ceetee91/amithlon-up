@@ -83,6 +83,15 @@ int w3dppc_call(struct ppc_cpu *cpu, uint32_t index)
         if (tracing)
             say("task %u: %s(%08x, %08x, %08x) = %08x\n", t->id, amithlon_w3dppc_names[index], r3,
                 cpu->gpr[4], cpu->gpr[5], cpu->gpr[3]);
+        {
+            const char *name = amithlon_w3dppc_names[index];
+
+            if (!strcmp(name, "W3D_CreateContext"))
+                w3d_context_fix(t, cpu->gpr[3]);
+            else if (!strcmp(name, "W3D_SetDrawRegion") || !strcmp(name, "W3D_SetDrawRegionWBM") ||
+                     !strcmp(name, "W3D_LockHardware"))
+                w3d_context_fix(t, r3);
+        }
         if (tracing && !strcmp(amithlon_w3dppc_names[index], "W3D_DrawTriFan"))
             watch_vertices(t, regs[9]);
     }

@@ -739,6 +739,7 @@ static const char *text_at(uint32_t a, char *out, size_t size)
  * (MKD DeathTrial, wipEout 2097) are not affected. */
 #define CGX_LOCKBITMAPTAGLIST (-168)
 #define CGX_GETCYBERMAPATTR (-96)
+#define CYBRMATTR_DISPADR 0x80000003u
 #define CYBRMATTR_PIXFMT 0x80000004u
 #define LBMI_PIXFMT 0x84001004u
 #define LBMI_BASEADDRESS 0x84001007u
@@ -755,14 +756,17 @@ static uint32_t big_endian_pixfmt(uint32_t pixfmt)
 }
 
 #ifdef PPC_HOST
-static uint32_t swap_size_now, vram_start;    /* no video memory under ppc_host: never swapped */
+static uint32_t vram_start, vram_size;    /* no video memory under ppc_host: never swapped */
+static const int swap_wanted = 0;
 #endif
 
+/* Video memory that the window swaps whenever a 16-bit PC screen is shown.
+ * Not only while one is: a program asks for the format of its screen's
+ * bitmap right after OpenScreen, before swap_update has seen the new mode
+ * (it looks every 20 ms), as FreeSpace's PPC version does. */
 static int in_swapped_memory(uint32_t address)
 {
-    uint32_t size = __atomic_load_n(&swap_size_now, __ATOMIC_RELAXED);
-
-    return size && address - vram_start < size;
+    return swap_wanted && vram_size && address - vram_start < vram_size;
 }
 
 /* Which of the two calls args is, if the base is cybergraphics.library. */
@@ -771,8 +775,7 @@ static int cgx_format_call(uint32_t args)
     int32_t offset = (int32_t)rd32(args + PPC_ARGS_OFFSET);
     const char *library;
 
-    if ((offset != CGX_LOCKBITMAPTAGLIST && offset != CGX_GETCYBERMAPATTR) ||
-        !__atomic_load_n(&swap_size_now, __ATOMIC_RELAXED))
+    if ((offset != CGX_LOCKBITMAPTAGLIST && offset != CGX_GETCYBERMAPATTR) || !swap_wanted || !vram_size)
         return 0;
     library = amiga_string(rd32(rd32(args + PPC_ARGS_CODE) + 10));
     if (!library || strcmp(library, "cybergraphics.library"))
@@ -782,11 +785,39 @@ static int cgx_format_call(uint32_t args)
     return offset;
 }
 
-/* After the call: the big-endian format, for a bitmap in video memory. */
-static void cgx_format_fix(struct task *t, int call, uint32_t args, uint32_t bitmap, uint32_t tags)
+/* A Warp3D context that draws into the swapping window: its format, as
+ * the PPC reads it from the context and Warp3D answers by it, is the
+ * big-endian one, as from a real card's Warp3D. The 68k side draws by the
+ * format that SetDrawRegion gave it, not by this field. FreeSpace's PPC
+ * version swaps its pixels itself for W3D_FMT_R5G6B5PC. */
+#define W3D_CONTEXT_FORMAT 40
+#define W3D_CONTEXT_DRAWMEM 168
+
+void w3d_context_fix(struct task *t, uint32_t context)
+{
+    static const uint32_t pc_formats[][2] = {
+        {1u << 3, 1u << 1}, {1u << 4, 1u << 2}, {1u << 7, 1u << 5}, {1u << 8, 1u << 6},
+    };
+    uint32_t format;
+
+    if (!context || !in_swapped_memory(rd32(context + W3D_CONTEXT_DRAWMEM)))
+        return;
+    format = rd32(context + W3D_CONTEXT_FORMAT);
+    for (unsigned int i = 0; i < sizeof pc_formats / sizeof pc_formats[0]; ++i)
+        if (format == pc_formats[i][0]) {
+            wr32(context + W3D_CONTEXT_FORMAT, pc_formats[i][1]);
+            if (tracing)
+                say("task %u: Warp3D context %08x: format %08x is %08x through the swapping window\n", t->id,
+                    context, format, pc_formats[i][1]);
+            return;
+        }
+}
+
+/* After the call: the big-endian format, for a bitmap in video memory
+ * (base: where its pixels are, as far as known before the call). */
+static void cgx_format_fix(struct task *t, int call, uint32_t args, uint32_t base, uint32_t tags)
 {
     static int told;
-    uint32_t base = bitmap ? rd32(bitmap + 8) : 0;   /* Planes[0]: an RTG bitmap's memory */
 
     if (call == CGX_GETCYBERMAPATTR) {
         uint32_t pixfmt = rd32(args + PPC_ARGS_REGS), now = big_endian_pixfmt(pixfmt);
@@ -821,6 +852,9 @@ static void cgx_format_fix(struct task *t, int call, uint32_t args, uint32_t bit
             else if (id == LBMI_BASEADDRESS && data)
                 base = rd32(data);
         }
+        if (tracing)
+            say("task %u: LockBitMap: base %08x, LBMI_PIXFMT %u%s\n", t->id, base, format_at ? rd32(format_at) : 0,
+                in_swapped_memory(base) ? " (in the swapping window)" : "");
         if (format_at && in_swapped_memory(base)) {
             uint32_t pixfmt = rd32(format_at), now = big_endian_pixfmt(pixfmt);
 
@@ -891,7 +925,18 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
         lock_call = kind == AMITHLON_PPC_RUN68K ? cgx_lock_call(args) : 0, give_back = 0;
     /* LockBitMapTagList (bitmap a0, tags a1), GetCyberMapAttr (bitmap a0, attribute d0) */
     uint32_t cgx_bitmap = cgx_call ? rd32(args + PPC_ARGS_REGS + 32) : 0,
-             cgx_tags = cgx_call ? rd32(args + PPC_ARGS_REGS + 36) : 0;
+             cgx_tags = cgx_call ? rd32(args + PPC_ARGS_REGS + 36) : 0,
+             cgx_base = cgx_bitmap ? rd32(cgx_bitmap + 8) : 0;  /* Planes[0]: CyberGraphX's bitmaps' memory */
+
+    /* Picasso96's bitmaps keep their memory elsewhere: GetCyberMapAttr
+     * (DISPADR) says where. FreeSpace's PPC version asks for the format of
+     * its screen's bitmap so, and swaps its pixels itself for a PC format;
+     * through the swapping window they came out swapped twice. */
+    if (cgx_call == CGX_GETCYBERMAPATTR && cgx_bitmap && !in_swapped_memory(cgx_base)) {
+        uint32_t regs[15] = {CYBRMATTR_DISPADR, 0, 0, 0, 0, 0, 0, 0, cgx_bitmap, 0, 0, 0, 0, 0, 0};
+
+        cgx_base = function_68k(t, rd32(args + PPC_ARGS_CODE), CGX_GETCYBERMAPATTR, 0, regs);
+    }
 
     if (lock_call == CGX_UNLOCKBITMAP || lock_call == CGX_UNLOCKBITMAPTAGLIST) {
         uint32_t handle = rd32(args + PPC_ARGS_REGS + 32);     /* a0 */
@@ -933,8 +978,11 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
         uint32_t d1 = rd32(args + PPC_ARGS_REGS + 4), a0 = rd32(args + PPC_ARGS_REGS + 32),
                  a1 = rd32(args + PPC_ARGS_REGS + 36);
 
-        say("task %u: 68k 0x%08x %d d0 %08x d1 %08x%s d2 %08x d3 %08x a0 %08x%s a1 %08x%s\n", t->id,
-            rd32(args + PPC_ARGS_CODE), (int32_t)rd32(args + PPC_ARGS_OFFSET), rd32(args + PPC_ARGS_REGS), d1,
+        const char *library = rd32(args + PPC_ARGS_OFFSET) ? call_library(args) : 0;
+
+        say("task %u: 68k 0x%08x (%s) %d d0 %08x d1 %08x%s d2 %08x d3 %08x a0 %08x%s a1 %08x%s\n", t->id,
+            rd32(args + PPC_ARGS_CODE), library ? library : "code", (int32_t)rd32(args + PPC_ARGS_OFFSET),
+            rd32(args + PPC_ARGS_REGS), d1,
             text_at(d1, s1, sizeof(s1)), rd32(args + PPC_ARGS_REGS + 8), rd32(args + PPC_ARGS_REGS + 12),
             a0, text_at(a0, s2, sizeof(s2)), a1, text_at(a1, s3, sizeof(s3)));
     }
@@ -970,7 +1018,7 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
     t->waiting = before;
     result = rd32(block + offsetof(struct amithlon_ppc_call, result));
     if (cgx_call)
-        cgx_format_fix(t, cgx_call, args, cgx_bitmap, cgx_tags);
+        cgx_format_fix(t, cgx_call, args, cgx_base, cgx_tags);
     if (lock_call == CGX_LOCKBITMAPTAGLIST && (give_back = rd32(args + PPC_ARGS_REGS)) != 0) {
         int slot = held_slot(give_back);
 

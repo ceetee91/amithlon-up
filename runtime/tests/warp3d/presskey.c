@@ -8,8 +8,11 @@
  * right, a-z, 0-9), "click X Y" (left button at screen position X Y), or
  * "wait SECONDS", or "wbfront" (the Workbench screen to the front, for a
  * requester that opened behind a program's own screen, as demotron++'s
- * AHI requester does) and "wbback" (behind the others again). Click
- * positions are in the frontmost screen. For bebbo's m68k-amigaos-gcc (libnix). */
+ * AHI requester does) and "wbback" (behind the others again), and "hold
+ * TICKS" (how long the keys and buttons after it stay down, and the
+ * pointer rests before a click, in 50ths of a second, 5 at first: a game
+ * that looks at the mouse once a frame, at a few frames a second, misses
+ * a quicker click, as FreeSpace's briefing does). Click positions are in the frontmost screen. For bebbo's m68k-amigaos-gcc (libnix). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +26,7 @@
 #include <proto/intuition.h>
 
 struct IntuitionBase *IntuitionBase;
+static LONG hold = 5;
 
 static const char row1[] = "qwertyuiop", row2[] = "asdfghjkl", row3[] = "zxcvbnm";
 
@@ -70,7 +74,7 @@ static void key(struct IOStdReq *io, int code)
     e.ie_Class = IECLASS_RAWKEY;
     e.ie_Code = (UWORD)code;
     send(io, &e);
-    Delay(5);
+    Delay(hold);
     e.ie_Code = (UWORD)(code | IECODE_UP_PREFIX);
     send(io, &e);
     Delay(5);
@@ -90,12 +94,12 @@ static void click(struct IOStdReq *io, int x, int y)
     e.ie_SubClass = IESUBCLASS_PIXEL;
     e.ie_EventAddress = &pixel;
     send(io, &e);
-    Delay(5);
+    Delay(hold);        /* a game's button may take a press only once it shows the pointer over it */
     memset(&e, 0, sizeof(e));
     e.ie_Class = IECLASS_RAWMOUSE;
     e.ie_Code = IECODE_LBUTTON;
     send(io, &e);
-    Delay(5);
+    Delay(hold);
     e.ie_Code = IECODE_LBUTTON | IECODE_UP_PREFIX;
     send(io, &e);
     Delay(5);
@@ -108,7 +112,7 @@ int main(int argc, char **argv)
     int i;
 
     if (argc < 3) {
-        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, wait S, wbfront, wbback)\n");
+        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, wait S, hold TICKS, wbfront, wbback)\n");
         return 20;
     }
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
@@ -126,6 +130,8 @@ int main(int argc, char **argv)
             i += 2;
         } else if (!strcmp(argv[i], "wait") && i + 1 < argc) {
             Delay(50 * atoi(argv[++i]));
+        } else if (!strcmp(argv[i], "hold") && i + 1 < argc) {
+            hold = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "wbfront")) {
             WBenchToFront();
             Delay(25);          /* until the screen is in front */

@@ -56,5 +56,6 @@ void sys_time(uint32_t timeval);
 /* A 68k function: base + lvo (or "code" if lvo is 0), d0-d7/a0-a6 from
  * regs, which get the results back; a6 = base if regs[14] is 0. Returns d0. */
 uint32_t function_68k(struct task *t, uint32_t base, int32_t lvo, uint32_t code, uint32_t regs[15]);
+void w3d_context_fix(struct task *t, uint32_t context);
 
 #endif
