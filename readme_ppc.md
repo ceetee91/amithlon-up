@@ -334,12 +334,12 @@ The settings below are kernel command-line options:
 | `amithlon.memory=allocated` | reserved | Take the Amiga's fast memory from Linux's own memory at boot instead of a `memmap=` reservation |
 | `amithlon.pool=N` | 256 | With `amithlon.memory=allocated`: the fast memory pool in MiB |
 | `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
-| `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices |
+| `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices; after 100 Z clears, whether 24 Z-tested batches drew anything, and if not, whether they would without the Z test or the scissor |
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
 | `amithlon.sound_trace` | off | Log the sound driver's opens, mmaps, closes and ioctls on /dev/dsp0 and /dev/mixer0 with their results; after a failed open, the processes that may hold the card |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
 | `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
-| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it. Also the first three 68k exceptions of each kind other than interrupts and privilege violations, with the task, the registers and the code at the pc; and at a reset, the 68k registers and stack then |
+| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it. (Without it too, once a PPC program has run: the first three 68k exceptions of each kind other than interrupts and privilege violations, with the task, the registers and the code at the pc; and at a reset, the 68k registers and stack then.) |
 
 - The PPC daemon starts when `/amithlon-ppc` is in the initramfs (PPC=1).
   The 3D renderer starts when `/gl` is in it (GL=1).
@@ -373,7 +373,7 @@ In Amithlon under QEMU:
 - tests/ppc/jobs_loadseg.txt: lha and arc started by name after a bare
   `runelf` (run with `tests/run_parallel.py --jobs 1`).
 - tests/warp3d/presskey: `presskey SECONDS EVENT...` sends input.device
-  events: key names (return, esc, space, up, a-z, 0-9...), `click X Y` at
+  events: key names (return, esc, space, up, a-z, 0-9, kp0-kp9 on the keypad...), `click X Y` at
   a position of the front screen, `wait S`, and `hold TICKS` (how long
   the keys and buttons after it stay down, and the pointer rests on its
   spot before a click, in 50ths of a second; 5 at first). It gets demos past their screen-mode requesters. A game that
@@ -442,6 +442,7 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
 | demotron++ (Creative Minds) | WarpOS, software rendering into its locked screen; dbplayer on AHI | plays with `--pool 384` (`demo_buggy_ahi_req.exe`, the AHI version; presskey clicks its requester). It keeps its screen's bitmap locked for the whole demo, and with Picasso96's locks the GUI stood still: the Workbench, brought to the front for the requester, never went back, and the demo played unseen behind it (see the bitmap locks above) |
 | Demoskope (Creative Minds) | PowerUp | plays its 3D scenes and texts with `--pool 384`; with the default ~75 MB of fast memory its PPCAllocVecs run out and it crashes |
+| FreeSpace demo, PPC version (Volition / Hyperion; Aminet game/demo/FreeSpaceDemo) | WarpOS + Warp3DPPC, fsoundPPC on AHI | pilot screen, main hall, briefing and the first training mission (targeting, radar, gauges, the instructor's messages) in correct colours, at 3-4 frames a second; needs `--pool 384`, and presskey `hold 25` (it looks at the input once a frame). Before the swapping-window fixes above its 2D screens were swapped twice. Its ships are low-detail and dimly lit at a distance (the Instructor at 200 m: a grey wedge with an 8x8 texture); the Z probe of `amithlon.trace3d` showed them drawn. presskey's kp4 turns the ship. Two of six long runs ended in a dead-end alert, see Still open |
 
 68k Warp3D demos and diskmags from Aminet and ADA:
 
@@ -450,6 +451,7 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Cow3D | works (dithered on the 8-bit Workbench) |
 | Microbe3D | works after its requester |
 | The Vague #1 (diskmag) | works after its screen-mode requester |
+| FreeSpace demo, 68k version (built for the 68060) | runs on the emulator's 68k: pilot screen, main hall and briefing in correct colours, at well under a frame a second; the mission took longer than the runs. presskey raises itself to priority 5 to get its turn |
 
 ## Still open
 
@@ -460,6 +462,22 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
   allocates in that moment, the pointer is garbage. About one run in
   thirteen died so after the sound driver fix. The same race exists on
   real hardware.
+- FreeSpace's PPC version: two of six runs of 30 minutes ended in a
+  dead-end alert 10-13 minutes into the first training mission. The
+  68k exception log (now always on) caught one: CHK (exception 6) at pc
+  0xc in task amithlon_x86cb, a jump to address 0 with a1 holding that
+  task (`move.b d0,-(a1)` at address 4 had taken one off it). Both users
+  of the emulator's x86 callback, powerpc.library's ring and the sound
+  driver's x86 half, call only Signal() through call68k, with Exec's
+  address. The hook was not found running inside itself (a check over
+  two runs, which did not crash). Not attributed yet.
+- The Amiga's clock runs about three times slow while the 68k FreeSpace
+  keeps the emulator's 68k busy: presskey's waits of 60 s came 60 s
+  apart by DateStamp, but only nine of them in 23 minutes. The kernel
+  delivers all of the emulator's timer events (about 51 a second, none
+  dropped; `events_delivered` in /sys/module/amithlon_compat/parameters),
+  so the emulator itself takes fewer of them as ticks. Not attributed
+  further; the PPC version, with the 68k mostly idle, keeps time.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
   measured.

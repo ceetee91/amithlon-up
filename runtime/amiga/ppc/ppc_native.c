@@ -111,12 +111,14 @@ static void unhook(void)
     hooked = 0;
 }
 
-/* With amithlon.ppc_trace, every 68k exception that is neither an interrupt
+/* Every 68k exception that is neither an interrupt
  * (vectors 24-31) nor a privilege violation (8, Exec's Supervisor()), the
  * first three of each vector: where it happened and in which task. A crash
  * of the Amiga starts with one of these, and this is the only place that
  * sees it before Exec turns it into an alert. Found so: the CHK at pc 0xc of
- * a software interrupt without code, of the sound driver (ahi_driver_fix.py). */
+ * a software interrupt without code, of the sound driver (ahi_driver_fix.py).
+ * Always on: three lines of each kind at most, and a crash in a long run
+ * (FreeSpace's, 13 minutes into a mission) is seldom caught again. */
 static unsigned char exceptions_told[256];
 
 static void __attribute__((regparm(0))) log_exception(int nr, uint32_t oldpc)
@@ -124,7 +126,7 @@ static void __attribute__((regparm(0))) log_exception(int nr, uint32_t oldpc)
     volatile const uint32_t *r = EMULATOR_REGS;
     volatile const struct amithlon_ppc_control *c = control;
 
-    if (c && c->trace && (nr < 24 || nr > 31) && nr != 8 && nr >= 0 && nr < 256 &&
+    if (c && (nr < 24 || nr > 31) && nr != 8 && nr >= 0 && nr < 256 &&
         exceptions_told[nr] < 3) {
         uint32_t pc_p = r[23], pc = r[22] + (r[23] - r[24]);
         volatile const unsigned char *flags = (volatile const unsigned char *)&r[20];
@@ -157,7 +159,7 @@ static void __attribute__((regparm(0))) log_exception(int nr, uint32_t oldpc)
     old_exception(nr, oldpc);
 }
 
-/* With amithlon.ppc_trace, for finding out what led to a reset: the 68k
+/* For finding out what led to a reset: the 68k
  * registers and the top of the 68k stack, which after a dead-end alert
  * still holds the frame of the exception that caused it. */
 static void log_68k_state(void)
@@ -166,7 +168,7 @@ static void log_68k_state(void)
     uint32_t sp = r[15];
     unsigned int i;
 
-    if (!control || !control->trace)
+    if (!control)
         return;
     printf("ppc: reset: 68k d0-d7 %08x %08x %08x %08x %08x %08x %08x %08x\n", r[0], r[1], r[2], r[3], r[4], r[5],
            r[6], r[7]);

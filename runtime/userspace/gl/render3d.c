@@ -1131,6 +1131,8 @@ static void trace_state(const struct context *c, const struct texture *t, uint32
                  s->fog_color[2], s->depth_function);
 }
 
+static unsigned int trace_depth_clears, trace_depth_probes;     /* with render3d_trace_states */
+
 static void batch_draw(struct render3d *r)
 {
     static const GLenum modes[R3D_PRIMITIVES] = {GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_LINES,
@@ -1189,7 +1191,39 @@ static void batch_draw(struct render3d *r)
             traced++;
         batches++;
     }
-    glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
+    if (render3d_trace_states && (enable & W3D_ZBUFFER) && trace_depth_clears >= 100 && trace_depth_probes < 24) {
+        /* whether anything of a Z-tested batch is drawn, and if not, if
+         * it would be without the Z test or without the scissor */
+        GLuint query;
+        GLuint passed[3] = {0, 0, 0};
+
+        trace_depth_probes++;
+        glGenQueries(1, &query);
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass) {
+                glColorMask(0, 0, 0, 0);
+                glDepthMask(GL_FALSE);
+                if (pass == 1)
+                    glDisable(GL_DEPTH_TEST);
+                else
+                    glDisable(GL_SCISSOR_TEST);
+            }
+            glBeginQuery(GL_ANY_SAMPLES_PASSED, query);
+            glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
+            glEndQuery(GL_ANY_SAMPLES_PASSED);
+            glGetQueryObjectuiv(query, GL_QUERY_RESULT, &passed[pass]);
+            if (passed[0])
+                break;
+        }
+        glDeleteQueries(1, &query);
+        render3d_log("3D: Z probe: %u vertices at %.1f,%.1f z %.4f: drawn %u, without the Z test %u, without the "
+                     "scissor %u; scissor %s %d,%d %dx%d\n", b->count, (double)r->vertices[0].x,
+                     (double)r->vertices[0].y, (double)r->vertices[0].z, passed[0], passed[1], passed[2],
+                     (enable & W3D_SCISSOR) ? "on" : "off", c->state.scissor_x, c->state.scissor_y,
+                     c->state.scissor_width, c->state.scissor_height);
+        r->applied = 0;
+    } else
+        glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
     r->stats.draws++;
     r->stats.vertices += b->count;
     /* where it may have drawn: the vertices' box, and the scissor */
@@ -1269,6 +1303,9 @@ static int clear(struct render3d *r, const struct r3d_memory *memory, const stru
             drawn(c, 0, 0, (int)c->target.width, (int)c->target.height);
     }
     if ((k->buffers & R3D_CLEAR_DEPTH) && c->have_depth) {
+        if (render3d_trace_states && ++trace_depth_clears >= 100 && trace_depth_clears < 106)
+            render3d_log("3D: Z clear %u to %g, scissor %s %d,%d %dx%d\n", trace_depth_clears, k->depth,
+                         scissored ? "on" : "off", s->scissor_x, s->scissor_y, s->scissor_width, s->scissor_height);
         glDepthMask(GL_TRUE);
         glClearDepthf(k->depth);
         bits |= GL_DEPTH_BUFFER_BIT;

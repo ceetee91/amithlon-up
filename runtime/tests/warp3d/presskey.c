@@ -5,7 +5,8 @@
  * requester: "Run presskey 15 return".
  *
  * EVENT is a key name (return, enter, esc, space, tab, up, down, left,
- * right, a-z, 0-9), "click X Y" (left button at screen position X Y), or
+ * right, a-z, 0-9, and kp0-kp9 on the numeric keypad, by which FreeSpace
+ * flies), "click X Y" (left button at screen position X Y), or
  * "wait SECONDS", or "wbfront" (the Workbench screen to the front, for a
  * requester that opened behind a program's own screen, as demotron++'s
  * AHI requester does) and "wbback" (behind the others again), and "hold
@@ -35,6 +36,8 @@ static int rawkey(const char *name)
     static const struct { const char *name; int code; } named[] = {
         {"return", 0x44}, {"enter", 0x43}, {"esc", 0x45}, {"space", 0x40}, {"tab", 0x42},
         {"up", 0x4c}, {"down", 0x4d}, {"right", 0x4e}, {"left", 0x4f},
+        {"kp0", 0x0f}, {"kp1", 0x1d}, {"kp2", 0x1e}, {"kp3", 0x1f}, {"kp4", 0x2d},
+        {"kp5", 0x2e}, {"kp6", 0x2f}, {"kp7", 0x3d}, {"kp8", 0x3e}, {"kp9", 0x3f},
     };
     const char *p;
 
@@ -58,7 +61,11 @@ static int rawkey(const char *name)
 
 static void send(struct IOStdReq *io, struct InputEvent *e)
 {
-    printf("presskey: event class %u code 0x%x\n", e->ie_Class, e->ie_Code);
+    struct DateStamp now;
+
+    DateStamp(&now);    /* the Amiga's time, to set against the host's */
+    printf("presskey: %d:%02d.%02d event class %u code 0x%x\n", (int)(now.ds_Minute % 60), (int)(now.ds_Tick / 50),
+           (int)(now.ds_Tick % 50) * 2, e->ie_Class, e->ie_Code);
     fflush(stdout);
     io->io_Command = IND_WRITEEVENT;
     io->io_Data = e;
@@ -122,6 +129,9 @@ int main(int argc, char **argv)
         printf("presskey: no input.device\n");
         return 20;
     }
+    /* above the program it drives: a busy 68k program at priority 0 (the
+     * 68k FreeSpace) left it so little time that its waits took minutes */
+    SetTaskPri(FindTask(0), 5);
     Delay(50 * atoi(argv[1]));
     for (i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "click") && i + 2 < argc) {
