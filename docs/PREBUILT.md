@@ -6,8 +6,10 @@ and the PC makes everything else from them the first time the stick starts.
 
 ## For the user
 
-1. Write `amithlon-prebuilt.img` to a USB stick (docs/REAL_HARDWARE.md says
-   how). Its first partition, `AMITHLON`, is a FAT volume that every
+1. Write `amithlon-prebuilt.img.xz` (163 MiB; the stick image is 2.1 GiB,
+   mostly empty) to a USB stick of 4 GB or more. balenaEtcher, Raspberry Pi
+   Imager, GNOME Disks and Rufus write it as it is; elsewhere
+   `xz -dc amithlon-prebuilt.img.xz | dd of=/dev/sdX bs=4M` (docs/REAL_HARDWARE.md). Its first partition, `AMITHLON`, is a FAT volume that every
    computer can write to.
 2. Copy onto that partition, at its top level or in `amithlon/`:
    - the CD image, under any name ending in `.iso` (`AmigaOS XL.iso`);
@@ -61,7 +63,16 @@ make GL=1 PPC=1 prebuilt SETUP_OPTIONS='--iso "/path/AmigaOS XL.iso" --update /p
 ```
 
 Use `PREBUILT_OPTIONS` to pass options to mkusb.py, for example
-`--grub-dir` and `--stub`. The result is `build/amithlon-prebuilt.img`.
+`--grub-dir` and `--stub`. The result is `build/amithlon-prebuilt.img` and
+the file to give away, `build/amithlon-prebuilt.img.xz`, with its SHA-256 in
+`amithlon-prebuilt.img.xz.sha256`.
+
+PCGet, PCPut, PCDir and Speed need `vasmm68k_mot`. Its source is no longer
+offered for download (its author sends it by email), but the release binaries
+are: `vasmm68k_mot_linux.tar.gz` from sun.hasenbraten.de/vasm (x86-64; the
+build VM runs it through qemu-user). The x86 half of the PC commands needs an
+x86 gcc: on a host that is not x86, set `X86_CC=x86_64-linux-gnu-gcc
+X86_LD=x86_64-linux-gnu-ld`. Without them the setup has everything else.
 Before giving it away:
 
 ```sh

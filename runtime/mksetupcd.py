@@ -45,7 +45,8 @@ Everything but the scripts, settings and programs in amiga/ and the two
 files this script generates comes from the original media; none of it is
 stored in git. Needs bsdtar (for .lha and .iso) and xorriso, and 7z for
 --ahi; for the three PC commands vasmm68k_mot and a gcc that compiles for
-i386 (-m32; no 32-bit C library is needed), for Speed vasmm68k_mot.
+i386 (-m32; no 32-bit C library is needed; X86_CC names it if the host's gcc
+is not for x86, and X86_LD its ld), for Speed vasmm68k_mot.
 Without them the CD is made without those commands, and says so.
 """
 import argparse
@@ -285,11 +286,12 @@ def pc_commands(work):
         with open(path, 'rb') as f:
             built['C/' + name] = f.read()
     code, half = os.path.join(work, 'pcfile.o'), os.path.join(work, 'pcfile.elf')
-    result = subprocess.run(['gcc'] + X86_FLAGS + ['-c', os.path.join(AMIGA, 'pcfile_x86.c'), '-o', code],
+    # X86_CC: a gcc for x86 where the host's is not (the build VM: x86_64-linux-gnu-gcc).
+    result = subprocess.run([os.environ.get('X86_CC', 'gcc')] + X86_FLAGS + ['-c', os.path.join(AMIGA, 'pcfile_x86.c'), '-o', code],
                             capture_output=True, text=True)
     if result.returncode:
         return None, 'gcc -m32 could not compile amiga/pcfile_x86.c: ' + result.stderr.strip()[-300:]
-    subprocess.run(['ld', '-m', 'elf_i386', '-d', '-r', '-o', half, code], check=True)
+    subprocess.run([os.environ.get('X86_LD', 'ld'), '-m', 'elf_i386', '-d', '-r', '-o', half, code], check=True)
     with open(half, 'rb') as f:
         built['C/pcfile.elf'] = f.read()
     return built, ''

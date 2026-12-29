@@ -186,11 +186,17 @@ $(O)/initramfs-open.cpio.gz: programs modules mkinitramfs.py $(if $(GL),$(O)/gl/
 # (mkusb.py --prebuilt): the initramfs without the payload, the setup's
 # recipe (mksetupcd.py --recipe, which needs the CD and the update here, to
 # record what /originals is to make of them), and the stick image.
-# PREBUILT_OPTIONS go to mkusb.py.
+# PREBUILT_OPTIONS go to mkusb.py. What is given away is the image
+# compressed, amithlon-prebuilt.img.xz (most of the image is empty space),
+# with its SHA-256 in amithlon-prebuilt.img.xz.sha256; balenaEtcher,
+# Raspberry Pi Imager, GNOME Disks and Rufus write it to a stick as it is.
 prebuilt: $(O)/initramfs-open.cpio.gz
 	python3 mksetupcd.py --ahi none --build $(O) --recipe $(O)/setup-recipe $(SETUP_OPTIONS)
 	python3 mkusb.py --prebuilt --initrd $(O)/initramfs-open.cpio.gz --setup-recipe $(O)/setup-recipe \
 	    -o $(O)/amithlon-prebuilt.img $(PREBUILT_OPTIONS)
+	xz -T0 -6 -k -f $(O)/amithlon-prebuilt.img
+	cd $(O) && sha256sum amithlon-prebuilt.img.xz > amithlon-prebuilt.img.xz.sha256
+	@ls -l $(O)/amithlon-prebuilt.img.xz
 
 rig: $(O)/initramfs-wifirig.cpio.gz
 $(O)/initramfs-wifirig.cpio.gz: programs modules mkinitramfs.py payload.sha256

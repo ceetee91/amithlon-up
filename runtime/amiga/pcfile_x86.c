@@ -85,7 +85,7 @@ static int inside(char *path, const char *name)
 /* Opens a file of the shared directory, to read it or to write it anew.
  * Returns a descriptor, or a negative Linux error number.
  */
-int pc_open(const char *name, u32 writing)
+AMIGA int pc_open(const char *name, u32 writing)
 {
 	char path[sizeof(SHARED) + NAME_MAX];
 	int result = inside(path, name);
@@ -97,13 +97,13 @@ int pc_open(const char *name, u32 writing)
 }
 
 /* Returns the bytes read, 0 at the end, or a negative error number. */
-int pc_read(int fd, void *buffer, u32 bytes)
+AMIGA int pc_read(int fd, void *buffer, u32 bytes)
 {
 	return call(SYS_read, (u32)fd, (u32)buffer, bytes);
 }
 
 /* Writes all of it. Returns 0, or a negative error number. */
-int pc_write(int fd, const void *buffer, u32 bytes)
+AMIGA int pc_write(int fd, const void *buffer, u32 bytes)
 {
 	while (bytes) {
 		int written = call(SYS_write, (u32)fd, (u32)buffer, bytes);
@@ -119,7 +119,7 @@ int pc_write(int fd, const void *buffer, u32 bytes)
 /* Closes the file; one that was written is first put on the medium, so
  * that it is there when the command has ended. Returns 0 or the error.
  */
-int pc_close(int fd, u32 written)
+AMIGA int pc_close(int fd, u32 written)
 {
 	int result = written ? call(SYS_fsync, (u32)fd, 0, 0) : 0;
 	int closed = call(SYS_close, (u32)fd, 0, 0);
@@ -127,7 +127,7 @@ int pc_close(int fd, u32 written)
 	return result ? result : closed;
 }
 
-int pc_delete(const char *name)
+AMIGA int pc_delete(const char *name)
 {
 	char path[sizeof(SHARED) + NAME_MAX];
 	int result = inside(path, name);
@@ -180,7 +180,7 @@ static u32 number(char *text, unsigned long long value)
  * length of the text, or a negative error number. What does not fit is
  * left out, and the last line says so.
  */
-int pc_list(char *text, u32 size)
+AMIGA int pc_list(char *text, u32 size)
 {
 	static const char more[] = "(more)\n";
 	char entries[4096], path[sizeof(SHARED) + NAME_MAX];
@@ -332,7 +332,7 @@ static void add_time(struct text *text, const u32 *stamp, int join)
  * Of the machine's names only letters, digits, "." and "_" are kept, a
  * "-" for anything else. Returns the length.
  */
-int pc_speed_name(char *out, u32 size, const u32 *stamp)
+AMIGA int pc_speed_name(char *out, u32 size, const u32 *stamp)
 {
 	char fields[4][80], words[200];
 	struct text text = {out, 0, size}, all = {words, 0, sizeof(words)};
@@ -366,7 +366,7 @@ int pc_speed_name(char *out, u32 size, const u32 *stamp)
 /* The first lines of the file and of what Speed prints: the time, the
  * machine and its processor. Returns the length.
  */
-int pc_speed_header(char *out, u32 size, const u32 *stamp)
+AMIGA int pc_speed_header(char *out, u32 size, const u32 *stamp)
 {
 	char fields[4][80];
 	struct text text = {out, 0, size};
