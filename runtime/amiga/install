@@ -37,12 +37,14 @@ Search >NIL: T:install.tmp "amithlon_hd"
 If WARN
   Set stack SYS:Internet/Genesis
   Set tone SYS:tone.aiff
+  Set kind installed
   If NOT EXISTS SYS:Internet
     MakeDir SYS:Internet
   EndIf
 Else
   Set stack Work:AmiTCP
   Set tone Work:tone.aiff
+  Set kind cd
   ; Is there a formatted work disk? The CD's startup-sequence makes Work:
   ; another name for the boot disk when no volume is called Work, so the
   ; name existing proves nothing.
@@ -214,6 +216,30 @@ If EXISTS CD0:Icons/PlayCD.info
         Copy >NIL: SYS:Utilities/PlayCD.info SYS:Utilities/PlayCD.info.orig
       EndIf
       Copy >NIL: CD0:Icons/PlayCD.info SYS:Utilities
+    EndIf
+  EndIf
+EndIf
+
+; --- 3D and PowerPC --------------------------------------------------------
+; Warp3D, the GL libraries and those of the emulated PowerPC card
+; (readme_ppc.md), on an installed AmigaOS 3.9: the CD's small Workbench
+; has no room for them. A bare runelf in S:User-Startup opens ppc.library,
+; which from then on starts PowerUp programs by name; without the PowerPC
+; it fails, which FailAt lets pass.
+If EXISTS CD0:Libs/Warp3D.library
+  If "$kind" EQ "installed"
+    Echo "Installing the 3D and PowerPC libraries ..."
+    Copy >NIL: CD0:Libs LIBS: ALL
+    Copy >NIL: CD0:C/runelf C:
+    Protect >NIL: C:runelf rwed
+    If NOT EXISTS S:User-Startup
+      Echo >S:User-Startup ""
+    EndIf
+    Search >NIL: S:User-Startup "C:runelf" QUIET
+    If WARN
+      Echo >>S:User-Startup "FailAt 21"
+      Echo >>S:User-Startup "C:runelf >NIL:"
+      Echo >>S:User-Startup "FailAt 10"
     EndIf
   EndIf
 EndIf

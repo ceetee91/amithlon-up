@@ -4090,7 +4090,62 @@ def test_soak(a):
                amiga_before // 1024, amiga_after // 1024, linux[1], linux[-1], len(failed)))
 
 
-TESTS = [('safety', test_safety), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
+def fat_offset(image, number):
+    """The byte offset of partition NUMBER (from 1) of a GPT image."""
+    with open(image, 'rb') as f:
+        f.seek(512)
+        header = f.read(92)
+        entries, size = struct.unpack_from('<QIxxxxI', header, 72)[0], struct.unpack_from('<I', header, 84)[0]
+        f.seek(entries * 512 + (number - 1) * size + 32)
+        return struct.unpack('<Q', f.read(8))[0] * 512
+
+
+def test_prebuilt(a):
+    """The stick that is given away (make prebuilt): nothing of Amithlon on
+    it until the PC has made it from the CD image and the 1.31 update the
+    user copies onto it. Starts it twice: the first start makes the
+    emulator's files, the boot disk, the CD and PC0:AmithlonSetup; the second
+    finds everything made and changes nothing."""
+    check(a.machine == 'hw', 'prebuilt runs with --machine hw')
+    run = directory_for('prebuilt')
+    given = os.path.join(HERE, 'build', 'amithlon-prebuilt.img')
+    check(os.path.exists(given), 'no %s: make prebuilt builds it' % given)
+    stick = os.path.join(run, 'stick.img')
+    subprocess.run(['cp', '--sparse=always', given, stick], check=True)
+    medium = '%s@@%d' % (stick, fat_offset(stick, 1))
+    subprocess.run(['mcopy', '-i', medium, a.iso, '::AmigaOS XL.iso'], check=True)
+    subprocess.run(['mcopy', '-i', medium, a.update, '::AmithlonUpdate131.lha'], check=True)
+    logs = []
+    for start in ('first', 'second'):
+        where = os.path.join(run, start)
+        started = time.time()
+        with hw_machine(where, ['--stick', stick, '--cd', 'none', '--memory', a.memory or '2048']) as machine:
+            log = wait_log(machine, where, 'supervisor: screen mode', 900)
+            # The emulator resets the Amiga once early on; the Workbench
+            # comes about three minutes later under TCG.
+            time.sleep(150)
+            machine.settle(6, 120)
+            machine.screenshot('workbench')
+        logs.append((log, time.time() - started))
+    made = '\n'.join(line for line in logs[0][0].splitlines() if line.startswith('originals:'))
+    again = '\n'.join(line for line in logs[1][0].splitlines() if line.startswith('originals:'))
+    for wanted in ('the emulator\'s files are in place', 'is now amithlon/cd.iso', 'is now amithlon/update.lha',
+                   'the Amiga\'s boot disk', 'PC0:AmithlonSetup is ready'):
+        check(wanted in made, 'the first start did not say "%s":\n%s' % (wanted, made))
+    check('problem' not in made and 'different' not in made, made)
+    check('making' not in again and 'made' not in again and 'is now' not in again,
+          'the second start made something again:\n' + again)
+    listing = subprocess.run(['mdir', '-i', '%s@@%d' % (stick, fat_offset(stick, 2)), '-/', '-b', '::AmithlonSetup'],
+                             capture_output=True, text=True).stdout
+    recipe = [line.split('\t') for line in read(os.path.join(HERE, 'build', 'setup-recipe', 'setup.list')).decode().splitlines()]
+    expected = sum(1 for field in recipe if field[0] == 'file')
+    found = sum(1 for line in listing.splitlines() if line.strip() and not line.endswith('/'))
+    check(found >= expected, 'PC0:AmithlonSetup has %d files, the recipe makes %d' % (found, expected))
+    return 'first start %d s: payload, boot disk, CD, update and PC0:AmithlonSetup (%d files) made; second start %d s, ' \
+           'nothing made again' % (logs[0][1], found, logs[1][1])
+
+
+TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
          ('cdplug', test_cdplug), ('cdmulti', test_cdmulti), ('cdstrict', test_cdstrict), ('typing', test_typing), ('usb', test_usb), ('laptop', test_laptop),
          ('disks', test_disks), ('display', test_display), ('native', test_native), ('scale', test_scale),
          ('sound', test_sound), ('hda', test_hda), ('usbsound', test_usbsound),

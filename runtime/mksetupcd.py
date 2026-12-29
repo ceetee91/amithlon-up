@@ -45,7 +45,8 @@ Everything but the scripts, settings and programs in amiga/ and the two
 files this script generates comes from the original media; none of it is
 stored in git. Needs bsdtar (for .lha and .iso) and xorriso, and 7z for
 --ahi; for the three PC commands vasmm68k_mot and a gcc that compiles for
-i386 (-m32; no 32-bit C library is needed), for Speed vasmm68k_mot.
+i386 (-m32; no 32-bit C library is needed; X86_CC names it if the host's gcc
+is not for x86, and X86_LD its ld), for Speed vasmm68k_mot.
 Without them the CD is made without those commands, and says so.
 """
 import argparse
@@ -285,11 +286,12 @@ def pc_commands(work):
         with open(path, 'rb') as f:
             built['C/' + name] = f.read()
     code, half = os.path.join(work, 'pcfile.o'), os.path.join(work, 'pcfile.elf')
-    result = subprocess.run(['gcc'] + X86_FLAGS + ['-c', os.path.join(AMIGA, 'pcfile_x86.c'), '-o', code],
+    # X86_CC: a gcc for x86 where the host's is not (the build VM: x86_64-linux-gnu-gcc).
+    result = subprocess.run([os.environ.get('X86_CC', 'gcc')] + X86_FLAGS + ['-c', os.path.join(AMIGA, 'pcfile_x86.c'), '-o', code],
                             capture_output=True, text=True)
     if result.returncode:
         return None, 'gcc -m32 could not compile amiga/pcfile_x86.c: ' + result.stderr.strip()[-300:]
-    subprocess.run(['ld', '-m', 'elf_i386', '-d', '-r', '-o', half, code], check=True)
+    subprocess.run([os.environ.get('X86_LD', 'ld'), '-m', 'elf_i386', '-d', '-r', '-o', half, code], check=True)
     with open(half, 'rb') as f:
         built['C/pcfile.elf'] = f.read()
     return built, ''
@@ -306,6 +308,135 @@ def speed_command(work):
         sys.exit('amiga/speed.s could not be assembled:\n' + result.stdout + result.stderr)
     with open(path, 'rb') as f:
         return f.read(), ''
+
+
+# This project's 3D and PowerPC libraries (readme_ppc.md), where their build
+# scripts put them: path on the CD -> file under build/. The setup installs
+# them on an installed AmigaOS 3.9 only; the CD's small Workbench has no room.
+FROM_BUILD = {
+    'Libs/Warp3D.library': 'warp3d/Warp3D.library',
+    'Libs/warp3d.elf': 'warp3d/warp3d.elf',
+    'Libs/agl.library': 'agl/agl.library',
+    'Libs/minigl.library': 'agl/minigl.library',
+    'Libs/ogles2.library': 'agl/ogles2.library',
+    'Libs/ogles3.library': 'agl/ogles3.library',
+    'Libs/powerpc.library': 'ppc/powerpc.library',
+    'Libs/powerpc.elf': 'ppc/powerpc.elf',
+    'Libs/ppc.library': 'ppc/ppc.library',
+    'Libs/Warp3DPPC.library': 'ppc/Warp3DPPC.library',
+    'C/runelf': 'ppc/runelf',
+}
+
+
+def built_libraries(build):
+    """{path on the CD: content} of FROM_BUILD, all or none, or None with the reason."""
+    missing = [source for source in FROM_BUILD.values() if not os.path.isfile(os.path.join(build, source))]
+    if missing:
+        return None, 'not built: %s (amiga/*/build.sh)' % ', '.join(missing)
+    built = {}
+    for name, source in FROM_BUILD.items():
+        with open(os.path.join(build, source), 'rb') as f:
+            built[name] = f.read()
+    return built, ''
+
+
+# The volume and drawer the setup has on a prebuilt stick: PC0:, the exchange
+# partition, which every system can write, so that /originals can put the
+# files there that it makes on the PC from the CD and the update.
+RECIPE_DRAWER = 'PC0:AmithlonSetup/'
+RECIPE_LITERAL_MOST = 256       # bytes of this project's own in the edits of one file
+
+
+def edit_script(original, result):
+    """How `result` is made from `original`: "OFFSET:DELETE:HEX" items
+    separated by commas, in ascending order of OFFSET in the original, each
+    deleting DELETE bytes there and putting the bytes of HEX in their place.
+    HEX holds only bytes that the result does not take from the original,
+    which here are this project's own: the fixes of ahi_driver_fix.py and
+    PlayCD's tool type."""
+    import difflib
+    matcher = difflib.SequenceMatcher(None, original, result, autojunk=False)
+    items, literal = [], 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == 'equal':
+            continue
+        items.append('%d:%d:%s' % (i1, i2 - i1, result[j1:j2].hex()))
+        literal += j2 - j1
+    if literal > RECIPE_LITERAL_MOST:
+        sys.exit('the edits would carry %d bytes, more than the fixes have: a poor match' % literal)
+    return ','.join(items) or '-'
+
+
+def write_recipe(a, tree, unpacked, inner):
+    """The setup's parts for a prebuilt stick, in the directory a.recipe:
+
+        files/       this project's files of the setup, with the scripts
+                     naming them as PC0:AmithlonSetup/NAME
+        setup.list   for every other file: where in the user's CD or update
+                     it is, how long it is and its SHA-256 when made, and the
+                     edits that make it from the original, one line each,
+                     fields separated by tabs (userspace/originals.c reads it)
+
+    Nothing of the CD or the update is in either: the recipe names their
+    members and gives their digests, and the edits hold only bytes of this
+    project (edit_script)."""
+    import hashlib
+    out = os.path.join(a.recipe, 'files')
+    shutil.rmtree(a.recipe, ignore_errors=True)
+    os.makedirs(out)
+    lines = [
+        '# The setup files that /originals makes from the user\'s CD and update (mksetupcd.py --recipe).',
+        '# source NAME FROM MEMBER: an archive inside another source ("cd" and "update" are the files)',
+        '# file SOURCE MEMBER NAME SIZE SHA256 EDITS: a member, edited, as PC0:AmithlonSetup/NAME',
+        'source\tinstalldata\tupdate\tAmithlonUpdate/InstallData.lha',
+        'source\tos39\tcd\tOS-Version3.9/OS3.9-Install.lha',
+    ]
+    taken = set()
+
+    def entry(source, member, name, original):
+        with open(os.path.join(tree, name), 'rb') as f:
+            data = f.read()
+        if not member.isascii() or not name.isascii() or '\t' in member + name:
+            sys.exit('%s: a name the recipe cannot hold' % member)
+        lines.append('\t'.join(['file', source, member, name, str(len(data)), hashlib.sha256(data).hexdigest(),
+                                '-' if data == original else edit_script(original, data)]))
+        taken.add(name)
+
+    for name, member in FROM_UPDATE.items():
+        entry('installdata', UPDATE + member, name, extract(inner, UPDATE + member))
+    for name, member in FROM_CD.items():
+        entry('cd', member, name, extract(a.iso, member))
+    project = set(FROM_AMIGA)
+    genesis = os.path.join(unpacked, GENESIS, 'Genesis')
+    for directory, _, names in sorted(os.walk(genesis)):
+        for file_name in sorted(names):
+            relative = os.path.relpath(os.path.join(directory, file_name), genesis).replace(os.sep, '/')
+            if 'AmiTCP/' + relative in project:
+                continue
+            with open(os.path.join(directory, file_name), 'rb') as f:
+                entry('os39', GENESIS + 'Genesis/' + relative, 'AmiTCP/' + relative, f.read())
+    with open(os.path.join(unpacked, GENESIS, 'Libs', 'genesiskey.library'), 'rb') as f:
+        entry('os39', GENESIS + 'Libs/genesiskey.library', 'AmiTCP/libs/genesiskey.library', f.read())
+    with open(os.path.join(unpacked, PLAYCD_ICON), 'rb') as f:
+        entry('os39', PLAYCD_ICON, 'Icons/PlayCD.info', f.read())
+    if os.path.exists(os.path.join(tree, 'Update', 'ahi.device')):
+        sys.exit('--ahi: a prebuilt stick has no ahi.device of the BoingBag (give --ahi none)')
+
+    for directory, _, names in os.walk(tree):
+        for file_name in names:
+            path = os.path.join(directory, file_name)
+            name = os.path.relpath(path, tree).replace(os.sep, '/')
+            if name in taken:
+                continue
+            with open(path, 'rb') as f:
+                data = f.read()
+            if name in ('install', 'S/Start-Network', 'S/Configure-Network'):
+                data = re.sub(rb'CD0:(?=[A-Za-z])', RECIPE_DRAWER.encode('ascii'), data)
+            store(os.path.join(out, name), data)
+    with open(os.path.join(a.recipe, 'setup.list'), 'w', encoding='ascii') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('%s: %d files of this project, %d to be made from the CD and the update' % (
+        a.recipe, sum(len(n) for _, _, n in os.walk(out)), len(taken)))
 
 
 def store(path, data):
@@ -330,6 +461,12 @@ def main():
     p.add_argument('--drawer', metavar='DIRECTORY',
                    help='make no CD but this directory with its files, for a CD that has them in a drawer of '
                         'the directory\'s name (mkiso.py)')
+    p.add_argument('--build', default=os.path.join(HERE, 'build'),
+                   help='where amiga/*/build.sh put the 3D and PowerPC libraries (FROM_BUILD)')
+    p.add_argument('--recipe', metavar='DIRECTORY',
+                   help='make no CD but the parts of the setup for a prebuilt stick (mkusb.py --prebuilt): '
+                        'this project\'s files, and the recipe by which /originals makes the rest from the '
+                        'CD and the update on the PC (write_recipe)')
     a = p.parse_args()
 
     tree = os.path.join(a.work, 'tree')
@@ -392,6 +529,15 @@ def main():
     if speed:
         store(os.path.join(tree, 'C', 'Speed'), speed)
     print('Speed: %s' % ('on the CD' if speed else 'not on the CD (%s)' % reason))
+    libraries, reason = built_libraries(a.build)
+    for name, data in (libraries or {}).items():
+        store(os.path.join(tree, name), data)
+    print('3D and PowerPC libraries: %s' % ('on the CD' if libraries else 'not on the CD (%s)' % reason))
+
+    if a.recipe:
+        write_recipe(a, tree, unpacked, inner)
+        shutil.rmtree(a.work)
+        return
 
     if a.drawer:
         # The scripts name their files as CD0:NAME.

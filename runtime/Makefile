@@ -70,12 +70,12 @@ CC     := $(TARGET_CC) $(CFLAGS)
 # The boot chain, in the order the programs start each other, then the three
 # processes that /session starts, and the installer, which /init starts in
 # place of the rest (amithlon.install). mkinitramfs.py has the same list.
-PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys installer
+PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys installer originals
 MODULES  := amithlon_compat amithlon_input_irq amithlon_ps2 amithlon_sg_front amithlon_pci amithlon_fb
 # In the test image of "make rig" only.
 RIG_PROGRAMS := wifirig
 
-HEADERS := $(wildcard include/*.h userspace/*.h userspace/supervisor/*.h)
+HEADERS := $(wildcard include/*.h userspace/*.h userspace/supervisor/*.h userspace/originals/*.h)
 
 .PHONY: all programs modules initramfs kit rig clean kernel wifi gl ppc FORCE
 all: programs modules
@@ -98,6 +98,7 @@ SOURCE_cdbridge   := userspace/cd_bridge.c
 SOURCE_supervisor := userspace/supervisor/main.c
 SOURCE_hotkeys    := userspace/hotkeys.c
 SOURCE_installer  := userspace/installer.c
+SOURCE_originals  := userspace/originals.c
 SOURCE_wifirig    := userspace/wifi_rig.c
 
 .SECONDEXPANSION:
@@ -174,10 +175,28 @@ $(O)/initramfs.cpio.gz: programs modules mkinitramfs.py payload.sha256 $(if $(GL
 # initramfs without the payload, and the one with it to check against.
 kit: $(O)/initramfs-open.cpio.gz $(O)/initramfs.cpio.gz
 	python3 mkkit.py --build $(O) $(KIT_OPTIONS)
-$(O)/initramfs-open.cpio.gz: programs modules mkinitramfs.py
+$(O)/initramfs-open.cpio.gz: programs modules mkinitramfs.py $(if $(GL),$(O)/gl/amithlon-gl) \
+                             $(if $(PPC),$(O)/amithlon-ppc)
 	python3 mkinitramfs.py --build $(O) --no-payload --kmods $(KMODS) \
-	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) -o $@
+	    --wifi-drivers $(WIFI_DRIVERS) --gpu-drivers $(GPU_DRIVERS) --firmware $(FIRMWARE) \
+	    $(if $(GL),--gl $(O)/gl) $(if $(PPC),--ppc $(O)/amithlon-ppc) -o $@
 	cp $(O)/kernel $@.kernel
+
+# A stick with nothing of Amithlon or AmigaOS on it, to be given away
+# (mkusb.py --prebuilt): the initramfs without the payload, the setup's
+# recipe (mksetupcd.py --recipe, which needs the CD and the update here, to
+# record what /originals is to make of them), and the stick image.
+# PREBUILT_OPTIONS go to mkusb.py. What is given away is the image
+# compressed, amithlon-prebuilt.img.xz (most of the image is empty space),
+# with its SHA-256 in amithlon-prebuilt.img.xz.sha256; balenaEtcher,
+# Raspberry Pi Imager, GNOME Disks and Rufus write it to a stick as it is.
+prebuilt: $(O)/initramfs-open.cpio.gz
+	python3 mksetupcd.py --ahi none --build $(O) --recipe $(O)/setup-recipe $(SETUP_OPTIONS)
+	python3 mkusb.py --prebuilt --initrd $(O)/initramfs-open.cpio.gz --setup-recipe $(O)/setup-recipe \
+	    -o $(O)/amithlon-prebuilt.img $(PREBUILT_OPTIONS)
+	xz -T0 -6 -k -f $(O)/amithlon-prebuilt.img
+	cd $(O) && sha256sum amithlon-prebuilt.img.xz > amithlon-prebuilt.img.xz.sha256
+	@ls -l $(O)/amithlon-prebuilt.img.xz
 
 rig: $(O)/initramfs-wifirig.cpio.gz
 $(O)/initramfs-wifirig.cpio.gz: programs modules mkinitramfs.py payload.sha256

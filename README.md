@@ -44,6 +44,10 @@ holds everything that may be given away, and its `mkstick.py`, which
 makes a stick image from it and your CD image on any Linux computer. It
 also says what to send back.
 
+A prebuilt stick that holds nothing of Amithlon or AmigaOS, to which you
+add only your CD image and the 1.31 update, is described in
+[docs/PREBUILT.md](docs/PREBUILT.md).
+
 ## Installing it on a hard disk
 
 [readme-inst.md](readme-inst.md) goes through it step by step: one CD or USB

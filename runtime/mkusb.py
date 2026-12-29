@@ -1061,9 +1061,15 @@ def install_files(a, scratch):
     head(volume, 'system.fat')
     with open(volume, 'wb') as f:
         f.truncate(EXCHANGE_MIB * MIB)
-    mkdisk.fat_volume(volume, 0, EXCHANGE_MIB * MIB, EXCHANGE_NAME, template, a.fat95)
+    mkdisk.fat_volume(volume, 0, EXCHANGE_MIB * MIB, EXCHANGE_NAME, template, None if a.prebuilt else a.fat95)
     head(volume, 'exchange.fat')
-    for system, options in (('ffs', ['--filesystem']), ('pfs3', ['--fs', 'pfs3'])):
+    if a.prebuilt:
+        # The two partition tables come from the original boot disk: on a
+        # prebuilt stick /originals makes them on the PC (prebuilt_list).
+        # pfs3aio is not Amithlon's, and goes with it for that.
+        if os.path.exists(mkdisk.PFS3_PROGRAM):
+            made.append((mkdisk.PFS3_PROGRAM, 'pfs3aio'))
+    for system, options in () if a.prebuilt else (('ffs', ['--filesystem']), ('pfs3', ['--fs', 'pfs3'])):
         if system == 'pfs3' and not os.path.exists(mkdisk.PFS3_PROGRAM):
             print('no extra/pfs3aio (getpfs3.py fetches it): the installer will not offer PFS3')
             continue
@@ -1100,7 +1106,13 @@ def payload_missing(a):
 def complete_initrd(a, scratch):
     """The initramfs to start: as it is, or with the payload of
     --payload behind it as a second archive (mkinitramfs.payload_archive),
-    for an initramfs that was given away without it (mkkit.py)."""
+    for an initramfs that was given away without it (mkkit.py). A
+    prebuilt stick (--prebuilt) gets none: /originals makes it on the PC."""
+    if a.prebuilt:
+        if not payload_missing(a):
+            sys.exit('--prebuilt: %s has the original files in it; give one made with mkinitramfs.py '
+                     '--no-payload (make prebuilt)' % a.initrd)
+        return a.initrd
     if not payload_missing(a):
         return a.initrd
     import mkinitramfs
@@ -1183,9 +1195,14 @@ def medium_files(a, scratch):
     """Everything the first partition of a stick holds, and the CD below
     PCBOOT (mkiso.py): (source, name) pairs. What has to be made is made in
     the directory `scratch`."""
-    a.disk = a.disk or os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
-    a.fat95 = a.fat95 or os.path.join(a.payload, 'uaefiles', 'fat95')
-    for path in (a.kernel, a.initrd, a.disk):
+    if a.prebuilt:
+        if a.disk or a.image or a.iso or a.fat95 or a.install_medium:
+            sys.exit('--prebuilt has nothing of the original: no --disk, --image, --iso or --fat95, and no '
+                     'mkiso.py')
+    else:
+        a.disk = a.disk or os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
+        a.fat95 = a.fat95 or os.path.join(a.payload, 'uaefiles', 'fat95')
+    for path in (a.kernel, a.initrd) + (() if a.prebuilt else (a.disk,)):
         if not os.path.exists(path):
             sys.exit('%s is missing%s' % (path, ': run extract_payload.py' if path.startswith(a.payload) else ''))
     systemd = a.boot_loader == 'systemd'
@@ -1193,12 +1210,20 @@ def medium_files(a, scratch):
 
     initrd = complete_initrd(a, scratch)
     work = a.image
-    if not work and a.work_size:
+    if not work and a.work_size and a.prebuilt:
+        # Its partition table, of the original boot disk's blocks, is
+        # written by /originals: here the disk is all zeros, of the size
+        # mkdisk.py makes.
+        work = os.path.join(scratch, 'work.hdf')
+        with open(work, 'wb') as f:
+            f.truncate(a.work_size * MIB // 512 // (mkdisk.HEADS * mkdisk.SECTORS) *
+                       mkdisk.HEADS * mkdisk.SECTORS * 512)
+    elif not work and a.work_size:
         work = os.path.join(scratch, 'work.hdf')
         run([sys.executable, os.path.join(HERE, 'mkdisk.py'), work, '--size', str(a.work_size),
              '--name', 'DH1'])
 
-    files = [(a.disk, 'amithlon/boot.hdf')]
+    files = [] if a.prebuilt else [(a.disk, 'amithlon/boot.hdf')]
     if systemd:
         files.insert(0, (loader, 'EFI/BOOT/BOOTX64.EFI'))
     if work:
@@ -1255,6 +1280,104 @@ def medium_files(a, scratch):
         files.append((path, name))
     blobs, a.firmware_missing = firmware(a, scratch)
     files += blobs
+    if a.prebuilt:
+        files += prebuilt_list(a, scratch, work, installs=not systemd)
+    return files
+
+
+PREBUILT_LIST = 'amithlon/originals.list'
+# Free space on a prebuilt stick's first partition: the CD image (241 MiB),
+# the update (2 MiB), the original files and the boot disk /originals
+# makes from them (20 MiB), the setup (3 MiB), logs.
+CD_ROOM_MIB = 400
+
+
+def prebuilt_list(a, scratch, work, installs):
+    """What a prebuilt stick (--prebuilt) has for /originals
+    (userspace/originals.c), which makes the rest on the PC from the user's
+    CD and update: (source, name) pairs.
+
+        amithlon/setup/            the setup's parts (mksetupcd.py --recipe):
+                                   this project's files, and setup.list
+        amithlon/originals.list    what /originals makes on the stick, one
+                                   job a line, fields separated by tabs:
+
+      boot NAME                    the original boot disk, as NAME
+      rdb NAME MIB DEVICE FS PRIORITY SHA256
+                                   an Amiga partition table in the first
+                                   blocks of the disk image NAME, as mkdisk.py
+                                   makes it (FS none, ffs or pfs3, PRIORITY a
+                                   number or none); SHA256 is that of its
+                                   first 64 KiB
+      rdbhead NAME MIB DEVICE FS PRIORITY SHA256
+                                   the same as a file of its own, up to its
+                                   last block that is not zeros, in 4 KiB
+                                   (install_files: ffs.rdb, pfs3.rdb)
+      bridge WHERE SECTORS SHA256  the blocks that make a FAT volume PC0:
+                                   (mkdisk.fat_bridge), in the volume of
+                                   the file WHERE or of the partition
+                                   "partition:NAME" of the stick's disk
+      exchange NAME,...            the partitions, by name, where the setup
+                                   goes, as PC0:AmithlonSetup
+
+    Each SHA256 is "-" where the stick was made without the original files
+    at hand, and /originals then cannot check what it made.
+    """
+    import hashlib
+    recipe = a.setup_recipe
+    if not os.path.isfile(os.path.join(recipe, 'setup.list')):
+        sys.exit('--prebuilt: no setup recipe in %s; make it with mksetupcd.py --recipe %s' % (recipe, recipe))
+    files = []
+    for directory, _, names in sorted(os.walk(recipe)):
+        for name in sorted(names):
+            path = os.path.join(directory, name)
+            files.append((path, 'amithlon/setup/' + os.path.relpath(path, recipe).replace(os.sep, '/')))
+
+    template = os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
+    fat95 = os.path.join(a.payload, 'uaefiles', 'fat95')
+    known = os.path.isfile(template) and os.path.isfile(fat95)
+
+    def table(size, name, options, head):
+        if not known:
+            return '-'
+        path = os.path.join(scratch, 'reference.hdf')
+        if os.path.exists(path):
+            os.unlink(path)
+        run([sys.executable, os.path.join(HERE, 'mkdisk.py'), path, '--size', str(size), '--name', name,
+             '--template', template] + options)
+        with open(path, 'rb') as f:
+            data = f.read(16 * MIB)
+        os.unlink(path)
+        if head:
+            data = data.rstrip(b'\0')
+            data += bytes(-len(data) % 4096)
+        else:
+            data = data[:64 * 1024]
+        return hashlib.sha256(data).hexdigest()
+
+    lines = ['# What /originals makes on this stick from the original files (mkusb.py prebuilt_list).',
+             'boot\tamithlon/boot.hdf']
+    if work:
+        lines.append('rdb\tamithlon/work.hdf\t%d\tDH1\tnone\tnone\t%s' % (a.work_size, table(a.work_size, 'DH1', [], False)))
+    if installs:
+        priority = ['--boot-priority', str(INSTALLED_PRIORITY)]
+        lines.append('rdbhead\tamithlon/install/ffs.rdb\t64\tDH0\tffs\t%d\t%s' % (
+            INSTALLED_PRIORITY, table(64, 'DH0', priority + ['--filesystem'], True)))
+        if os.path.exists(mkdisk.PFS3_PROGRAM):
+            lines.append('rdbhead\tamithlon/install/pfs3.rdb\t64\tDH0\tpfs3\t%d\t%s' % (
+                INSTALLED_PRIORITY, table(64, 'DH0', priority + ['--fs', 'pfs3'], True)))
+        sectors = EXCHANGE_MIB * MIB // 512
+        lines.append('bridge\tamithlon/install/exchange.fat\t%d\t%s' % (
+            sectors, mkdisk.bridge_digest(template, fat95, sectors) if known else '-'))
+    if a.exchange_size:
+        sectors = a.exchange_size * MIB // 512
+        lines.append('bridge\tpartition:%s\t%d\t%s' % (
+            EXCHANGE_NAME, sectors, mkdisk.bridge_digest(template, fat95, sectors) if known else '-'))
+    lines.append('exchange\t%s,AMIEXCHHD' % EXCHANGE_NAME)
+    path = os.path.join(scratch, 'originals.list')
+    with open(path, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    files.append((path, PREBUILT_LIST))
     return files
 
 
@@ -1298,7 +1421,7 @@ def build(a):
         bios_boot_code(image, os.path.join(scratch, 'grub'))
     if exchange:
         mkdisk.fat_volume(image, PARTITION_START + size, exchange, EXCHANGE_NAME,
-                          os.path.join(a.payload, 'uaefiles', 'diskfile_haage'), a.fat95)
+                          os.path.join(a.payload, 'uaefiles', 'diskfile_haage'), None if a.prebuilt else a.fat95)
         for name in sorted(os.listdir(a.exchange_files)) if a.exchange_files else []:
             run(['mcopy', '-s', '-i', '%s@@%d' % (image, PARTITION_START + size),
                  os.path.join(a.exchange_files, name), '::'], env=dict(os.environ, MTOOLS_SKIP_CHECK='1'))
@@ -1489,6 +1612,12 @@ def parser():
     p.add_argument('--amiga-fs', choices=['ffs', 'pfs3'], default='ffs',
                    help='--harddisk: the file system of prepared partitions (default %(default)s)')
     p.set_defaults(install_medium=False)        # mkiso.py
+    p.add_argument('--prebuilt', action='store_true',
+                   help='a stick with nothing of Amithlon or AmigaOS on it, to be given away: whoever has the CD '
+                        'copies its image and the 1.31 update onto it, and the PC makes the rest at its first '
+                        'start (/originals, prebuilt_list). Needs an initramfs without the payload')
+    p.add_argument('--setup-recipe', default=os.path.join(HERE, 'build', 'setup-recipe'), metavar='DIRECTORY',
+                   help='--prebuilt: the setup\'s parts, from mksetupcd.py --recipe (default %(default)s)')
     p.add_argument('--grub-dir', help='the directory with GRUB\'s i386-pc and x86_64-efi (mkgrub.py)')
     p.add_argument('--loader', help='the boot manager to install as EFI/BOOT/BOOTX64.EFI '
                                     '(default: the host\'s systemd-boot, 257 or later)')
@@ -1521,6 +1650,11 @@ def main():
     for value in a.amiga_disk_overwrite:
         if value not in values:
             sys.exit('--amiga-disk-overwrite %s names no --amiga-disk' % value)
+    if a.prebuilt and a.harddisk:
+        sys.exit('--prebuilt is for a stick, not --harddisk')
+    if a.prebuilt and a.free < CD_ROOM_MIB:
+        # The user copies the CD image onto it, and /originals the rest.
+        a.free = CD_ROOM_MIB
     if a.harddisk:
         harddisk(a)
         print('%s: %d MiB, a hard disk that starts Amithlon on a PC with a BIOS or UEFI. Nothing was written to '
