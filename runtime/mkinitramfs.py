@@ -44,7 +44,7 @@ DIR, FILE, CHR = 0o040000, 0o100000, 0o020000
 # Our programs. The first seven run in this order, each one setting something
 # up and starting the next; /session then starts the last three.
 PROGRAMS = ['init', 'pciinit', 'soundinit', 'netinit', 'cdinit', 'coreinit', 'session',
-            'cdbridge', 'supervisor', 'hotkeys', 'installer']
+            'cdbridge', 'supervisor', 'hotkeys', 'installer', 'originals']
 MODULES = ['amithlon_compat', 'amithlon_input_irq', 'amithlon_ps2', 'amithlon_sg_front', 'amithlon_pci',
            'amithlon_fb']
 
@@ -579,6 +579,9 @@ def main():
     entries = [(name, DIR | mode, b'', (0, 0)) for name, mode in DIRECTORIES]
     entries += [(name, CHR | 0o600, b'', (major, minor)) for name, major, minor in DEVICES]
     entries += [('version', FILE | 0o444, version().encode(), (0, 0))]
+    # The digests of the original files, which /originals checks what it
+    # takes out of the user's CD against (a prebuilt stick, mkusb.py --prebuilt).
+    entries += [('payload.sha256', FILE | 0o444, read(os.path.join(HERE, 'payload.sha256')), (0, 0))]
     entries += [(name, FILE | 0o755, read(os.path.join(a.build, name)), (0, 0)) for name in PROGRAMS]
     entries += [(name + '.ko', FILE | 0o444, read(os.path.join(a.build, name + '.ko')), (0, 0))
                 for name in MODULES]

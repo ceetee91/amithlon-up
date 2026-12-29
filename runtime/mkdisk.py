@@ -206,16 +206,40 @@ def fat32_cluster(sectors):
     return cluster
 
 
+# The size of the FAT95 of the original CD (payload.sha256). A volume made
+# without it (fat_volume, fat95=None) reserves the sectors this one takes,
+# and /originals stores it there later, on the PC (userspace/originals.c).
+FAT95_SIZE = 23400
+
+
+def bridge_reserved(fat95_size):
+    """The reserved sectors of a FAT volume with fat_bridge()'s blocks in them."""
+    return (BRIDGE_FSHD + 1 + (fat95_size + 491) // 492 + 31) // 32 * 32
+
+
+def bridge_digest(template, fat95, sectors):
+    """The SHA-256 of fat_bridge()'s blocks, in the order of their numbers,
+    as /originals computes it to check its own."""
+    import hashlib
+    blocks = fat_bridge(template, fat95, sectors)
+    return hashlib.sha256(b''.join(blocks[n] for n in sorted(blocks))).hexdigest()
+
+
 def fat_volume(image, offset, size, label, template, fat95):
     """Formats `size` bytes at `offset` of the image file as a FAT32 volume
-    with the blocks of fat_bridge() in it. Needs mkfs.vfat (dosfstools)."""
+    with the blocks of fat_bridge() in it. Needs mkfs.vfat (dosfstools).
+    With fat95 None the volume reserves the room for them but has none:
+    a prebuilt stick has nothing of the original, and /originals puts them
+    in on the PC."""
     sectors = size // BLOCK
     if sectors < 66 * 1024 * 2:
         sys.exit('a FAT32 volume needs at least 66 MiB')
     safety.image(image)
-    with open(fat95, 'rb') as f:
-        reserved = BRIDGE_FSHD + 1 + (len(f.read()) + 491) // 492
-    reserved = (reserved + 31) // 32 * 32
+    if fat95 is None:
+        reserved = bridge_reserved(FAT95_SIZE)
+    else:
+        with open(fat95, 'rb') as f:
+            reserved = bridge_reserved(len(f.read()))
     command = ['mkfs.vfat', '-F', '32', '-s', str(fat32_cluster(sectors - reserved)), '-R', str(reserved),
                '-n', label, '-S', '512']
     if offset:
@@ -223,6 +247,8 @@ def fat_volume(image, offset, size, label, template, fat95):
     result = subprocess.run(command + [image, str(sectors // 2)], capture_output=True, text=True)
     if result.returncode:
         sys.exit('mkfs.vfat failed:\n%s%s' % (result.stdout, result.stderr))
+    if fat95 is None:
+        return
     blocks = fat_bridge(template, fat95, sectors)
     if max(blocks) >= reserved:
         sys.exit('the blocks for the Amiga do not fit in the reserved sectors')

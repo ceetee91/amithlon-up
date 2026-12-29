@@ -1,0 +1,82 @@
+# The prebuilt stick
+
+A stick image that can be given away as it is: nothing of Amithlon or
+AmigaOS is on it. Whoever has the AmigaOS XL CD copies two files onto it,
+and the PC makes everything else from them the first time the stick starts.
+
+## For the user
+
+1. Write `amithlon-prebuilt.img` to a USB stick (docs/REAL_HARDWARE.md says
+   how). Its first partition, `AMITHLON`, is a FAT volume that every
+   computer can write to.
+2. Copy onto that partition, at its top level or in `amithlon/`:
+   - the CD image, under any name ending in `.iso` (`AmigaOS XL.iso`);
+   - the Amithlon 1.31 update, `AmithlonUpdate131.lha`.
+
+   Instead of the image, the CD itself can be in a drive of the PC at the
+   first start. It is then copied to the stick (250 MB).
+3. Start the PC from the stick. The first start takes about a minute
+   longer: it says what it makes, line by line. After that the stick is
+   like one made by `mkusb.py`. The CD is CD0:, the Amiga's boot disk is
+   `amithlon/boot.hdf`, and PC0: holds the drawer `AmithlonSetup`. On an
+   installed AmigaOS 3.9, `execute PC0:AmithlonSetup/install` installs the
+   Amithlon drivers and patches, and our Warp3D, MiniGL, powerpc.library
+   and ppc.library.
+
+Without the CD the stick says what it is missing and switches the PC off
+after a minute. Without the update everything but `AmithlonSetup` is made,
+and it is made at the next start that finds the update.
+
+## What the PC makes, and how it knows it is right
+
+`/originals` (runtime/userspace/originals.c) runs at every start, before
+the emulator, and makes only what is not there yet:
+
+| made | from | checked against |
+|---|---|---|
+| `amithlon/payload/` (the emulator and its files) | `isolinux/bigird.gz` on the CD: gzip, then ext2 | `payload.sha256`, in the initramfs. The 52 known damaged bytes of `diskfile_haage` are set right first (extract_payload.py) |
+| `amithlon/cd.iso` | the `.iso` renamed, or the drive copied | it has `isolinux/bigird.gz` |
+| `amithlon/update.lha` | the update renamed | it has `AmithlonUpdate/InstallData.lha` |
+| `amithlon/boot.hdf` | the payload's `diskfile_haage` | the payload digest |
+| the tables of `work.hdf`, `install/ffs.rdb`, `install/pfs3.rdb` | mkdisk.py's tables, ported to C | SHA-256s that mkusb.py wrote into `amithlon/originals.list` when it made the stick |
+| the FAT95 blocks of PC0: (the stick's 2nd partition, `install/exchange.fat`) | mkdisk.fat_bridge, ported | as above; written only into reserved sectors that are still zeros |
+| PC0:`AmithlonSetup` | `amithlon/setup/files` (ours) and `setup.list`: each other file is a member of the update, of its `InstallData.lha`, of the CD or of its `OS3.9-Install.lha`, with its size, its SHA-256 and the edits (offset, length, new bytes, all of them ours) that mksetupcd.py makes | the size and SHA-256 of the result |
+
+If anything does not match, nothing is written and the line says so. The
+readers (gzip, ext2, ISO 9660 with Rock Ridge and Joliet, LHA -lh0- to
+-lh7-, SHA-256) are in runtime/userspace/originals/, with their tests in
+runtime/tests/originals/.
+
+An installed hard disk gets `payload/`, `setup/`, `originals.list` and
+`update.lha` with the rest of `amithlon/`. Its first start makes
+`AmithlonSetup` on its own exchange partition.
+
+## Building it
+
+In the build VM, with the payload extracted and the CD and the update at hand
+(the recipe needs them, to note what the PC is to take from them):
+
+```sh
+make GL=1 PPC=1 prebuilt SETUP_OPTIONS='--iso "/path/AmigaOS XL.iso" --update /path/AmithlonUpdate131.lha'
+```
+
+Use `PREBUILT_OPTIONS` to pass options to mkusb.py, for example
+`--grub-dir` and `--stub`. The result is `build/amithlon-prebuilt.img`.
+Before giving it away:
+
+```sh
+tests/originals/prebuilt.sh build/amithlon-prebuilt.img "/path/AmigaOS XL.iso" /path/AmithlonUpdate131.lha
+python3 regress.py --machine hw --iso "/path/AmigaOS XL.iso" --update /path/AmithlonUpdate131.lha prebuilt
+```
+
+`prebuilt.sh` unpacks the stick's partitions and its initramfs. It looks
+with `leakscan` for any run of 4 KB or more from the CD, the update, the
+payload or the setup files made from them. Shorter runs do turn up, and are
+not ours to worry about: glibc's tables, which the original `linuxrc` has
+too (up to 1.7 KB); licence texts; and Amiga relocation tables of rising
+numbers. `regress.py prebuilt` copies the two files onto a copy of the
+stick with mtools. It starts it twice: the first start makes everything,
+the second makes nothing. Both reach the Workbench.
+
+Not on the stick: the demos and games we test with, and their libraries
+and datatypes.

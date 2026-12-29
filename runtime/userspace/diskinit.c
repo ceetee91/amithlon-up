@@ -1317,6 +1317,26 @@ static void log_start(void)
           "init: this log is amithlon/log.txt on the boot medium\n");
 }
 
+/* Runs /originals, if the medium is that of a prebuilt stick, and waits
+ * for it. */
+static void run_originals(void)
+{
+    char status[144];        /* struct stat */
+    long child;
+    int ended = 0;
+
+    if (sys(__NR_stat, "/medium/amithlon/originals.list", status) != 0)
+        return;
+    child = sys(__NR_fork);
+    if (child == 0) {
+        (void)execute("/originals");
+        print("init: could not start /originals\n");
+        (void)sys(__NR_exit, 1);
+    }
+    if (child > 0)
+        (void)sys(__NR_wait4, child, &ended, 0, 0);
+}
+
 int main(void)
 {
     char medium[64];
@@ -1362,6 +1382,11 @@ int main(void)
         if (read_text("/version", version, sizeof(version)) > 0)
             print("init: this system was %s\n", version);
     }
+    /* A prebuilt stick has nothing of Amithlon on it until /originals has
+     * made it from the user's CD (originals.c): the emulator's files, and
+     * the boot disk that bind_images() wants. */
+    if (mounted && !medium_read_only)
+        run_originals();
     /* The kernel stops unpacking the initramfs at the first damaged byte
      * ("Initramfs unpacking failed: no cpio magic") and starts this program
      * all the same, without what came after it. The emulator, of the
