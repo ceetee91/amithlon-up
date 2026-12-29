@@ -208,6 +208,39 @@ W5_GL_APIS.md.
     (EXCEPTION_DACCESS, _IACCESS, _PROGRAM), a normal end as
     EXCEPTION_FINISHTASK. Task hooks hear of create, delete and set. A
     crashed task cannot be resumed, so a hook's return value is ignored.
+- **Waking the 68k:** the daemon puts "Signal(task, mask)" in a ring in
+  the control area and sends the emulator signal 63. The emulator's
+  amithlon_x86cb task (priority 127, x86callback.resource) then runs the
+  hook chain: powerpc.elf's (which calls Signal() for each entry), the
+  sound driver's x86 half, and the emulator's own.
+- **A race in the emulator's signal handler, mended by powerpc.elf.**
+  When a signal comes in the middle of a native call (i386 code that 68k
+  code called, running on that 68k task's stack), the emulator's handler
+  x86_interrupt_fn runs the 68k's interrupts at once and resumes the call
+  afterwards. It writes the 68k frame that resumes the call (the function
+  and the a7 before the call) 0x78 bytes below its own esp, unblocks all
+  signals, and only then longjmps to the emulator's loop. A second signal
+  in between gets its kernel frame written over those two words. The
+  emulator then takes the resumption for a new native call whose return
+  address is garbage, and the 68k jumps to 0 when the call ends: the
+  dead-end alert (CHK at pc 0xc in task amithlon_x86cb) that ended about
+  one in three 30-minute runs of FreeSpace's PPC version. The daemon's
+  thousands of signal 63s a second make that window likely; in 2001 the
+  emulator's signals were few.
+  - powerpc.elf replaces that one call to sigprocmask (at 0xb8121190 in
+    the emulator of update 1.31, checked byte by byte first) with its
+    own: signals stay blocked (the handler's sa_mask blocks them all),
+    and powerpc.elf unblocks them on the emulator's own stack, at the next
+    68k exception, the interrupt that the handler ran the 68k for. When
+    there was none, the handler's own return unblocks them as before.
+  - Undone when powerpc.library closes, and left alone (with a line in
+    the log) if the bytes there are not the ones expected.
+  - Tested with `amithlon.ppc_sigstorm`: with a signal 63 every 300 or
+    500 µs, FreeSpace crashed this way within 5 minutes without the
+    change (2 runs of 2), and ran 25 minutes with it (2 of 2, through
+    more than 4000 resumed native calls each).
+  - powerpc.elf checks the x86cb task's frame on each call of its hook and
+    logs a wrong one ("x86cb frame wrong").
 - **Memory:** the daemon maps the Amiga's memory, video memory included,
   at the same addresses.
   - Reads of the custom chip registers (0xdff000) and CIAs (0xbfd000) see
@@ -338,8 +371,9 @@ The settings below are kernel command-line options:
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
 | `amithlon.sound_trace` | off | Log the sound driver's opens, mmaps, closes and ioctls on /dev/dsp0 and /dev/mixer0 with their results; after a failed open, the processes that may hold the card |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
+| `amithlon.ppc_sigstorm=USEC` | off | For testing: the daemon sends the emulator a signal 63 every USEC microseconds besides the ones that carry ring entries, so that signals come in the middle of native calls far more often (the signal handler race above) |
 | `amithlon.ppc_swap=0` | on | Never swap video memory for the PPC (no PPC-card byte-swapping window) |
-| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it. (Without it too, once a PPC program has run: the first three 68k exceptions of each kind other than interrupts and privilege violations, with the task, the registers and the code at the pc; and at a reset, the 68k registers and stack then.) |
+| `amithlon.ppc_trace` | off | Log every Run68K and Warp3D call from the PPC, with arguments and results; every 30 s the 68k tasks, the emulator's threads and its timer (deadline, events delivered and dropped). With `amithlon.ppc_nojit` as well, the code that stores into the first W3D_DrawTriFan's vertices is logged with the instructions around it. (Without it too, once a PPC program has run: the first three 68k exceptions of each kind other than interrupts and privilege violations, with the task, the registers and the code at the pc, and for a jump to nowhere (pc below 0x400) the emulator's mixed-mode state and the stack; and at a reset, the 68k registers and stack then.) |
 
 - The PPC daemon starts when `/amithlon-ppc` is in the initramfs (PPC=1).
   The 3D renderer starts when `/gl` is in it (GL=1).
@@ -442,7 +476,7 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
 | demotron++ (Creative Minds) | WarpOS, software rendering into its locked screen; dbplayer on AHI | plays with `--pool 384` (`demo_buggy_ahi_req.exe`, the AHI version; presskey clicks its requester). It keeps its screen's bitmap locked for the whole demo, and with Picasso96's locks the GUI stood still: the Workbench, brought to the front for the requester, never went back, and the demo played unseen behind it (see the bitmap locks above) |
 | Demoskope (Creative Minds) | PowerUp | plays its 3D scenes and texts with `--pool 384`; with the default ~75 MB of fast memory its PPCAllocVecs run out and it crashes |
-| FreeSpace demo, PPC version (Volition / Hyperion; Aminet game/demo/FreeSpaceDemo) | WarpOS + Warp3DPPC, fsoundPPC on AHI | pilot screen, main hall, briefing and the first training mission (targeting, radar, gauges, the instructor's messages) in correct colours, at 3-4 frames a second; needs `--pool 384`, and presskey `hold 25` (it looks at the input once a frame). Before the swapping-window fixes above its 2D screens were swapped twice. Its ships are low-detail and dimly lit at a distance (the Instructor at 200 m: a grey wedge with an 8x8 texture); the Z probe of `amithlon.trace3d` showed them drawn. presskey's kp4 turns the ship. Two of six long runs ended in a dead-end alert, see Still open |
+| FreeSpace demo, PPC version (Volition / Hyperion; Aminet game/demo/FreeSpaceDemo) | WarpOS + Warp3DPPC, fsoundPPC on AHI | pilot screen, main hall, briefing and the first training mission (targeting, radar, gauges, the instructor's messages) in correct colours, at 3-4 frames a second; needs `--pool 384`, and presskey `hold 25` (it looks at the input once a frame). Before the swapping-window fixes above its 2D screens were swapped twice. Its ships are low-detail and dimly lit at a distance (the Instructor at 200 m: a grey wedge with an 8x8 texture); the Z probe of `amithlon.trace3d` showed them drawn. presskey's kp4 turns the ship. Two of six long runs ended in a dead-end alert (CHK at pc 0xc in amithlon_x86cb) before the emulator's signal handler was mended (above) |
 
 68k Warp3D demos and diskmags from Aminet and ADA:
 
@@ -462,15 +496,6 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
   allocates in that moment, the pointer is garbage. About one run in
   thirteen died so after the sound driver fix. The same race exists on
   real hardware.
-- FreeSpace's PPC version: two of six runs of 30 minutes ended in a
-  dead-end alert 10-13 minutes into the first training mission. The
-  68k exception log (now always on) caught one: CHK (exception 6) at pc
-  0xc in task amithlon_x86cb, a jump to address 0 with a1 holding that
-  task (`move.b d0,-(a1)` at address 4 had taken one off it). Both users
-  of the emulator's x86 callback, powerpc.library's ring and the sound
-  driver's x86 half, call only Signal() through call68k, with Exec's
-  address. The hook was not found running inside itself (a check over
-  two runs, which did not crash). Not attributed yet.
 - The Amiga's clock runs about three times slow while the 68k FreeSpace
   keeps the emulator's 68k busy: presskey's waits of 60 s came 60 s
   apart by DateStamp, but only nine of them in 23 minutes. The kernel

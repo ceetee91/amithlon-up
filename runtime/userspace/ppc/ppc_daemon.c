@@ -655,6 +655,22 @@ static void *ring_watch(void *unused)
     return 0;
 }
 
+/* amithlon.ppc_sigstorm=USEC, for testing: signal 63 every USEC
+ * microseconds besides the ones that carry ring entries, so that the
+ * emulator's signal handler interrupts its native calls far more often. */
+static long sigstorm_usec;
+
+static void *sigstorm(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        usleep((useconds_t)sigstorm_usec);
+        if (emulator && __atomic_load_n(&control_address, __ATOMIC_ACQUIRE))
+            kick_emulator();
+    }
+    return 0;
+}
+
 static void enqueue(struct task *t, uint32_t type, uint32_t block)
 {
     if (t->queued + 2 > sizeof(t->queue) / sizeof(t->queue[0])) {
@@ -1694,6 +1710,8 @@ int main(int argc, char **argv)
         /* amithlon.ppc_nojit: interpreted only */
         use_jit = !strstr(line, "amithlon.ppc_nojit");
         swap_wanted = !strstr(line, "amithlon.ppc_swap=0");
+        if (strstr(line, "amithlon.ppc_sigstorm="))
+            sigstorm_usec = strtol(strstr(line, "amithlon.ppc_sigstorm=") + 22, 0, 10);
     }
 #endif
     setvbuf(stderr, 0, _IOLBF, 0);
@@ -1702,6 +1720,10 @@ int main(int argc, char **argv)
 
         if (pthread_create(&watch, 0, ring_watch, 0) == 0)
             pthread_detach(watch);
+        if (sigstorm_usec > 0 && pthread_create(&watch, 0, sigstorm, 0) == 0) {
+            say("amithlon.ppc_sigstorm: signal 63 every %ld us\n", sigstorm_usec);
+            pthread_detach(watch);
+        }
     }
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = segv;

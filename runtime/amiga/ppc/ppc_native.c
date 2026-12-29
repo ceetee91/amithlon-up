@@ -67,11 +67,58 @@ static int hooked;
 
 #define LVO_SIGNAL (-324)
 
+/* The emulator's mixed-mode state (linuxrc.symbols): the context of the
+ * native call in progress (0 while its call68k runs), the a7 that
+ * finished_x86 takes instead of the context's, the depth of its signal
+ * handler, and its spcflags. */
+#define EMU_M68KVALID (*(volatile uint32_t *)0xb819d824UL)
+#define EMU_ADJUST_A7 (*(volatile uint32_t *)0xb819d828UL)
+#define EMU_SIGDEPTH (*(volatile uint32_t *)0xb819df74UL)
+#define EMU_SPCFLAGS (*(volatile uint32_t *)0xb8242148UL)
+
+static uint32_t peek(uint32_t address)
+{
+    return address >= 0x1000 && address < 0xb8000000u ? be32(*(volatile uint32_t *)address) : 0xdeadbeefu;
+}
+
+/* The x86cb task calls the hook from the same place each time, so its
+ * native call's context (the 68k a7 the hook sees), the a7 before it and
+ * the return address there are always the same. A wrong one is what the
+ * signal handler's race (patch_takeover) left: the 68k would return to
+ * garbage once the hook is done. Checked, and told, as a tripwire. */
+static uint32_t cb_context, cb_old_a7, cb_return;
+static unsigned int cb_reports;
+
+static void check_frame(const char *where)
+{
+    volatile const uint32_t *r = EMULATOR_REGS;
+    uint32_t a7 = r[15], old_a7 = peek(a7 + 4), ret = peek(old_a7);
+    int i;
+
+    if (!cb_context) {
+        cb_context = a7, cb_old_a7 = old_a7, cb_return = ret;
+        printf("ppc: x86cb native call: context %08x, a7 %08x, returns to %08x\n", a7, old_a7, ret);
+        return;
+    }
+    if (a7 == cb_context && old_a7 == cb_old_a7 && ret == cb_return)
+        return;
+    if (++cb_reports > 8)
+        return;
+    printf("ppc: x86cb frame wrong %s the hook: a7 %08x [a7+4] %08x [that] %08x; m68kvalid %08x adjust_A7 %08x sigdepth %u spcflags %08x\n",
+           where, a7, old_a7, ret, EMU_M68KVALID, EMU_ADJUST_A7, EMU_SIGDEPTH, EMU_SPCFLAGS);
+    for (i = 0; i < 0xa4; i += 16)
+        printf("ppc:  context+%02x: %08x %08x %08x %08x\n", i, peek(cb_context + i), peek(cb_context + i + 4),
+               peek(cb_context + i + 8), peek(cb_context + i + 12));
+    for (i = -0x20; i < 0x20; i += 16)
+        printf("ppc:  a7%+d: %08x %08x %08x %08x\n", i, peek(a7 + i), peek(a7 + i + 4), peek(a7 + i + 8), peek(a7 + i + 12));
+}
+
 /* Runs between two 68k instructions, on the emulator's thread. */
 static void drain(void)
 {
     volatile struct amithlon_ppc_control *c = control;
 
+    check_frame("on entry to");
     if (c) {
         uint32_t sysbase = be32(c->sysbase);
         uint32_t tail = c->ring_tail;
@@ -86,8 +133,10 @@ static void drain(void)
                 call68k(sysbase + (uint32_t)LVO_SIGNAL, mask, 0, 0, task, sysbase);
         }
     }
+    check_frame("after ours, in");
     if (old_x86cb)
         old_x86cb();
+    check_frame("on leaving");
 }
 
 static void send(uint32_t type, uint32_t a, uint32_t b)
@@ -98,10 +147,109 @@ static void send(uint32_t type, uint32_t a, uint32_t b)
         write_log("ppc: the message to amithlon-ppc was not written\n");
 }
 
+/* The emulator's signal handler, x86_interrupt_fn, runs the 68k's
+ * interrupts at once when a signal comes in the middle of a native call.
+ * It writes the 68k frame that resumes the native call (the function and
+ * the a7 before it) 0x78 bytes below its own esp, unblocks every signal,
+ * and only then longjmps to the emulator's loop on its own stack. Another
+ * signal in between gets its kernel frame written over those two words:
+ * the emulator then takes the resumption for a new native call, whose
+ * return address is that frame's garbage, and the 68k runs off to 0 when
+ * the call ends (in FreeSpace's PPC version, the CHK at pc 0xc in
+ * amithlon_x86cb, once in a few runs; with amithlon.ppc_sigstorm=500 in
+ * minutes). The signals of amithlon-ppc are what makes that window likely.
+ *
+ * So its sigprocmask() call there becomes ours, which leaves them blocked
+ * (the handler's sa_mask blocks all of them), and they are unblocked again
+ * on the emulator's own stack: by the next 68k exception, which is the
+ * interrupt that the handler longjmped out for, or by the handler's own
+ * return when it had none to run. */
+#define SYS_MPROTECT 125
+#define SYS_RT_SIGPROCMASK 175
+#define TAKEOVER_CALL 0xb8121190UL
+static const unsigned char takeover_call_original[5] = {0xe8, 0x0b, 0x89, 0x01, 0x00};
+static volatile int takeover_masked;
+static int takeover_patched;
+
+static long sys4(long number, long a, long b, long c, long d)
+{
+    long result;
+
+    __asm__ volatile("int $0x80" : "=a"(result) : "a"(number), "b"(a), "c"(b), "d"(c), "S"(d) : "memory");
+    return result;
+}
+
+static int __attribute__((regparm(0))) takeover_sigprocmask(int how, const void *set, void *old)
+{
+    (void)how, (void)set, (void)old;
+    takeover_masked = 1;
+    return 0;
+}
+
+static void unmask_after_takeover(void)
+{
+    static const uint32_t none[2] = {0, 0};
+
+    static unsigned int count;
+
+    if (!takeover_masked)
+        return;
+    takeover_masked = 0;
+    sys4(SYS_RT_SIGPROCMASK, 2 /* SIG_SETMASK */, (long)none, 0, 8);
+    ++count;
+    if (!(count & (count - 1)))
+        printf("ppc: %u signals so far ran the 68k in the middle of a native call\n", count);
+}
+
+static int patch_code(uintptr_t address, const unsigned char *bytes, unsigned int size)
+{
+    uintptr_t page = address & ~(uintptr_t)4095;
+    unsigned int i;
+
+    if (sys3(SYS_MPROTECT, (long)page, 8192, 7) != 0)
+        return -1;
+    for (i = 0; i < size; ++i)
+        ((volatile unsigned char *)address)[i] = bytes[i];
+    sys3(SYS_MPROTECT, (long)page, 8192, 5);
+    return 0;
+}
+
+static void patch_takeover(int on)
+{
+    volatile const unsigned char *at = (volatile const unsigned char *)TAKEOVER_CALL;
+    unsigned char call[5];
+    int32_t rel = (int32_t)((uintptr_t)takeover_sigprocmask - (TAKEOVER_CALL + 5));
+    unsigned int i;
+
+    if (on == takeover_patched)
+        return;
+    if (!on) {
+        if (patch_code(TAKEOVER_CALL, takeover_call_original, 5) == 0)
+            takeover_patched = 0;
+        unmask_after_takeover();
+        return;
+    }
+    for (i = 0; i < 5; ++i)
+        if (at[i] != takeover_call_original[i]) {
+            printf("ppc: the emulator's signal handler is not the one of update 1.31: left as it is\n");
+            return;
+        }
+    call[0] = 0xe8;
+    for (i = 0; i < 4; ++i)
+        call[1 + i] = (unsigned char)((uint32_t)rel >> (8 * i));
+    if (patch_code(TAKEOVER_CALL, call, 5) == 0) {
+        takeover_patched = 1;
+        printf("ppc: the emulator's signal handler mended (signals stay blocked until its frame is safe)\n");
+    }
+    else
+        printf("ppc: the emulator's signal handler could not be mended (mprotect)\n");
+}
+
 static void unhook(void)
 {
     if (!hooked)
         return;
+    patch_takeover(0);
     /* Ours are the last ones unless a later driver put its own over them;
      * then ours stay, and do nothing without a control area. */
     if (amithlon_x86cb_HOOK == drain)
@@ -126,6 +274,7 @@ static void __attribute__((regparm(0))) log_exception(int nr, uint32_t oldpc)
     volatile const uint32_t *r = EMULATOR_REGS;
     volatile const struct amithlon_ppc_control *c = control;
 
+    unmask_after_takeover();
     if (c && (nr < 24 || nr > 31) && nr != 8 && nr >= 0 && nr < 256 &&
         exceptions_told[nr] < 3) {
         uint32_t pc_p = r[23], pc = r[22] + (r[23] - r[24]);
@@ -147,6 +296,21 @@ static void __attribute__((regparm(0))) log_exception(int nr, uint32_t oldpc)
                r[5], r[6], r[7]);
         printf("ppc: exception: a0-a7 %08x %08x %08x %08x %08x %08x %08x %08x\n", r[8], r[9], r[10], r[11], r[12],
                r[13], r[14], r[15]);
+        if (pc < 0x400) {
+            /* a jump to nowhere: the emulator's mixed-mode state and the stack */
+            uint32_t sp = r[15];
+            int i;
+
+            printf("ppc: exception: m68kvalid %08x adjust_A7 %08x sigdepth %u spcflags %08x; x86cb context %08x\n",
+                   EMU_M68KVALID, EMU_ADJUST_A7, EMU_SIGDEPTH, EMU_SPCFLAGS, cb_context);
+            for (i = -0x20; i < 0x40; i += 16)
+                printf("ppc:  a7%+d: %08x %08x %08x %08x\n", i, peek(sp + i), peek(sp + i + 4), peek(sp + i + 8),
+                       peek(sp + i + 12));
+            if (cb_context)
+                for (i = 0; i < 0xb0; i += 16)
+                    printf("ppc:  context+%02x: %08x %08x %08x %08x\n", i, peek(cb_context + i),
+                           peek(cb_context + i + 4), peek(cb_context + i + 8), peek(cb_context + i + 12));
+        }
         if (pc_p >= 0x00f00000U && pc_p < 0x70000000U) {
             volatile const unsigned char *code = (volatile const unsigned char *)(uintptr_t)(pc_p - 8);
 
@@ -235,6 +399,9 @@ uint32_t ppcn_open(uint32_t area, uint32_t b, uint32_t c)
         customreset_HOOK = reset;
         old_exception = Exception_HOOK;
         Exception_HOOK = log_exception;
+#ifndef PPC_NATIVE_NO_MEND /* for testing: the emulator's handler as it was */
+        patch_takeover(1);
+#endif
         hooked = 1;
     }
     send(AMITHLON_PPC_HELLO, area, (uint32_t)sys3(SYS_GETPID, 0, 0, 0));
