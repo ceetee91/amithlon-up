@@ -44,6 +44,12 @@ holds everything that may be given away, and its `mkstick.py`, which
 makes a stick image from it and your CD image on any Linux computer. It
 also says what to send back.
 
+## Installing it on a hard disk
+
+[readme-inst.md](readme-inst.md) goes through it step by step: one CD or USB
+stick sets up a PC with a BIOS or UEFI, which then starts AmigaOS by itself.
+So far this has run in QEMU only.
+
 ## Building it
 
 ```sh

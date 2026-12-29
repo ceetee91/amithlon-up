@@ -18,7 +18,7 @@
 #
 # WIFI_DRIVERS=mt7921,iwlwifi limits the wireless card drivers in the image
 # to those families (mkinitramfs.py --help lists them; default: all).
-# GPU_DRIVERS=amdgpu, =i915, =gma500_gfx, =nouveau or =virtio_gpu keeps only that
+# GPU_DRIVERS=amdgpu, =radeon, =i915, =gma500_gfx, =nouveau or =virtio_gpu keeps only that
 # graphics chip driver, =none leaves them all out (default: all five;
 # virtio_gpu is QEMU's card with a cursor plane, for testing).
 # FIRMWARE=DIR is where the regulatory database of wireless cards is taken
@@ -40,7 +40,7 @@
 KERNEL ?= own
 O      := build
 WIFI_DRIVERS ?= all
-GPU_DRIVERS  ?= amdgpu,i915,gma500_gfx,nouveau,virtio_gpu
+GPU_DRIVERS  ?= amdgpu,radeon,i915,gma500_gfx,nouveau,virtio_gpu
 FIRMWARE     ?= /usr/lib/firmware
 
 ifeq ($(KERNEL),own)
@@ -68,8 +68,9 @@ KARCH     ?= x86_64
 CC     := $(TARGET_CC) $(CFLAGS)
 
 # The boot chain, in the order the programs start each other, then the three
-# processes that /session starts. mkinitramfs.py has the same list.
-PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys
+# processes that /session starts, and the installer, which /init starts in
+# place of the rest (amithlon.install). mkinitramfs.py has the same list.
+PROGRAMS := init pciinit soundinit netinit cdinit coreinit session cdbridge supervisor hotkeys installer
 MODULES  := amithlon_compat amithlon_input_irq amithlon_ps2 amithlon_sg_front amithlon_pci amithlon_fb
 # In the test image of "make rig" only.
 RIG_PROGRAMS := wifirig
@@ -96,6 +97,7 @@ SOURCE_session    := userspace/session.c
 SOURCE_cdbridge   := userspace/cd_bridge.c
 SOURCE_supervisor := userspace/supervisor/main.c
 SOURCE_hotkeys    := userspace/hotkeys.c
+SOURCE_installer  := userspace/installer.c
 SOURCE_wifirig    := userspace/wifi_rig.c
 
 .SECONDEXPANSION:

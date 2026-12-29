@@ -30,6 +30,7 @@ import time
 import mkdisk
 import mkinitramfs
 import mkusb
+import safety
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -227,6 +228,18 @@ def parser(description):
                    help='kernel the modules in the initramfs were built for: a bzImage, or an '
                         'uncompressed vmlinux with the PVH entry point. Default: the one '
                         '"make initramfs" recorded in INITRD.kernel')
+    p.add_argument('--firmware', choices=['uefi', 'bios'], default='uefi',
+                   help='the firmware of --machine hw: uefi (default), or bios, a PC of before that')
+    p.add_argument('--boot-iso', metavar='cd|usb:FILE',
+                   help='--machine hw: start from this image of mkiso.py, as a disc in the CD-ROM drive '
+                        'or as a USB stick, in place of the stick of mkusb.py')
+    p.add_argument('--boot-from', choices=['medium', 'disk'], default='medium',
+                   help='--machine hw: disk leaves the stick out, and the first --target-disk is started')
+    p.add_argument('--serial-socket', metavar='PATH',
+                   help='the serial line is this Unix socket as well as OUT/serial.log, to answer on it')
+    p.add_argument('--target-disk', action='append', default=[], metavar='BUS:FILE',
+                   help='--machine hw: a hard disk made of this image file, on sata, nvme or usb; may be '
+                        'repeated')
     p.add_argument('--iso', default=os.path.join(ROOT, 'AmigaOS XL', 'AmigaOS XL.iso'),
                    help='ISO presented read-only as the Amiga CD0: drive')
     p.add_argument('--accel', choices=['kvm', 'tcg'],
@@ -469,7 +482,7 @@ def stick_copy_back(a):
     """After the run: what AmigaOS wrote to its disks is in the stick image.
     Bring it back to the files the disks came from, and the log with it."""
     image = os.path.join(a.out, 'stick.img')
-    if a.machine != 'hw' or a.stick or not os.path.exists(image):
+    if a.machine != 'hw' or a.stick or a.boot_iso or a.boot_from == 'disk' or not os.path.exists(image):
         return
     if a.exchange:
         mkusb.extract_tree(image, mkusb.exchange_offset(image), '', a.exchange)
@@ -557,8 +570,8 @@ def hw_argv(a):
             '-cpu', a.cpu_model, '-smp', str(a.cpus),
             '-m', a.memory or '4096', '-no-reboot', '-monitor', 'none',
             '-rtc', 'base=' + RTC_BASE[a.rtc],
-            '-serial', 'file:' + os.path.join(a.out, 'serial.log')]
-    argv += firmware(a)
+            ] + serial_argv(a)
+    argv += firmware(a) if a.firmware == 'uefi' else []
     # The firmware takes the resolution from the monitor data of the card
     # and Linux keeps what the firmware set (simpledrm). The card's 16 MB of
     # memory hold a picture of up to 2560x1440; a larger one needs more.
@@ -567,8 +580,7 @@ def hw_argv(a):
         card += ',vgamem_mb=64'
     argv += ['-vga', 'none', '-device', card]
     argv += ['-device', 'qemu-xhci,id=xhci',
-             '-drive', 'if=none,id=stick,format=raw,file=' + stick_image(a),
-             '-device', 'usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0']
+             ] + boot_medium_argv(a) + target_disk_argv(a)
     argv += ['-device', 'usb-kbd,bus=xhci.0', '-device', 'usb-mouse,bus=xhci.0'] if usb_input else THROTTLE
     argv += cd_argv(a, 'ide-cd,drive=cd,bus=ide.1', 'xhci.0')
     if a.net:
@@ -580,7 +592,62 @@ def hw_argv(a):
     return argv + sound_argv(a) + a.qemu
 
 
+def serial_argv(a):
+    log = os.path.join(a.out, 'serial.log')
+    if not a.serial_socket:
+        return ['-serial', 'file:' + log]
+    return ['-chardev', 'socket,id=line,path=%s,server=on,wait=off,logfile=%s' % (a.serial_socket, log),
+            '-serial', 'chardev:line']
+
+
+def boot_medium_argv(a):
+    """What the hw machine starts from: the stick; with --boot-iso the image
+    of mkiso.py as a disc or as a stick; with "none" its hard disk."""
+    if a.boot_from == 'disk':
+        return []
+    if a.boot_iso:
+        medium, _, path = a.boot_iso.partition(':')
+        if medium not in ('cd', 'usb') or not path:
+            sys.exit('--boot-iso: cd:FILE or usb:FILE, not %s' % a.boot_iso)
+        safety.image(path)
+        if medium == 'cd':
+            return ['-drive', 'if=none,id=bootcd,media=cdrom,readonly=on,format=raw,file=' + path,
+                    '-device', 'ide-cd,drive=bootcd,bus=ide.2,bootindex=0']
+        return ['-drive', 'if=none,id=stick,format=raw,readonly=on,file=' + path,
+                '-device', 'usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0']
+    return ['-drive', 'if=none,id=stick,format=raw,file=' + stick_image(a),
+            '-device', 'usb-storage,bus=xhci.0,drive=stick,removable=on,bootindex=0']
+
+
+def target_disk_argv(a):
+    """The hard disks of --target-disk, image files all of them."""
+    argv, sata = [], 3
+    for number, item in enumerate(a.target_disk):
+        bus, _, path = item.partition(':')
+        if bus not in ('sata', 'nvme', 'usb') or not path:
+            sys.exit('--target-disk: sata:FILE, nvme:FILE or usb:FILE, not %s' % item)
+        safety.image(path)
+        name = 'target%d' % number
+        # Written straight through, so that a machine that is killed loses
+        # what a real one would lose, and no more.
+        argv += ['-drive', 'if=none,id=%s,format=raw,cache=writethrough,discard=unmap,file=%s' % (name, path)]
+        device = {'sata': 'ide-hd,bus=ide.%d' % sata, 'nvme': 'nvme', 'usb': 'usb-storage,bus=xhci.0'}[bus]
+        sata += bus == 'sata'
+        argv += ['-device', '%s,drive=%s,serial=AMITARGET%d%s' % (
+            device, name, number, ',bootindex=1' if number == 0 else '')]
+    return argv
+
+
 def qemu_argv(a):
+    """QEMU's command line, with nothing in it that reaches a device of this
+    computer (safety.py)."""
+    for path in (a.iso, a.disk, a.image, a.ide, a.stick):
+        if path:
+            safety.image(path)
+    return safety.qemu(machine_argv(a))
+
+
+def machine_argv(a):
     os.makedirs(a.out, exist_ok=True)
     a.cpu_model = counter(a)
     if not a.input:

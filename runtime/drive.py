@@ -10,6 +10,8 @@ Steps are given on the command line and run in order, for example
                   for N seconds (default 3), for at most MAX seconds (default
                   600); for waiting on the Workbench to come up, or on
                   something of unknown length, like a copy with a progress bar
+    log:TEXT      wait until the serial log has this text, for at most 120
+                  seconds; it is an error if it does not come
     shot:NAME     save OUT/NAME.png
     stamp:NAME    append NAME and the host's time, in seconds, to
                   OUT/stamps.txt: for comparing the Amiga's clock with it
@@ -362,6 +364,15 @@ def perform(machine, user, step):
         quiet, _, limit = value.partition(',')
         if not machine.settle(float(quiet or 3), float(limit or 600)):
             sys.exit('the screen was still changing after %s seconds' % (limit or 600))
+    elif name == 'log':
+        deadline = time.time() + 120
+        while True:
+            with open(os.path.join(machine.out, 'serial.log'), 'rb') as log:
+                if value.encode() in log.read():
+                    break
+            if time.time() > deadline or machine.proc.poll() is not None:
+                sys.exit('the serial log does not have "%s"' % value)
+            time.sleep(0.5)
     elif name == 'shot':
         machine.screenshot(value)
     elif name == 'stamp':

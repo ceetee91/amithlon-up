@@ -303,7 +303,7 @@ def main():
         shutil.rmtree(tree, ignore_errors=True)
         os.makedirs(tree)
         shutil.copyfile(a.boingbag2, os.path.join(tree, 'BB2.lha'))
-        subprocess.check_call(['xorriso', '-as', 'mkisofs', '-quiet', '-R', '-V', 'Update',
+        subprocess.check_call([os.environ.get('XORRISO', 'xorriso'), '-as', 'mkisofs', '-quiet', '-R', '-V', 'Update',
                                '-o', update_cd, tree])
         run(a, 'boingbag', BOINGBAG_COPY, iso=update_cd, disk=new)
         shutil.rmtree(tree)

@@ -48,6 +48,8 @@
  */
 #include "sys.h"
 #include "local_clock.h"
+#include "amigadisk.h"
+#include "blocks.h"
 #include <linux/fcntl.h>
 #include <linux/mount.h>
 #include <linux/poll.h>
@@ -58,40 +60,6 @@
 #define BOOT_DISK "/newdisk/uaefiles/diskfile_haage"
 #define SECOND_DISK "/newdisk/uaefiles/testhard"
 #define SHARED "/shared"
-
-/* Reads a small file, without a trailing newline. Returns its length, or
- * -1 if it cannot be read.
- */
-static long read_text(const char *path, char *text, unsigned long size)
-{
-    long fd = sys(__NR_open, path, O_RDONLY), length;
-
-    if (fd < 0)
-        return -1;
-    length = sys(__NR_read, fd, text, size - 1);
-    (void)sys(__NR_close, fd);
-    if (length < 0)
-        return -1;
-    if (length && text[length - 1] == '\n')
-        --length;
-    text[length] = 0;
-    return length;
-}
-
-/* The device number mknod expects. */
-static unsigned long device_number(unsigned long major, unsigned long minor)
-{
-    return ((major & 0xfffUL) << 8) | (minor & 0xffUL) | ((minor & ~0xffUL) << 12);
-}
-
-static unsigned long parse_number(const char **text)
-{
-    unsigned long number = 0;
-
-    for (; **text >= '0' && **text <= '9'; ++*text)
-        number = number * 10 + (unsigned long)(**text - '0');
-    return number;
-}
 
 /* Converts "major:minor" to a device number, or 0. */
 static unsigned long parse_device_number(const char *text)
@@ -163,36 +131,19 @@ static int bind_virtio_disks(void)
 
 /* --- the boot medium ------------------------------------------------------------ */
 
-/* Copies the value of KEY= from the text of a uevent file. Returns 1 if the
- * key is there.
- */
-static int uevent_value(const char *text, const char *key, char *value, unsigned long size)
-{
-    for (const char *line = text; *line;) {
-        unsigned long matched = 0, used = 0;
-
-        while (key[matched] && line[matched] == key[matched]) ++matched;
-        if (!key[matched] && line[matched] == '=') {
-            for (line += matched + 1; *line && *line != '\n' && used + 1 < size; ++line)
-                value[used++] = *line;
-            value[used] = 0;
-            return 1;
-        }
-        while (*line && *line != '\n') ++line;
-        if (*line) ++line;
-    }
-    return 0;
-}
-
 static char medium_device[32];
 static unsigned long medium_number;
 
-/* Looks for a partition with this GPT name among the block devices the
- * kernel knows now. Returns its device number, or 0, and leaves the
- * kernel's name for it in medium_device.
+/* Looks for a partition with this GPT name, or with this identifier if it
+ * is "partuuid=...", among the block devices the kernel knows now. Returns
+ * its device number, or 0, and leaves the kernel's name for it in
+ * medium_device. The installer (installer.c) names the disk it made by the
+ * identifier: a stick in the same machine has the same names.
  */
 static unsigned long find_partition(const char *wanted)
 {
+    const char *by = "partuuid=", *key = "PARTNAME";
+    unsigned long prefix = 0;
     struct directory_entry {
         unsigned long inode;
         long offset;
@@ -204,6 +155,12 @@ static unsigned long find_partition(const char *wanted)
     long directory = sys(__NR_open, "/sys/class/block", O_RDONLY | O_DIRECTORY), size;
     unsigned long found = 0;
 
+    while (by[prefix] && wanted[prefix] == by[prefix])
+        ++prefix;
+    if (!by[prefix]) {
+        key = "PARTUUID";
+        wanted += prefix;
+    }
     if (directory < 0)
         return 0;
     while (!found && (size = sys(__NR_getdents64, directory, entries, sizeof(entries))) > 0) {
@@ -218,7 +175,8 @@ static unsigned long find_partition(const char *wanted)
                 continue;
             (void)format(path, sizeof(path), "/sys/class/block/%s/uevent", entry->name);
             if (read_text(path, text, sizeof(text)) <= 0 ||
-                !uevent_value(text, "PARTNAME", name, sizeof(name)) || !text_equal(name, wanted) ||
+                !uevent_value(text, key, name, sizeof(name)) ||
+                !(by[prefix] ? text_equal(name, wanted) : same_letters(name, wanted)) ||
                 !uevent_value(text, "MAJOR", major, sizeof(major)) ||
                 !uevent_value(text, "MINOR", minor, sizeof(minor)))
                 continue;
@@ -305,12 +263,106 @@ static void firmware_links(void)
           failed ? ", some could not be made" : "");
 }
 
+static int medium_read_only;
+
+#define DISC "/disc"
+#define DISC_TOP DISC "/PCBOOT"  /* where on it everything of ours is (mkgrub.py, CD_TOP) */
+
+/* The install medium (mkiso.py): a CD, or the same image on a USB stick or
+ * disk. It is found by a file on it, PCBOOT/amithlon/media-ID: of every CD-ROM
+ * drive, and of every whole disk that has the signature of a CD's file
+ * system, the first is mounted, for reading only, and looked at. Other
+ * disks are not mounted; of those, one block is read.
+ */
+static int mount_disc(const char *ident, unsigned long seconds)
+{
+    static const char *const drivers[] = {"/cd-cdrom.ko", "/cd-sr_mod.ko", "/cd-sg.ko"};
+    char file[96];
+
+    for (unsigned int i = 0; i < sizeof(drivers) / sizeof(drivers[0]); ++i)
+        (void)load_module(drivers[i], "");      /* /cdinit finds them loaded */
+    (void)format(file, sizeof(file), DISC_TOP "/amithlon/media-%s", ident);
+    (void)sys(__NR_mkdir, DISC, 0755);
+    for (unsigned long tenth = 0; tenth < seconds * 10; tenth += 5) {
+        struct directory_entry {
+            unsigned long inode;
+            long offset;
+            unsigned short length;
+            unsigned char type;
+            char name[];
+        };
+        char entries[4096];
+        long directory = sys(__NR_open, "/sys/class/block", O_RDONLY | O_DIRECTORY), size;
+
+        while (directory >= 0 && (size = sys(__NR_getdents64, directory, entries, sizeof(entries))) > 0) {
+            for (long position = 0; position < size;) {
+                const struct directory_entry *entry = (const void *)(entries + position);
+                char path[96], text[512], major[16], minor[16], mark[5];
+                const char *digits;
+                unsigned long a;
+                long fd;
+
+                position += entry->length;
+                if (entry->name[0] == '.' || (entry->name[0] == 'l' && entry->name[1] == 'o') ||
+                    (entry->name[0] == 'r' && entry->name[1] == 'a'))
+                    continue;           /* loop and ram devices */
+                (void)format(path, sizeof(path), "/sys/class/block/%s/uevent", entry->name);
+                if (read_text(path, text, sizeof(text)) <= 0 || uevent_value(text, "PARTN", major, sizeof(major)) ||
+                    !uevent_value(text, "MAJOR", major, sizeof(major)) ||
+                    !uevent_value(text, "MINOR", minor, sizeof(minor)))
+                    continue;
+                digits = major;
+                a = parse_number(&digits);
+                digits = minor;
+                medium_number = device_number(a, parse_number(&digits));
+                (void)sys(__NR_unlink, "/medium-device");
+                if (sys(__NR_mknod, "/medium-device", S_IFBLK | 0600, medium_number))
+                    continue;
+                /* O_NONBLOCK: a drive without a disc is opened too, and then not read. */
+                fd = sys(__NR_open, "/medium-device", O_RDONLY | O_NONBLOCK);
+                mark[0] = 0;
+                if (fd >= 0) {
+                    (void)sys(__NR_pread64, fd, mark, sizeof(mark), 32769);
+                    (void)sys(__NR_close, fd);
+                }
+                if (mark[0] != 'C' || mark[1] != 'D' || mark[2] != '0' || mark[3] != '0' || mark[4] != '1' ||
+                    sys(__NR_mount, "/medium-device", DISC, "iso9660",
+                        MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, ""))
+                    continue;
+                if (sys(__NR_access, file, 0) == 0 &&
+                    sys(__NR_mount, DISC_TOP, "/medium", 0, MS_BIND, 0) == 0) {
+                    (void)format(medium_device, sizeof(medium_device), "%s", entry->name);
+                    (void)sys(__NR_close, directory);
+                    medium_read_only = 1;
+                    /* On a stick the image is a disk; /cdinit makes a CD-ROM
+                     * drive of it, through this node, for CD0:. */
+                    if (entry->name[0] != 's' || entry->name[1] != 'r')
+                        (void)sys(__NR_mknod, "/medium-disc", S_IFBLK | 0400, medium_number);
+                    return 1;
+                }
+                (void)sys(__NR_umount2, DISC, 0);
+            }
+        }
+        if (directory >= 0)
+            (void)sys(__NR_close, directory);
+        if (tenth == 20)
+            print("init: waiting for the CD, or the stick with its image\n");
+        sleep_ms(500);
+    }
+    medium_number = 0;
+    print("init: the medium this system was started from (%s) was not found; nothing will be kept\n", ident);
+    return 0;
+}
+
 /* Waits for the medium and mounts it. Returns 1 if it is mounted.
  */
 static int mount_medium(const char *name)
 {
     unsigned long device = 0, seconds = boot_option_number("amithlon.medium_wait", 30);
     long result;
+
+    if (name[0] == 'i' && name[1] == 's' && name[2] == 'o' && name[3] == ':')
+        return mount_disc(name + 4, seconds);
 
     /* A USB stick is found a second or more after the kernel has started. */
     for (unsigned long tenth = 0; tenth < seconds * 10 && !device; ++tenth) {
@@ -344,7 +396,10 @@ static int mount_medium(const char *name)
 /* Puts the disk images of the medium where the emulator looks for disks. */
 static void bind_images(void)
 {
-    print("init: the boot medium is %s, mounted on /medium\n", medium_device);
+    print("init: the boot medium is %s, mounted on /medium%s\n", medium_device,
+          medium_read_only ? ", for reading only: what the Amiga writes to its boot disk is lost at the end" : "");
+    if (medium_read_only)
+        return;
     if (!use_image("/medium/amithlon/boot.hdf", BOOT_DISK, "the Amiga boot disk"))
         print("init: no amithlon/boot.hdf on the medium; the boot disk is the copy in memory\n");
     (void)use_image("/medium/amithlon/work.hdf", SECOND_DISK, "the second Amiga disk");
@@ -525,18 +580,6 @@ static void options_report(void)
  * by this program, ever, and no disk that is not named is opened.
  */
 #define GIVEN_MAX 8             /* /dev/hda to /dev/hdh */
-#define PROBE_BYTES (68 * 1024) /* reaches the signatures looked for in filesystem() */
-#define BLKROSET 0x125d
-#define BLKSSZGET 0x1268
-
-struct block {
-    char name[32];
-    char disk[32];              /* a partition: the disk it is on */
-    unsigned long device;       /* as mknod wants it */
-    unsigned long sectors;      /* of 512 bytes */
-    unsigned int partition;     /* its number; 0: a whole disk */
-    char label[40], uuid[40];   /* a partition: PARTNAME and PARTUUID */
-};
 
 struct wanted {
     char kind;                  /* 's'erial, 'w'wid, part'u'uid, part'l'abel */
@@ -545,27 +588,6 @@ struct wanted {
     int matches;
     struct block found;
 };
-
-static struct block blocks[96];
-static unsigned int block_count;
-static unsigned char probe[PROBE_BYTES];
-
-static unsigned int text_length(const char *text)
-{
-    unsigned int length = 0;
-
-    while (text[length]) ++length;
-    return length;
-}
-
-static int text_starts(const char *text, const char *start)
-{
-    while (*start && *text == *start) {
-        ++text;
-        ++start;
-    }
-    return !*start;
-}
 
 /* Is "wanted", from the command line, this text? An underscore there also
  * stands for a space; with "any_case", letters match in either case.
@@ -582,18 +604,6 @@ static int same_text(const char *wanted, const char *text, int any_case)
         if (!a)
             return 1;
     }
-}
-
-/* Removes spaces at both ends and replaces what a log line cannot carry. */
-static void tidy(char *text)
-{
-    unsigned int start = 0, length = text_length(text), i;
-
-    while (length && (text[length - 1] == ' ' || text[length - 1] == '\n')) --length;
-    while (start < length && text[start] == ' ') ++start;
-    for (i = 0; start + i < length; ++i)
-        text[i] = text[start + i] < ' ' || text[start + i] > '~' ? '?' : text[start + i];
-    text[i] = 0;
 }
 
 /* The names of the machine, as its firmware gives them (DMI), and of its
@@ -649,238 +659,6 @@ static void machine_report(void)
     }
 }
 
-/* Reads an attribute of a block device from /sys, tidied; empty if it is
- * not there.
- */
-static void attribute(const char *name, const char *file, char *text, unsigned long size)
-{
-    char path[160];
-
-    (void)format(path, sizeof(path), "/sys/class/block/%s/%s", name, file);
-    if (read_text(path, text, size) < 0)
-        text[0] = 0;
-    tidy(text);
-}
-
-static unsigned long attribute_number(const char *name, const char *file)
-{
-    char text[32];
-    const char *digits = text;
-
-    attribute(name, file, text, sizeof(text));
-    return parse_number(&digits);
-}
-
-/* The serial numbers a disk may be named by: up to three, as different
- * parts of the kernel report them. Returns how many.
- *
- *   - "serial" of the device itself (virtio) or of the device it sits on:
- *     an NVMe controller, or the USB device, which is what "lsblk -o
- *     SERIAL" shows for a disk on USB;
- *   - the SCSI "unit serial number" page, which for a disk on SATA is the
- *     drive's own serial number.
- */
-static unsigned int serials(const char *name, char found[3][64])
-{
-    char path[400], link[320];
-    unsigned char page[80];
-    unsigned int count = 0;
-    long length, fd;
-
-    (void)format(path, sizeof(path), "/sys/class/block/%s", name);
-    length = sys(__NR_readlink, path, link, sizeof(link) - 1);
-    if (length > 0) {
-        link[length] = 0;
-        /* The link is relative to /sys/class/block; go up from the device
-         * itself until something has a serial number, but not past a USB
-         * device: above it are hubs, which have serial numbers too. */
-        for (unsigned int level = 0; level < 8 && length > 0; ++level) {
-            long file;
-
-            (void)format(path, sizeof(path), "/sys/class/block/%s/serial", link);
-            if (read_text(path, found[count], 64) > 0) {
-                tidy(found[count]);
-                if (found[count][0])
-                    ++count;
-                break;
-            }
-            (void)format(path, sizeof(path), "/sys/class/block/%s/idVendor", link);
-            file = sys(__NR_open, path, O_RDONLY);
-            if (file >= 0) {
-                (void)sys(__NR_close, file);
-                break;
-            }
-            while (length > 0 && link[length - 1] != '/') --length;
-            if (length > 0) link[--length] = 0;
-        }
-    }
-    (void)format(path, sizeof(path), "/sys/class/block/%s/device/vpd_pg80", name);
-    fd = sys(__NR_open, path, O_RDONLY);
-    if (fd >= 0) {
-        length = sys(__NR_read, fd, page, sizeof(page));
-        (void)sys(__NR_close, fd);
-        if (length > 4 && page[1] == 0x80 && page[3] && 4 + (long)page[3] <= length && page[3] < 64) {
-            memcpy(found[count], page + 4, page[3]);
-            found[count][page[3]] = 0;
-            tidy(found[count]);
-            if (found[count][0] && !(count && text_equal(found[count], found[0])))
-                ++count;
-        }
-    }
-    return count;
-}
-
-/* The world-wide identifier of a disk, if the kernel has one. */
-static void wwid(const char *name, char *text, unsigned long size)
-{
-    attribute(name, "wwid", text, size);
-    if (!text[0])
-        attribute(name, "device/wwid", text, size);
-}
-
-/* "ATA Samsung SSD 860", from what the kernel was told. */
-static void model(const char *name, char *text, unsigned int size)
-{
-    char vendor[32], product[64];
-
-    attribute(name, "device/vendor", vendor, sizeof(vendor));
-    attribute(name, "device/model", product, sizeof(product));
-    /* A PCI device has a "vendor" too: a number. */
-    if (text_starts(vendor, "0x"))
-        vendor[0] = 0;
-    (void)format(text, size, "%s%s%s", vendor, vendor[0] && product[0] ? " " : "",
-                 product[0] ? product : vendor[0] ? "" : "no model name");
-}
-
-static void size_text(unsigned long sectors, char *text, unsigned int size)
-{
-    if (sectors >= 20480UL * 2048)
-        (void)format(text, size, "%lu GiB", sectors / 2048 / 1024);
-    else
-        (void)format(text, size, "%lu MiB", sectors / 2048);
-}
-
-/* Fills "blocks" with the disks and partitions the kernel knows now. */
-static void scan_blocks(void)
-{
-    struct directory_entry {
-        unsigned long inode;
-        long offset;
-        unsigned short length;
-        unsigned char type;
-        char name[];
-    };
-    static char entries[8192];
-    long directory = sys(__NR_open, "/sys/class/block", O_RDONLY | O_DIRECTORY), size;
-
-    block_count = 0;
-    if (directory < 0)
-        return;
-    while ((size = sys(__NR_getdents64, directory, entries, sizeof(entries))) > 0) {
-        for (long position = 0; position < size;) {
-            const struct directory_entry *entry = (const void *)(entries + position);
-            struct block *block = &blocks[block_count];
-            char path[96], text[512], value[40];
-            const char *digits;
-            unsigned long major;
-
-            position += entry->length;
-            if (entry->name[0] == '.' || text_length(entry->name) >= sizeof(block->name) ||
-                block_count == sizeof(blocks) / sizeof(blocks[0]))
-                continue;
-            memset(block, 0, sizeof(*block));
-            (void)format(block->name, sizeof(block->name), "%s", entry->name);
-            (void)format(path, sizeof(path), "/sys/class/block/%s/uevent", entry->name);
-            if (read_text(path, text, sizeof(text)) <= 0 ||
-                !uevent_value(text, "MAJOR", value, sizeof(value)))
-                continue;
-            digits = value;
-            major = parse_number(&digits);
-            if (!uevent_value(text, "MINOR", value, sizeof(value)))
-                continue;
-            digits = value;
-            block->device = device_number(major, parse_number(&digits));
-            if (uevent_value(text, "PARTN", value, sizeof(value))) {
-                char link[320];
-                long length, end;
-
-                digits = value;
-                block->partition = (unsigned int)parse_number(&digits);
-                (void)uevent_value(text, "PARTNAME", block->label, sizeof(block->label));
-                (void)uevent_value(text, "PARTUUID", block->uuid, sizeof(block->uuid));
-                /* ".../block/sda/sda1": the disk is the directory above. */
-                (void)format(path, sizeof(path), "/sys/class/block/%s", entry->name);
-                length = sys(__NR_readlink, path, link, sizeof(link) - 1);
-                while (length > 0 && link[length - 1] != '/') --length;
-                end = --length;
-                while (length > 0 && link[length - 1] != '/') --length;
-                if (!block->partition || end <= length || end - length >= (long)sizeof(block->disk))
-                    continue;
-                memcpy(block->disk, link + length, (unsigned long)(end - length));
-            } else {
-                /* A whole device: only disks. A CD-ROM drive is SCSI type 5. */
-                attribute(entry->name, "device/type", value, sizeof(value));
-                if ((value[0] && !text_equal(value, "0")) || text_starts(entry->name, "sr") ||
-                    text_starts(entry->name, "loop") || text_starts(entry->name, "ram"))
-                    continue;
-            }
-            block->sectors = attribute_number(entry->name, "size");
-            ++block_count;
-        }
-    }
-    (void)sys(__NR_close, directory);
-    /* In the order of their names, for the list in the log. */
-    for (unsigned int i = 1; i < block_count; ++i) {
-        struct block moved = blocks[i];
-        unsigned int at = i;
-
-        for (; at; --at) {
-            const char *a = blocks[at - 1].name, *b = moved.name;
-
-            while (*a && *a == *b) {
-                ++a;
-                ++b;
-            }
-            if ((unsigned char)*a <= (unsigned char)*b)
-                break;
-            blocks[at] = blocks[at - 1];
-        }
-        blocks[at] = moved;
-    }
-}
-
-/* Is this device mounted? Each line of mountinfo has "major:minor" as its
- * third word, the numbers as the kernel prints them.
- */
-static int mounted(const struct block *block)
-{
-    static char text[4096];
-    char number[32];
-    long fd = sys(__NR_open, "/proc/self/mountinfo", O_RDONLY), length;
-    unsigned int wanted;
-
-    attribute(block->name, "dev", number, sizeof(number));
-    wanted = text_length(number);
-    if (fd < 0 || !wanted)
-        return fd < 0;          /* cannot tell: treat it as mounted */
-    length = sys(__NR_read, fd, text, sizeof(text) - 1);
-    (void)sys(__NR_close, fd);
-    if (length < 0)
-        return 1;
-    text[length] = 0;
-    for (const char *line = text; *line;) {
-        unsigned int spaces = 0;
-
-        for (; *line && *line != '\n' && spaces < 2; ++line)
-            spaces += *line == ' ';
-        if (text_starts(line, number) && line[wanted] == ' ')
-            return 1;
-        while (*line && *line != '\n') ++line;
-        if (*line) ++line;
-    }
-    return 0;
-}
-
 static int matches(const struct wanted *wanted, const struct block *block)
 {
     char found[3][64], text[96];
@@ -901,154 +679,6 @@ static int matches(const struct wanted *wanted, const struct block *block)
     default:
         return block->partition && block->label[0] && same_text(wanted->value, block->label, 0);
     }
-}
-
-/* Reads the start of a device into "probe", through a node that exists only
- * for that long. Returns the number of bytes, or a negative error.
- */
-static long probe_read(unsigned long device, unsigned int *block_size, int make_read_only)
-{
-    long fd, length = 0;
-    int one = 1, size = 512;
-
-    (void)sys(__NR_unlink, "/disk-probe");
-    if (sys(__NR_mknod, "/disk-probe", S_IFBLK | 0600, device))
-        return -EIO;
-    fd = sys(__NR_open, "/disk-probe", O_RDONLY);
-    (void)sys(__NR_unlink, "/disk-probe");
-    if (fd < 0)
-        return fd;
-    if (make_read_only && sys(__NR_ioctl, fd, BLKROSET, &one))
-        length = -EROFS;
-    (void)sys(__NR_ioctl, fd, BLKSSZGET, &size);
-    if (block_size)
-        *block_size = (unsigned int)size;
-    while (length >= 0 && length < PROBE_BYTES) {
-        long got = sys(__NR_pread64, fd, probe + length, PROBE_BYTES - length, length);
-
-        if (got == -EINTR)
-            continue;
-        if (got < 0)
-            length = got;
-        if (got <= 0)
-            break;
-        length += got;
-    }
-    (void)sys(__NR_close, fd);
-    if (length >= 0 && length < PROBE_BYTES)
-        memset(probe + length, 0, (unsigned long)(PROBE_BYTES - length));
-    return length;
-}
-
-static int same_bytes(const void *a, const void *b, unsigned long bytes)
-{
-    const unsigned char *x = a, *y = b;
-
-    while (bytes && *x == *y) {
-        ++x;
-        ++y;
-        --bytes;
-    }
-    return !bytes;
-}
-
-static int probe_has(unsigned long offset, const char *text)
-{
-    for (; *text; ++text, ++offset)
-        if (probe[offset] != (unsigned char)*text)
-            return 0;
-    return 1;
-}
-
-/* The file system whose signature is in "probe", or null. The list is of
- * what is found on PCs' disks; anything not on it counts as unknown data,
- * which is refused all the same.
- */
-static const char *filesystem(void)
-{
-    static const struct { unsigned long offset; const char *signature, *name; } known[] = {
-        {3, "NTFS    ", "an NTFS file system (Windows)"},
-        {3, "EXFAT   ", "an exFAT file system"},
-        {3, "-FVE-FS-", "a BitLocker volume (Windows)"},
-        {0, "LUKS\xba\xbe", "an encrypted volume (LUKS)"},
-        {0, "XFSB", "an XFS file system (Linux)"},
-        {1080, "\x53\xef", "an ext2, ext3 or ext4 file system (Linux)"},
-        {0x10040, "_BHRfS_M", "a btrfs file system (Linux)"},
-        {1024, "\x10\x20\xf5\xf2", "an F2FS file system (Linux)"},
-        {4086, "SWAPSPACE2", "Linux swap space"},
-        {4086, "SWAP-SPACE", "Linux swap space"},
-        {536, "LVM2 001", "an LVM physical volume (Linux)"},
-        {32, "NXSB", "an APFS container (macOS)"},
-        {1024, "H+", "an HFS+ file system (macOS)"},
-        {1024, "HX", "an HFS+ file system (macOS)"},
-        {32769, "CD001", "an ISO 9660 file system"},
-    };
-
-    for (unsigned int i = 0; i < sizeof(known) / sizeof(known[0]); ++i)
-        if (probe_has(known[i].offset, known[i].signature))
-            return known[i].name;
-    return 0;
-}
-
-/* A FAT file system's first block: the jump, 512 to 4096 bytes a sector, a
- * power of two of sectors a cluster, one or two tables, and the mark at
- * the end.
- */
-static int fat(void)
-{
-    unsigned int sector = probe[11] | (unsigned int)probe[12] << 8;
-
-    return probe[510] == 0x55 && probe[511] == 0xaa && (probe[0] == 0xeb || probe[0] == 0xe9) &&
-           (sector == 512 || sector == 1024 || sector == 2048 || sector == 4096) &&
-           probe[13] && !(probe[13] & (probe[13] - 1)) && (probe[16] == 1 || probe[16] == 2) &&
-           (probe_has(54, "FAT") || probe_has(82, "FAT32"));
-}
-
-/* What "probe" says is on the device, as a sentence part. Returns
- * 'a' Amiga (RDB), 'z' nothing (zeros), 'f' FAT, or 'o' other.
- */
-static char contents(char *text, unsigned int size)
-{
-    const char *name = filesystem();
-    unsigned int used, entries = 0;
-
-    for (unsigned int block = 0; block < 16; ++block) {
-        if (probe_has(block * 512UL, "RDSK")) {
-            (void)format(text, size, "an Amiga partition table (RDB) in block %u", block);
-            return 'a';
-        }
-    }
-    if (probe_has(512, "EFI PART")) {
-        (void)format(text, size, "a GPT partition table");
-        return 'o';
-    }
-    if (fat()) {
-        (void)format(text, size, "a FAT file system");
-        return 'f';
-    }
-    if (name) {
-        (void)format(text, size, "%s", name);
-        return 'o';
-    }
-    used = format(text, size, "a PC partition table (MBR) with partitions of type");
-    for (unsigned int entry = 0; entry < 4 && probe[510] == 0x55 && probe[511] == 0xaa; ++entry) {
-        unsigned int kind = probe[446 + 16 * entry + 4];
-
-        if (kind) {
-            used += format(text + used, size - used, "%s %x", entries ? "," : "", kind);
-            ++entries;
-        }
-    }
-    if (entries)
-        return 'o';
-    for (unsigned int i = 0; i < PROBE_BYTES; ++i) {
-        if (probe[i]) {
-            (void)format(text, size, "data that is not recognised");
-            return 'o';
-        }
-    }
-    (void)format(text, size, "nothing (its first %u kB are zeros)", PROBE_BYTES / 1024);
-    return 'z';
 }
 
 /* Is this partition an EFI system partition? Read from the partition table
@@ -1163,6 +793,8 @@ static const char *refusal(const struct wanted *wanted, char *what, unsigned int
  * "medium" is the device number of the boot medium, or 0. Returns how many
  * were handed over.
  */
+static unsigned long given_devices[GIVEN_MAX];
+
 static int give_disks(unsigned long medium)
 {
     static struct wanted wanted[GIVEN_MAX];
@@ -1344,6 +976,7 @@ static int give_disks(unsigned long medium)
               w->read_only ? "to read only" : "to read and to write");
         used += format(list + used, (unsigned int)sizeof(list) - used, "hd%s %s %s\n", (char[]){letter, 0},
                        w->read_only ? "ro" : "rw", block->name);
+        given_devices[given] = block->device;
         ++letter;
         ++given;
     }
@@ -1356,6 +989,64 @@ static int give_disks(unsigned long medium)
         }
     }
     return (int)given;
+}
+
+/* amithlon.boot= says what the Amiga starts from when a disk of the machine
+ * was given to it: "live", the small Workbench of the CD, whose disk is
+ * there in any case unless this takes it away; "disk", the machine's disk
+ * alone; "auto", which the installer writes, that disk as soon as there is
+ * an AmigaOS on it, and the Workbench until then. This is the change from
+ * the large to the small RAM disk that Amithlon's owner made by hand after
+ * the installation (docs/OS39_INSTALL.md). Without the option, and where
+ * auto cannot tell, both disks are there and the higher boot priority
+ * wins, as ever.
+ */
+static int read_given(void *context, unsigned long block, unsigned int count, void *buffer)
+{
+    return sys(__NR_pread64, *(long *)context, buffer, count * 512UL, block * 512) != (long)(count * 512UL);
+}
+
+static void choose_boot_disk(int given)
+{
+    char choice[16] = "", name[32] = "";
+    int system = AMIGA_NONE;
+
+    /* amithlon.live is the boot menu's entry for once: it counts even if
+     * options.txt has another amithlon.boot=. */
+    if (!boot_option_value("amithlon.boot", choice, sizeof(choice)) || text_equal(choice, "live") ||
+        boot_option("amithlon.live"))
+        return;
+    for (int i = 0; i < given && system != AMIGA_SYSTEM; ++i) {
+        unsigned long size = 0;
+        long fd;
+
+        (void)sys(__NR_unlink, "/disk-probe");
+        if (sys(__NR_mknod, "/disk-probe", S_IFBLK | 0600, given_devices[i]))
+            continue;
+        fd = sys(__NR_open, "/disk-probe", O_RDONLY);
+        (void)sys(__NR_unlink, "/disk-probe");
+        if (fd < 0)
+            continue;
+        if (sys(__NR_ioctl, fd, 0x80081272 /* BLKGETSIZE64 */, &size) == 0) {
+            int found = amiga_system(read_given, &fd, size / 512, name);
+
+            if (found > system)
+                system = found;
+        }
+        (void)sys(__NR_close, fd);
+    }
+    if (given && (text_equal(choice, "disk") || (text_equal(choice, "auto") && system == AMIGA_SYSTEM))) {
+        (void)sys(__NR_unlink, BOOT_DISK);
+        if (system == AMIGA_SYSTEM)
+            print("init: the Amiga starts from the machine's disk: %s: has an AmigaOS\n", name);
+        else
+            print("init: the Amiga starts from the machine's disk (amithlon.boot=disk)\n");
+    } else {
+        print("init: the Amiga starts the CD's small Workbench, unless a disk with a higher boot priority is there: "
+              "%s\n", !given ? "it was given no disk of the machine" : system == AMIGA_UNKNOWN ?
+              "the file system of the bootable partition is one that is not known here" :
+              "no bootable partition has an AmigaOS (S/Startup-Sequence)");
+    }
 }
 
 /* --- the log ---------------------------------------------------------------------- */
@@ -1566,18 +1257,23 @@ static void log_keep_old(void)
  * pseudo-terminal that the log writer reads. A terminal and not a pipe,
  * because the emulator's C library buffers what it prints into a pipe and
  * the last lines before a crash would be lost.
+ *
+ * On a medium that is only read there is no file, and the writer serves the
+ * screen and the serial port alone.
  */
 static void log_start(void)
 {
     char slave_path[32];
     int number = 0, unlock = 0;
-    long master, slave, file, screen;
+    long master, slave, file = -1, screen;
 
-    log_keep_old();
-    file = sys(__NR_open, "/medium/amithlon/log.txt", O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
-    if (file < 0) {
-        print("init: could not create amithlon/log.txt on the medium (error %ld)\n", -file);
-        return;
+    if (!medium_read_only) {
+        log_keep_old();
+        file = sys(__NR_open, "/medium/amithlon/log.txt", O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+        if (file < 0) {
+            print("init: could not create amithlon/log.txt on the medium (error %ld)\n", -file);
+            return;
+        }
     }
     if (sys(__NR_mount, "devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "ptmxmode=0600") ||
         (master = sys(__NR_open, "/dev/pts/ptmx", O_RDWR | O_NOCTTY)) < 0 ||
@@ -1617,13 +1313,14 @@ static void log_start(void)
     (void)sys(__NR_close, master);
     (void)sys(__NR_close, screen);
     (void)sys(__NR_close, file);
-    print("init: this log is amithlon/log.txt on the boot medium\n");
+    print(medium_read_only ? "init: there is no log file, since the boot medium is only read\n" :
+          "init: this log is amithlon/log.txt on the boot medium\n");
 }
 
 int main(void)
 {
     char medium[64];
-    int kept = 0, sysfs, mounted = 0;
+    int kept = 0, sysfs, mounted = 0, given;
 
     /* The first program has no standard output yet. */
     (void)console_open();
@@ -1637,6 +1334,11 @@ int main(void)
     sysfs = sys(__NR_mount, "sysfs", "/sys", "sysfs", 0, 0) == 0;
     if (sysfs) {
         kept = bind_virtio_disks();
+        /* Intel's IDE controllers of BIOS PCs: the medium may be on one.
+         * Not in the virtual machine without a medium, where /cdinit loads
+         * it in its own time. */
+        if (boot_option("amithlon.medium"))
+            (void)load_module("/cd-ata_piix.ko", "");
         mounted = boot_option_value("amithlon.medium", medium, sizeof(medium)) && medium[0] &&
                   mount_medium(medium);
     }
@@ -1649,7 +1351,7 @@ int main(void)
      * options file, which may have amithlon.timezone= and amithlon.rtc=. */
     local_clock_start();
     if (mounted) {
-        kept = 1;
+        kept = !medium_read_only;
         if (!boot_option("amithlon.log=off"))
             log_start();
     }
@@ -1684,8 +1386,15 @@ int main(void)
     }
     if (sysfs) {
         machine_report();
-        if (give_disks(medium_number))
+        /* The installer and the settings screen, instead of the Amiga. */
+        if (boot_option("amithlon.install")) {
+            (void)execute("/installer");
+            print("init: could not start /installer\n");
+        }
+        given = give_disks(medium_number);
+        if (given)
             kept = 1;
+        choose_boot_disk(given);
         (void)sys(__NR_umount2, "/sys", 0);
     }
     local_clock_report();

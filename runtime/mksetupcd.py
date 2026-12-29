@@ -51,6 +51,7 @@ Without them the CD is made without those commands, and says so.
 import argparse
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -326,6 +327,9 @@ def main():
     p.add_argument('--work', default=os.path.join(HERE, 'build', 'setupcd'),
                    help='scratch directory; deleted and rebuilt')
     p.add_argument('-o', '--output', default=os.path.join(HERE, 'build', 'setup.iso'))
+    p.add_argument('--drawer', metavar='DIRECTORY',
+                   help='make no CD but this directory with its files, for a CD that has them in a drawer of '
+                        'the directory\'s name (mkiso.py)')
     a = p.parse_args()
 
     tree = os.path.join(a.work, 'tree')
@@ -389,6 +393,21 @@ def main():
         store(os.path.join(tree, 'C', 'Speed'), speed)
     print('Speed: %s' % ('on the CD' if speed else 'not on the CD (%s)' % reason))
 
+    if a.drawer:
+        # The scripts name their files as CD0:NAME.
+        name = os.path.basename(a.drawer)
+        for script in ('install', 'S/Start-Network', 'S/Configure-Network'):
+            path = os.path.join(tree, script)
+            with open(path, encoding='latin-1', newline='') as f:
+                text = f.read()
+            with open(path, 'w', encoding='latin-1', newline='') as f:
+                f.write(re.sub(r'CD0:(?=[A-Za-z])', 'CD0:%s/' % name, text))
+        shutil.rmtree(a.drawer, ignore_errors=True)
+        shutil.move(tree, a.drawer)
+        shutil.rmtree(a.work)
+        print('%s: the files of the setup CD' % a.drawer)
+        return
+
     # Rock Ridge plus untranslated ISO names: the Amiga CD filesystem then
     # shows the long, mixed-case names as they are. The file mode matters:
     # the CD filesystem of AmigaOS 3.9 turns it into Amiga protection bits,
@@ -398,7 +417,7 @@ def main():
     tmp = a.output + '.tmp'
     if os.path.exists(tmp):
         os.unlink(tmp)
-    subprocess.check_call(['xorriso', '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'AmithlonSetup',
+    subprocess.check_call([os.environ.get('XORRISO', 'xorriso'), '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'AmithlonSetup',
                            '-file-mode', '0755', '-dir-mode', '0755', '-o', tmp, tree])
     os.replace(tmp, a.output)
     shutil.rmtree(a.work)

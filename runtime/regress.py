@@ -263,15 +263,20 @@ need a gcc that can compile for i386 (-m32; no 32-bit C library is needed), pcfi
 assembler vasmm68k_mot; realdisk, exchange and pcfiles sfdisk, mkfs.vfat and mtools.
 """
 import argparse
+import atexit
 import datetime
 import hashlib
+import json
 import os
 import random
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import zlib
 import zoneinfo
@@ -280,6 +285,7 @@ import boot
 import mkos39
 import mksetupcd
 import mkusb
+import safety
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -328,12 +334,22 @@ def drive(a, run, options, steps):
                '--machine', a.machine]
     if a.machine == 'hw' and '--screen' not in options:
         command += ['--screen', '%dx%d' % HW_SCREEN]
+    if a.memory and '--memory' not in options:
+        command += ['--memory', a.memory]
     if '--cd' not in options:
         command += ['--cd', a.cd]
     if '--iso' not in options:
         command += ['--iso', a.iso]
     for extra in a.append:
         command += ['--append', extra]
+    if not os.access('/dev/kvm', os.W_OK):
+        # Without KVM everything takes longer, and not always equally long:
+        # the Workbench and the Shell are waited for, not a time, and other
+        # waits are doubled.
+        if steps[0].startswith('wait:') and steps[1:2] == ['shell']:
+            steps = [READY] + steps[1:]
+        steps = [slower for step in steps for slower in (
+            UP if step == READY else ['shell', 'wait:3', 'settle:3,60'] if step == 'shell' else ['wait:%g' % (2 * float(step[5:]))] if step.startswith('wait:') else [step])]
     # What drive.py says, which is why it gave up if it did, is kept.
     with open(os.path.join(run, 'drive.log'), 'w') as log:
         result = subprocess.run(command + options + steps, stdout=log, stderr=subprocess.STDOUT)
@@ -554,6 +570,45 @@ def save_mode(modes, mode, depth):
 
 # --- the tests ---------------------------------------------------------------
 
+def test_safety(a):
+    """No script opens a device of this computer, whatever it is told. It
+    runs before every other test, and none runs if it fails."""
+    # Of this process alone: two runs may go on at the same time.
+    run = directory_for('safety-%d' % os.getpid())
+    atexit.register(shutil.rmtree, run, ignore_errors=True)
+    link, ordinary = os.path.join(run, 'link.img'), os.path.join(run, 'file.img')
+    os.symlink('/dev/null', link)
+    with open(ordinary, 'wb') as f:
+        f.truncate(1 << 20)
+
+    def refused(what, action, *arguments):
+        try:
+            action(*arguments)
+        except SystemExit as said:
+            check(str(said).startswith('refused:'), '%s: stopped, but with "%s"' % (what, said))
+            return 1
+        raise Failed('%s was not refused' % what)
+
+    count = 0
+    for path in ('/dev/null', '/dev/sda', '/dev/disk2', '/dev/not-there', link, run, os.path.relpath('/dev/sda')):
+        count += refused(path, safety.image, path)
+    check(safety.image(ordinary) == ordinary, 'an ordinary file was refused')
+    for argument in ('file=/dev/sda,format=raw', 'if=none,file=%s,format=raw' % link, 'host_device,filename=/dev/sda',
+                     'driver=host_cdrom,filename=x', 'usb-host,vendorid=0x1234', 'vfio-pci,host=01:00.0',
+                     'scsi-block,drive=d', 'scsi-generic,drive=d', '/dev/nvme0n1', 'file:/dev/sda', 'json:{"driver":"host_device"}'):
+        count += refused('QEMU argument ' + argument, safety.qemu, ['-drive', argument])
+    safety.qemu(['-drive', 'file=%s,format=raw' % ordinary, '-device', 'usb-storage,drive=d', '-accel', 'kvm'])
+    # The scripts themselves, by their command lines. /dev/null and the link to it take no harm if one is not refused.
+    for script, arguments in (('mkdisk.py', ['/dev/null', '--size', '8']), ('mkdisk.py', [link, '--size', '8']),
+                              ('mkusb.py', ['-o', '/dev/null']), ('mkusb.py', ['-o', link]),
+                              ('boot.py', ['--accel', 'tcg', '--no-image', '--shots', '1', '--out', run, '--disk', link])):
+        result = subprocess.run([sys.executable, os.path.join(HERE, script)] + arguments, capture_output=True, text=True)
+        check(result.returncode and 'refused:' in result.stderr,
+              '%s %s was not refused: %s' % (script, ' '.join(arguments), result.stderr[-300:]))
+        count += 1
+    return '%d paths and options that name a device refused, ordinary files taken' % count
+
+
 def test_boot(a):
     run = directory_for('boot')
     drive(a, run, ['--disk', fresh_boot_disk(run), '--no-image'], [READY, 'shot:workbench'])
@@ -748,7 +803,7 @@ def make_disc(directory, name, files):
     for file_name, content in files.items():
         with open(os.path.join(tree, file_name), 'wb') as f:
             f.write(content)
-    subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', name, '-file-mode', '0755',
+    subprocess.run([os.environ.get('XORRISO', 'xorriso'), '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', name, '-file-mode', '0755',
                     '-o', path, tree], check=True, capture_output=True)
     return path, read(path)
 
@@ -2267,7 +2322,7 @@ def test_pci(a):
         with open(os.path.join(tree, name), 'w') as f:
             f.write(PCI_SCRIPT % {'run': name, 'pings': pings})
     cd = os.path.join(run, 'pci.iso')
-    subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'PciTest', '-o', cd, tree],
+    subprocess.run([os.environ.get('XORRISO', 'xorriso'), '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'PciTest', '-o', cd, tree],
                    check=True, capture_output=True)
 
     after_reset = ['shell']
@@ -2339,7 +2394,7 @@ def test_reset(a):
         f.write(COLDREBOOT)
     with open(os.path.join(tree, 'OnlyOnTheResetCD'), 'w') as f:
         f.write('\n')
-    subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'ResetTest',
+    subprocess.run([os.environ.get('XORRISO', 'xorriso'), '-as', 'mkisofs', '-quiet', '-R', '-U', '-V', 'ResetTest',
                     '-file-mode', '0755', '-o', cd, tree], check=True, capture_output=True)
     marks = [b'RESET%d-%08d' % (n, random.randrange(10 ** 8)) for n in (1, 2)]
     drive(a, run, ['--disk', disk, '--no-image', '--iso', cd, '--append', 'loglevel=7'],
@@ -2636,7 +2691,7 @@ def uki_sections(path):
     in the order of its section table."""
     data = read(path)
     found = []
-    for line in subprocess.run(['objdump', '-h', path], capture_output=True, text=True,
+    for line in subprocess.run([os.environ.get('OBJDUMP', 'objdump'), '-h', path], capture_output=True, text=True,
                                check=True).stdout.splitlines():
         fields = line.split()
         if len(fields) == 7 and fields[0].isdigit() and fields[1] in ('.osrel', '.profile', '.cmdline'):
@@ -2658,6 +2713,16 @@ def kernel_line(log):
     return words[len(prefix):] if words[:len(prefix)] == prefix else words
 
 
+def grub_line(config, ident):
+    """The kernel options of an entry of grub.cfg, without the words that
+    are the menu's variables."""
+    entry = re.search(r"menuentry [^\n]* --id %s \{(.*?)\n\}" % ident, config, re.S)
+    check(entry, 'the menu has no entry "%s"' % ident)
+    line = re.search(r'linux \$top/amithlon/vmlinuz (.*)', entry.group(1)).group(1)
+    return [word.strip("'").replace('$medium', 'AMITHLON') for word in line.split()
+            if not re.fullmatch(r'\$\w+', word)]
+
+
 def test_menu(a):
     if a.machine != 'hw':
         raise Skipped('hw only: the menu is the stick\'s')
@@ -2669,55 +2734,49 @@ def test_menu(a):
     # 1. The default entry, with an option in amithlon/options.txt.
     first = os.path.join(run, 'default')
     drive(a, first, ['--disk', fresh_boot_disk(run), '--no-image', '--keep-stick', '--stick-options', added],
-          [READY, 'shot:workbench'])
+          UP + ['shot:workbench'])
     check_desktop(a, os.path.join(first, 'workbench.png'), 640, 480)
     stick = os.path.join(first, 'stick.img')
-    listing = boot.mkusb.mtools(stick, 'mdir', '-/', '-b', '::')
-    os.makedirs(os.path.join(first, 'stick'), exist_ok=True)
-    uki = os.path.join(first, 'stick', 'AMITHLON.EFI')
-    boot.mkusb.extract(stick, boot.mkusb.ONE_FILE, uki)
-    conf = boot.mkusb.mtools(stick, 'mtype', '::loader/loader.conf')
-    os.unlink(stick)
-    check('::/EFI/Linux/AMITHLON.EFI' in listing.splitlines(), 'the stick has no EFI/Linux/AMITHLON.EFI:\n' + listing)
-    check('entries' not in listing and 'vmlinuz' not in listing,
-          'the stick still has menu entry files or a separate kernel:\n' + listing)
-    check(conf.startswith('default amithlon.efi\n'), 'loader.conf does not name the normal entry:\n' + conf)
-    sections = uki_sections(uki)
-    names = [name for name, _ in sections]
-    check(names[:1] == ['.osrel'] and names[1:] == ['.profile', '.cmdline'] * ((len(names) - 1) // 2),
-          'the sections of AMITHLON.EFI are not .osrel and pairs of .profile and .cmdline: %s' % names)
-    profiles = [(re.search(r'ID=(\S+)', profile).group(1), line.split())
-                for (_, profile), (_, line) in zip(sections[1::2], sections[2::2])]
-    order = [ident for ident, _ in profiles]
-    # The order systemd-boot gave the .conf files, without the screen entry,
-    # which a stick for the hw machine does not have (--screen-mode firmware).
-    check(order == ['amithlon', 'verbose', 'nogpu', 'keyboard2', 'keyboard1', 'careful'],
+    listing = boot.mkusb.mtools(stick, 'mdir', '-/', '-b', '::').splitlines()
+    config = boot.mkusb.mtools(stick, 'mtype', '::amithlon/grub/grub.cfg')
+    for name in ('EFI/BOOT/BOOTX64.EFI', 'amithlon/vmlinuz', 'amithlon/initramfs.cpio.gz', 'amithlon/boot.cfg',
+                 'amithlon/install/core.img', 'amithlon/install/ffs.rdb'):
+        check('::/' + name in listing, 'the stick has no %s' % name)
+    order = re.findall(r'^menuentry .* --id (\w+) ', config, re.M)
+    check([name for name in order if name != 'other'] ==
+          ['amithlon', 'live', 'verbose', 'nogpu', 'keyboard2', 'keyboard1', 'careful', 'install', 'settings'],
           'the menu entries are in the wrong order: %s' % order)
+    if 'other' in order:                # the host had systemd's stub
+        uki = os.path.join(first, 'AMITHLON.EFI')
+        boot.mkusb.extract(stick, boot.mkusb.ONE_FILE, uki)
+        profiles = re.findall(r'ID=(\S+)', ''.join(text for name, text in uki_sections(uki) if name == '.profile'))
+        os.unlink(uki)
+        check(profiles == ['amithlon', 'verbose', 'nogpu', 'keyboard2', 'keyboard1', 'careful'],
+              'the entries of AMITHLON.EFI are in the wrong order: %s' % profiles)
+    os.unlink(stick)
     log = read(os.path.join(first, 'log.txt'))
-    line = kernel_line(log)
-    check(line == profiles[0][1], 'the default start did not have the normal entry\'s options:\n%s\n%s'
-          % (' '.join(line), ' '.join(profiles[0][1])))
+    line = [word for word in kernel_line(log) if not word.startswith('BOOT_IMAGE=')]
+    check(line == grub_line(config, 'amithlon'), 'the default start did not have the normal entry\'s options:\n%s\n%s'
+          % (' '.join(line), ' '.join(grub_line(config, 'amithlon'))))
     check(('init: options from amithlon/options.txt: %s\n' % ' '.join(added.split())).encode() in log,
           'the log does not say that amithlon/options.txt was read, with its two options')
     check(b'a pool of 96 MiB' in log, 'amithlon.pool=96 in amithlon/options.txt did not reach the Amiga '
           '(the kernel line has amithlon.pool=256)')
 
-    # 2. The careful entry, chosen in loader.conf, which leaves the file alone.
+    # 2. The careful entry, chosen as the default, which leaves the file alone.
     second = os.path.join(run, 'careful')
     drive(a, second, ['--disk', fresh_boot_disk(run), '--no-image', '--entry', 'careful',
-                      '--stick-options', added], [READY, 'shot:workbench'])
+                      '--stick-options', added], ['log:supervisor: screen mode 640x480', 'wait:6', 'shot:workbench'])
     # Not check_desktop: without a CD (amithlon.cd=none) AmigaOS asks for
     # one in a requester, which the picture of a desktop does not have.
     log = read(os.path.join(second, 'log.txt'))
-    check(b'supervisor: screen mode 640x480' in log, 'the careful start did not reach the Workbench')
-    line = kernel_line(log)
-    check(line == dict(profiles)['careful'], 'the careful start did not have that entry\'s options:\n%s'
+    line = [word for word in kernel_line(log) if not word.startswith('BOOT_IMAGE=')]
+    check(line == grub_line(config, 'careful'), 'the careful start did not have that entry\'s options:\n%s'
           % ' '.join(line))
     check(b'options from amithlon/options.txt' not in log and b'a pool of 64 MiB' in log,
           'the careful start did not leave amithlon/options.txt alone')
-    return ('one EFI program with %d menu entries in the order of the old .conf files; the default start had '
-            'the normal options and the one of amithlon/options.txt, the careful one its own options and not '
-            'the file\'s' % len(order))
+    return ('GRUB\'s menu with %d entries; the default start had the normal options and the one of '
+            'amithlon/options.txt, the careful one its own options and not the file\'s' % len(order))
 
 
 def test_log(a):
@@ -3084,6 +3143,685 @@ def test_bigdisk(a):
             % (dict(sizes).get('DH4'), ' (file system %s)' % version.group(1) if version else ''))
 
 
+# Until the Workbench has come up, however slow the host (without KVM the
+# fixed times of the older tests are too short): its screen is opened, and
+# then nothing is drawn on it any more. The pointer is moved with a look at
+# the picture, which shows that the Amiga takes input.
+UP = ['log:supervisor: screen mode 640x480', 'settle:7,80', 'at:60,300', 'at:0,0']
+
+
+def test_longline(a):
+    """The emulator hangs at its start when the kernel command line is
+    longer than about 500 characters, so it gets a short one
+    (supervisor/cmdline.h). Here it is far longer, by options that are ours
+    and by others."""
+    run = directory_for('longline')
+    padding = ' '.join('amithlon.unused%d=%s' % (n, 'x' * 40) for n in range(12)) + ' ' + ' '.join(
+        'padding%d=%s' % (n, 'y' * 40) for n in range(12))
+    drive(a, os.path.join(run, 'run'), ['--disk', fresh_boot_disk(run), '--no-image', '--append', padding],
+          UP + ['shot:workbench'])
+    log = kernel_log(a, os.path.join(run, 'run'))
+    check(b'too much for the emulator' in log, 'the log does not say that options were left out for the emulator')
+    return 'the Workbench comes up with a kernel command line of more than %d characters' % len(padding)
+
+
+def big_partition(a, system):
+    """The two file systems the installer offers, on partitions as it makes
+    them. FFS puts its data around the middle of a partition: in one of 11
+    GiB, more than 4 GiB from the partition's own start. PFS3 fills a
+    partition from its beginning, so its second one begins beyond 4 GiB."""
+    run = directory_for('big' + system)
+    if system == 'pfs3' and not os.path.exists(mkusb.mkdisk.PFS3_PROGRAM):
+        raise Skipped('no extra/pfs3aio (getpfs3.py)')
+    big, count = os.path.join(run, 'big.hdf'), 4 * 2048
+    parts = 'DH2:1024,DH3' if system == 'ffs' else 'DH2:1024,GAP:3584,DH3'
+    tool(['mkdisk.py', big, '--size', '12288', '--parts', parts, '--fs', system,
+          '--boot-priority', '-5'])
+    # What /init looks for before it lets the Amiga start from a disk.
+    lookup = os.path.join(run, 'amigadisk')
+    subprocess.run(['cc', '-O2', '-Wall', '-o', lookup, os.path.join(HERE, 'tests', 'amigadisk_test.c'),
+                    '-I' + os.path.join(HERE, 'userspace')], check=True)
+
+    def system_on_it():
+        return subprocess.run([lookup, big], capture_output=True, text=True, check=True).stdout.split()[1:]
+    check(system_on_it() == ['none'], 'an AmigaOS was found on a disk that is not formatted: %s' % system_on_it())
+    kind = 'FFS INTL NOICONS' if system == 'ffs' else 'NOICONS'
+    script = ['FailAt 21', 'Echo >RAM:nl ""',
+              'Format <RAM:nl >RAM:o DRIVE DH2: NAME Low QUICK ' + kind, 'Copy CD0:aaa Low:a1',
+              'Format <RAM:nl >RAM:o DRIVE DH3: NAME High QUICK ' + kind,
+              'Copy CD0:bbb High:b1', 'MakeDir High:Drawer', 'Copy High:b1 High:Drawer/b2',
+              'Copy Low:a1 High:a-from-low', 'Copy High:Drawer/b2 Low:b-from-high', 'Delete >NIL: High:b1',
+              'MakeDir Low:Prefs', 'MakeDir Low:S', 'Copy CD0:first Low:S/User-Startup',
+              'Copy CD0:first Low:S/Startup-Sequence',
+              'Echo >RAM:o "BIGPART-BEGIN"', 'Info >>RAM:o', 'Version >>RAM:o DH3: FULL', 'List >>RAM:o High: ALL',
+              'Echo >>RAM:o "BIGPART-END"', 'Copy RAM:o SYS:bigpart', '']
+    cd, _ = make_disc(run, 'BigTest', {'aaa': b''.join(big_record(b'AAA', n) for n in range(count)),
+                                       'bbb': b''.join(big_record(b'BBB', n) for n in range(count)),
+                                       'first': '\n'.join(script).encode()})
+    boot_disk = fresh_boot_disk(run)
+    drive(a, os.path.join(run, 'run'), ['--disk', boot_disk, '--no-image', '--iso', cd, '--append',
+                                        'amithlon.disk=serial=BIGDISK'] + machine_disks(a, [(big, 'nvme', 'BIGDISK')]),
+          UP + ['shell', 'wait:2', 'line:execute CD0:first', 'wait:5', 'settle:10,90', 'shot:done', 'wait:2'])
+    written = re.search(rb'BIGPART-BEGIN\n(.*?)BIGPART-END', read(boot_disk), re.S)
+    check(written, 'formatting and copying did not finish; see the picture in %s' % run)
+    text = written.group(1).decode('latin-1')
+    check(system_on_it() == ['system', 'DH2'],
+          'S/Startup-Sequence is on DH2:, but the look-up of /init says %s' % system_on_it())
+    found, damaged, _ = big_scan(big, 0)
+    check(not damaged, '%d records in the image are damaged' % damaged)
+    where = {tag.decode(): {area: len(part) for area, part in sorted(areas.items())} for tag, areas in found.items()}
+    whole = list(range(count))
+    for tag in (b'AAA', b'BBB'):
+        low = sorted(n for area, part in found.get(tag, {}).items() if area < 1 for n in part)
+        high = sorted(n for area, part in found.get(tag, {}).items() if area >= 1 for n in part)
+        # Of BBB one file was deleted, whose records may still be there.
+        check(low == whole and (high == whole or tag == b'BBB' and high in (sorted(2 * whole),)),
+              'the files are not where they belong, record for record: %s\n%s' % (where, text))
+        areas = [area for area in found[tag] if area >= 1]
+        check(min(areas) >= (5 if system == 'ffs' else 4), 'records are in the wrong part of the disk: %s' % where)
+    version = re.search(r'(\S+ \d+\.\d+)', re.sub(r'(?s).*(?=(filesystem|Professional))', '', text, count=1))
+    size = re.search(r'^DH3:\s+(\S+)', text, re.M)
+    return ('12 GiB on NVMe, partitions of 1 GiB and %s: formatted, 4 MiB files copied within and between them, '
+            'every record where it belongs, by GiB: %s; its start files found as /init does it (%s)'
+            % (size.group(1) if size else '?', where, version.group(1) if version else 'version not read'))
+
+
+def test_bigffs(a):
+    return big_partition(a, 'ffs')
+
+
+def test_bigpfs(a):
+    return big_partition(a, 'pfs3')
+
+
+class Dialogs:
+    """The installer's dialogs (userspace/installer.c) on the machine's
+    serial line: waits for one by its name, reads it, presses keys."""
+
+    KEYS = {'up': b'\x1b[A', 'down': b'\x1b[B', 'enter': b'\r', 'esc': b'\x1b', 'erase': b'\x15'}
+
+    def __init__(self, path, log):
+        # What the machine says is read from its log, which has it all, also
+        # what came before this end of the line was there.
+        self.log = open(log, 'rb')
+        self.line = socket.socket(socket.AF_UNIX)
+        deadline = time.time() + 20
+        while True:
+            try:
+                self.line.connect(path)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    raise Failed('no serial line')
+                time.sleep(0.2)
+        self.data, self.name, self.seen = b'', None, []
+        # QEMU holds the line back while this end of it is not read.
+        threading.Thread(target=self.drain, daemon=True).start()
+
+    def drain(self):
+        try:
+            while self.line.recv(65536):
+                pass
+        except OSError:
+            pass
+
+    def read(self, seconds):
+        deadline = time.time() + seconds
+        while True:
+            piece = self.log.read()
+            self.data += piece
+            if piece or time.time() > deadline:
+                return bool(piece)
+            time.sleep(0.05)
+
+    def screen(self, wait=30, quiet=0.4):
+        """The newest dialog, once nothing more of it comes: its name, and
+        its lines as they stand on the screen."""
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            while self.read(quiet):
+                pass
+            start = self.data.rfind(b'\x1b]2;[screen: ')
+            if start >= 0:
+                break
+        else:
+            raise Failed('no dialog came within %d seconds; the line said: %r' % (wait, self.data[-600:]))
+        text = self.data[start:].decode('latin-1')
+        self.name = re.match(r'\x1b\]2;\[screen: (\w+)\]', text).group(1)
+        rows = {}
+        for row, column, content in re.findall(r'\x1b\[(\d+);(\d+)H([^\x1b]*(?:\x1b\[[\d;]*m[^\x1b]*)?)', text):
+            content = re.sub(r'\x1b\[[\d;?]*[a-zA-Z]', '', content)
+            line = rows.setdefault(int(row), [' '] * 240)
+            line[int(column) - 1:int(column) - 1 + len(content)] = content
+        self.lines = [''.join(rows[row]).rstrip() for row in sorted(rows)]
+        self.seen.append(self.name)
+        return self.name
+
+    def press(self, *keys):
+        self.data = b''
+        for key in keys:
+            self.line.sendall(self.KEYS.get(key) or key.encode())
+            time.sleep(0.1)
+
+    def expect(self, name, wait=30):
+        deadline = time.time() + wait
+        while self.screen(max(1, deadline - time.time())) != name:
+            check(self.name == 'progress' and time.time() < deadline,
+                  'the installer shows "%s" and not "%s":\n%s' % (self.name, name, '\n'.join(self.lines)))
+            self.read(1)
+
+    def choose(self, name, wanted, wait=30):
+        """In the list `name`, moves to the line with this text and takes it."""
+        self.expect(name, wait)
+        for _ in range(40):
+            marked = [line for line in self.lines if line.lstrip().startswith('> ')]
+            if marked and wanted in marked[0]:
+                self.press('enter')
+                return
+            self.press('down')
+            self.screen()
+        raise Failed('"%s" cannot be marked in the list "%s":\n%s' % (wanted, name, '\n'.join(self.lines)))
+
+
+def hw_machine(run, options, dialogs=False):
+    """A machine of boot.py --machine hw, running, for a test that talks to
+    it itself. Use it with "with"."""
+    os.makedirs(run, exist_ok=True)
+    command = ['--machine', 'hw', '--out', run, '--no-image'] + options
+    if dialogs:
+        path = os.path.join(tempfile.mkdtemp(prefix='amithlon-'), 'line')
+        atexit.register(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        command += ['--serial-socket', path]
+    machine = boot.Headless(boot.parser('').parse_args(command))
+    machine.line = path if dialogs else None
+    return machine
+
+
+def wait_log(machine, run, text, seconds):
+    deadline = time.time() + seconds
+    path = os.path.join(run, 'serial.log')
+    while True:
+        log = read(path) if os.path.exists(path) else b''
+        if text.encode() in log:
+            return log.decode('latin-1')
+        check(machine.proc.poll() is None, 'the machine went off before its log had "%s"; the end of it:\n%s' % (
+            text, log[-1500:].decode('latin-1')))
+        check(time.time() < deadline, 'the log did not have "%s" after %d seconds; the end of it:\n%s' % (
+            text, seconds, log[-1500:].decode('latin-1')))
+        time.sleep(0.5)
+
+
+def target_disk(run, name='target.img', mib=8192):
+    path = os.path.join(run, name)
+    with open(path, 'wb') as f:
+        f.truncate(mib << 20)
+    return path
+
+
+def install_medium(a, run, medium):
+    """The options for a machine that starts from this medium's installer."""
+    common = ['--append', 'amithlon.install_tty=ttyS0', '--memory', a.memory or '2048', '--cpus', '2']
+    if medium == 'stick':
+        return common + ['--entry', 'install', '--cd', 'image', '--iso', a.iso,
+                         '--disk', fresh_boot_disk(run)]
+    return common + ['--cd', 'none', '--boot-iso', '%s:%s' % (medium.replace('iso-', ''), install_iso(a))]
+
+
+def install_iso(a, entry='install'):
+    """The image of mkiso.py for these tests, made once for each state of
+    the system (two runs beside each other may both make it)."""
+    path = os.path.join(OUT, 'install-%s.iso' % entry)
+    newest = max(os.path.getmtime(name) for name in (
+        os.path.join(HERE, 'build', 'initramfs.cpio.gz'), os.path.join(HERE, 'mkiso.py'),
+        os.path.join(HERE, 'mkusb.py'), os.path.join(HERE, 'mkgrub.py')))
+    if not os.path.exists(path) or os.path.getmtime(path) < newest:
+        own = '%s.%d' % (path, os.getpid())
+        update = os.environ.get('AMITHLON_UPDATE')
+        tool(['mkiso.py', '--iso', a.iso, '-o', own, '--append', 'amithlon.install_tty=ttyS0', '--firmware-dir',
+              'none', '--entry', entry, '--timeout', '1', '--screen-mode', 'firmware'] +
+             (['--update', update] if update else ['--no-setup']))
+        os.replace(own, path)
+    return path
+
+
+def run_installer(dialogs, layout, size='2048 MiB', target='AMITARGET0'):
+    """From the first dialog to the end of the installation."""
+    dialogs.choose('keyboard', 'American', 90)
+    dialogs.choose('disk', target)
+    dialogs.choose('amiga', {'ffs': 'FFS', 'pfs3': 'PFS3', 'hdtoolbox': 'HDToolBox'}[layout])
+    if layout != 'hdtoolbox':
+        dialogs.choose('size', size)
+    dialogs.choose('settings', 'Continue')
+    dialogs.expect('confirm')
+    asked = '\n'.join(dialogs.lines)
+    dialogs.press('DELETE', 'enter')
+    dialogs.expect('done', 400)
+    return asked
+
+
+def check_installed(run, image, layout, active):
+    """The disk the installer made, looked at as a file."""
+    table = json.loads(subprocess.run(['sfdisk', '--json', image], check=True, capture_output=True,
+                                      text=True).stdout)['partitiontable']
+    said = subprocess.run(['sfdisk', '--verify', image], capture_output=True, text=True)
+    check(said.returncode == 0 and 'No errors' in said.stdout, 'sfdisk --verify: ' + said.stdout + said.stderr)
+    parts = {part['name']: part for part in table['partitions']}
+    check(set(parts) == {'AMITHLONHD', 'AMIEXCHHD', 'AMIGAHD', 'BIOSBOOT'}, 'partitions: %s' % sorted(parts))
+    with open(image, 'rb') as f:
+        first = f.read(512)
+        for name in ('AMITHLONHD', 'AMIEXCHHD'):
+            volume = os.path.join(run, name + '.fat')
+            f.seek(parts[name]['start'] * 512)
+            with open(volume, 'wb') as out:
+                for _ in range(parts[name]['size'] // 2048):
+                    piece = f.read(1 << 20)
+                    if piece.count(0) == len(piece):
+                        out.seek(len(piece), 1)
+                    else:
+                        out.write(piece)
+                out.truncate(parts[name]['size'] * 512)
+            said = subprocess.run(['fsck.vfat', '-n', volume], capture_output=True, text=True)
+            check(said.returncode == 0, 'fsck.vfat on %s: %s' % (name, said.stdout + said.stderr))
+            os.unlink(volume)
+        f.seek(parts['AMIGAHD']['start'] * 512)
+        table = f.read(1 << 20)
+    check(first[446] == (0x80 if active else 0), 'the first partition\'s "active" flag is %x' % first[446])
+    if layout == 'hdtoolbox':
+        check(not any(table), 'the Amiga\'s disk for HDToolBox is not empty')
+        return
+    wanted = os.path.join(run, 'wanted.hdf')
+    tool(['mkdisk.py', wanted, '--size', str(parts['AMIGAHD']['size'] // 2048), '--parts', 'DH0:2048,DH1',
+          '--boot-priority', '-5'] + (['--fs', 'pfs3'] if layout == 'pfs3' else ['--filesystem']))
+    with open(wanted, 'rb') as f:
+        check(f.read(1 << 20) == table, 'the Amiga\'s partition table is not the one mkdisk.py writes')
+    os.unlink(wanted)
+
+
+def installation(a, name, medium, firmware, layout, others=()):
+    """Installs from one medium on an empty disk, with two other disks in
+    the machine, and starts the disk without the medium."""
+    run = directory_for(name)
+    target = target_disk(run)
+    # Two disks that must not be touched: an Amiga's, and one with data.
+    beside = [os.path.join(run, 'amiga.hdf'), os.path.join(run, 'other.img')]
+    tool(['mkdisk.py', beside[0], '--size', '64', '--name', 'KEEP'])
+    with open(beside[1], 'wb') as f:
+        f.write(random.randbytes(4 << 20))
+        f.truncate(6 << 30)             # large enough to be offered
+    before = [sha256(path) for path in beside]
+    disks = ['--target-disk', 'sata:' + target, '--target-disk', 'nvme:' + beside[0], '--target-disk',
+             'usb:' + beside[1]]
+    first = os.path.join(run, 'install')
+    started = time.time()
+    with hw_machine(first, install_medium(a, run, medium) + ['--firmware', firmware] + disks, True) as machine:
+        dialogs = Dialogs(machine.line, os.path.join(first, 'serial.log'))
+        asked = run_installer(dialogs, layout)
+        finished = '\n'.join(dialogs.lines)
+        dialogs.press('enter')
+        machine.proc.wait(30)
+    took = time.time() - started
+    check('AMITARGET0' in asked and 'copy of the CD' in asked, 'the summary does not name the disk and the CD:\n' + asked)
+    check('did not take a boot entry' not in finished, finished)
+    if firmware == 'uefi':
+        check('Amithlon'.encode('utf-16-le') in read(os.path.join(first, 'OVMF_VARS.fd')),
+              'the firmware has no boot entry of ours')
+    check([sha256(path) for path in beside] == before, 'a disk that was not chosen was written to')
+    check_installed(run, target, layout, firmware == 'bios')
+    # Alone in the machine; also under the other kind of firmware.
+    for kind in (firmware,) + tuple(others):
+        second = os.path.join(run, 'start-' + kind)
+        with hw_machine(second, ['--boot-from', 'disk', '--firmware', kind, '--memory', a.memory or '2048', '--cd',
+                                 'image', '--target-disk', 'sata:' + target]) as machine:
+            log = wait_log(machine, second, 'supervisor: screen mode 640x480', 100)
+            machine.settle(6, 60)
+            machine.screenshot('workbench')
+        for wanted in ('init: the boot medium is sda1', 'given to the Amiga as /dev/hda, to read and to write',
+                       'given to the Amiga as /dev/hdb', 'the Amiga starts the CD\'s small Workbench'):
+            check(wanted in log, 'the log of the installed disk lacks "%s":\n%s' % (
+                wanted, '\n'.join(line for line in log.splitlines() if line.startswith('init:'))))
+        check(re.search(r'cdinit: [^\n]*cd\.iso', log), 'the installed disk has no CD-ROM drive made of its cd.iso')
+    return '%s, %s, %s: installed in %d s, tables and file systems in order, other disks untouched, starts %s' % (
+        medium, firmware, layout, took, ' and '.join((firmware,) + tuple(others)))
+
+
+def test_install1(a):
+    return installation(a, 'install1', 'stick', 'bios', 'ffs', ['uefi'])
+
+
+def test_install2(a):
+    return installation(a, 'install2', 'stick', 'uefi', 'pfs3', ['bios'])
+
+
+def test_install3(a):
+    return installation(a, 'install3', 'iso-cd', 'bios', 'hdtoolbox')
+
+
+def test_install4(a):
+    return installation(a, 'install4', 'iso-cd', 'uefi', 'ffs')
+
+
+def test_install5(a):
+    return installation(a, 'install5', 'iso-usb', 'bios', 'pfs3')
+
+
+def test_install6(a):
+    return installation(a, 'install6', 'iso-usb', 'uefi', 'hdtoolbox')
+
+
+def install_os39(a, system):
+    """What the owner of an installed disk does: format DH0:, install
+    AmigaOS 3.9 with the CD's own installer from CD0:, which is the copy on
+    the disk, and switch the PC on again. Nothing else is touched: AmigaOS
+    3.9 has to come up by itself."""
+    if a.machine != 'hw':
+        raise Skipped('hw only: it starts from an installed disk')
+    import mkos39
+    run = directory_for('installos39' + system)
+    disk = os.path.join(run, 'disk.img')
+    # The CD in the disk's copy is the install medium, as the installer
+    # leaves it there: it has the setup files in a drawer.
+    update = os.environ.get('AMITHLON_UPDATE')
+    tool(['mkusb.py', '--harddisk', '8192', '--amiga-fs', system, '-o', disk, '--iso', install_iso(a), '--firmware-dir',
+          'none', '--timeout', '0', '--screen-mode', 'firmware', '--timezone', 'utc'])
+    options = ['--boot-from', 'disk', '--firmware', 'uefi', '--cd', 'image', '--no-image', '--target-disk',
+               'sata:' + disk]
+    formatting = 'line:format drive DH0: name System quick ffs intl noicons'
+    check(formatting in mkos39.INSTALL, 'mkos39.py formats in another way now')
+    steps = [step if step != formatting or system == 'ffs' else 'line:format drive DH0: name System quick noicons'
+             for step in mkos39.INSTALL]
+    drive(a, os.path.join(run, 'install'), options, UP + steps[2:])
+    mark = 'installos39-%08d' % random.randrange(10 ** 8)
+    cold = os.path.join(run, 'cold')
+    drive(a, cold, options, ['log:supervisor: screen mode 640x480'] + mkos39.check_steps(mark))
+    log = read(os.path.join(cold, 'serial.log')).decode('latin-1')
+    check("the Amiga starts from the machine's disk" in log, 'the CD\'s Workbench was not left out:\n%s' % (
+        '\n'.join(line for line in log.splitlines() if line.startswith('init: the Amiga'))))
+    answer = mkos39.find(disk, mark.encode() + rb'\nKickstart \d+\.\d+, Workbench \d+\.\d+')
+    check(answer, 'the installed AmigaOS did not answer from its own disk')
+    more = ''
+    if update:
+        drive(a, os.path.join(run, 'setup'), options, ['log:supervisor: screen mode 640x480'] + [
+            step.replace('CD0:install', 'CD0:AmithlonSetup/install') for step in mkos39.SETUP])
+        after = os.path.join(run, 'after')
+        drive(a, after, options, ['log:supervisor: screen mode 640x480', 'wait:8', 'settle:5,180', 'shot:workbench'])
+        patches = re.findall(rb'^Installing (.*[Pp]atch \d+)', read(os.path.join(after, 'serial.log')), re.M)
+        check(len(patches) == len(mkos39.PATCH_LINES), 'after CD0:AmithlonSetup/install the log names %d of the %d '
+              'emulator patches' % (len(patches), len(mkos39.PATCH_LINES)))
+        more = '; CD0:AmithlonSetup/install works from there'
+    return '%s: formatted, AmigaOS 3.9 installed from the disk\'s own CD0:, and a start without a touch gives %s%s' % (
+        system.upper(), answer.split('\n')[1], more)
+
+
+def test_os39ffs(a):
+    return install_os39(a, 'ffs')
+
+
+def test_os39pfs(a):
+    return install_os39(a, 'pfs3')
+
+
+def test_hdtoolbox(a):
+    """The way of 2001: the Amiga's part of an installed disk is empty,
+    HDToolBox from the CD's Workbench partitions it, and after a restart its
+    partitions are there to be formatted. Nothing outside the Amiga's part
+    changes."""
+    if a.machine != 'hw':
+        raise Skipped('hw only: it starts from an installed disk')
+    run = directory_for('hdtoolbox')
+    disk = os.path.join(run, 'disk.img')
+    tool(['mkusb.py', '--harddisk', '8192', '--amiga-layout', 'hdtoolbox', '-o', disk, '--iso', a.iso,
+          '--firmware-dir', 'none', '--timeout', '0', '--screen-mode', 'firmware', '--timezone', 'utc'])
+    start = (1 + mkusb.SYSTEM_MIB + mkusb.EXCHANGE_MIB) << 20
+    with open(disk, 'rb') as f:
+        front = f.read(1 << 20)
+    options = ['--boot-from', 'disk', '--firmware', 'uefi', '--cd', 'image', '--no-image', '--target-disk',
+               'sata:' + disk]
+    drive(a, os.path.join(run, 'partition'), options, UP + [
+        'shell', 'wait:3', 'settle:3,60', 'type:run SYS:Tools/HDToolBox amithlon.device', 'key:ret', 'wait:6',
+        'settle:3,60', 'shot:drives',
+        'at:100,187', 'press', 'wait:1', 'at:172,319', 'press', 'wait:3', 'settle:2,40', 'shot:not-installed',
+        # Over the busy window the pointer is a clock, which "at" does not know.
+        'move:-144,-236', 'wait:1', 'press', 'wait:4', 'settle:2,40', 'shot:definition',
+        'at:168,340', 'press', 'wait:4', 'settle:2,40', 'at:28,76', 'press', 'wait:4', 'settle:2,40',
+        'at:476,319', 'press', 'wait:4', 'settle:2,40', 'shot:partitions',
+        'at:168,340', 'press', 'wait:5', 'settle:2,40', 'at:320,336', 'press', 'wait:5', 'shot:saved'])
+    with open(disk, 'rb') as f:
+        check(f.read(1 << 20) == front, 'the beginning of the disk, outside the Amiga\'s part, changed')
+        f.seek(start)
+        table = f.read(1 << 20)
+    names = []
+    for at in range(0, 64 * 512, 512):
+        block = table[at:at + 512]
+        if block[:4] in (b'RDSK', b'PART', b'FSHD'):
+            words = struct.unpack('>128I', block)
+            check(sum(words[:words[1]]) & 0xffffffff == 0, 'block %d of the Amiga\'s table is damaged' % (at // 512))
+        if block[:4] == b'PART':
+            names.append(block[37:37 + block[36]].decode())
+    check(table[:4] == b'RDSK' and names == ['QDH0', 'QDH1', 'QDH2'], 'HDToolBox wrote no table, or partitions %s' % names)
+    mark = b'HDTOOLBOX-%08d' % random.randrange(10 ** 8)
+    drive(a, os.path.join(run, 'format'), options, UP + [
+        'shell', 'wait:3', 'settle:3,60', 'line:format drive QDH1: name Made quick ffs intl noicons', 'wait:2',
+        'return', 'wait:4', 'settle:3,60', 'line:echo >Made:hello %s' % mark.decode(), 'wait:3', 'line:info', 'wait:3',
+        'shot:formatted'])
+    first = start + 1735 * 2016 * 512
+    with open(disk, 'rb') as f:
+        f.seek(first)
+        check(f.read(4) == b'DOS\3', 'the partition QDH1: was not formatted')
+        f.seek(first)
+        check(any(mark in piece for piece in iter(lambda: f.read(1 << 24), b'')), 'the file on QDH1: is not on the disk')
+    return 'HDToolBox made three partitions in the Amiga\'s empty part, nothing outside changed; after a restart one ' \
+           'was formatted and holds a file'
+
+
+def untouched(path):
+    """Whether an image made by target_disk() is still all zeros."""
+    with open(path, 'rb') as f:
+        while piece := f.read(1 << 20):
+            if piece.count(0) != len(piece):
+                return False
+    return True
+
+
+def test_tui(a):
+    """Every dialog by keyboard: Esc goes back one step from each of them, a
+    wrong word is refused, and whoever leaves has changed no disk."""
+    run = directory_for('tui')
+    target = target_disk(run)
+    out = os.path.join(run, 'dialogs')
+    with hw_machine(out, install_medium(a, run, 'iso-cd') + ['--firmware', 'bios', '--target-disk',
+                                                             'sata:' + target], True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+
+        def forward(until):
+            for name, wanted in (('keyboard', 'American'), ('disk', 'AMITARGET0'), ('amiga', 'FFS'),
+                                 ('size', '2048 MiB'), ('settings', 'Continue')):
+                if name == until:
+                    break
+                d.choose(name, wanted, 90)
+            d.expect(until)
+
+        forward('confirm')
+        for word in ('delete', 'DELET', ''):
+            d.press(*([word] if word else []), 'enter')
+            d.expect('wrong')
+            d.press('enter')
+            d.expect('confirm')
+        # Back from each step to the first, and out.
+        back = []
+        for _ in range(12):
+            d.press('esc')
+            back.append(d.screen())
+            if back[-1] == 'leave':
+                break
+        check(back[:1] == ['settings'] and back[-2:] == ['keyboard', 'leave'] and 'disk' in back and 'amiga' in back,
+              'Esc went through %s' % back)
+        d.press('esc')
+        d.expect('keyboard')
+        # Every settings dialog opens and closes.
+        forward('settings')
+        opened = []
+        for line in range(1, 9):
+            d.press(*['down'] * line, 'enter')
+            opened.append(d.screen())
+            check(opened[-1] != 'settings', 'line %d of the settings opens nothing' % line)
+            d.press('esc')
+            d.expect('settings')
+            d.press(*['up'] * line)
+            d.screen()
+        check(len(set(opened)) == 8, 'the settings opened %s' % opened)
+        check(all(len(text) <= 80 for text in d.lines), 'a line is longer than 80 characters')
+        for _ in range(12):
+            d.press('esc')
+            if d.screen() == 'leave':
+                break
+        d.press('enter')
+        machine.proc.wait(40)
+    check(untouched(target), 'leaving the installer changed the disk')
+    return 'all dialogs, Esc from each, three wrong words refused, 8 settings opened; the disk is untouched'
+
+
+def test_installabort(a):
+    """The power fails in the middle of an installation: the disk does not
+    half-start, and installing again works."""
+    run = directory_for('installabort')
+    target = target_disk(run)
+    options = install_medium(a, run, 'iso-usb') + ['--firmware', 'bios', '--target-disk', 'sata:' + target]
+    out = os.path.join(run, 'cut')
+    with hw_machine(out, options, True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        for name, wanted in (('keyboard', 'American'), ('disk', 'AMITARGET0'), ('amiga', 'PFS3'),
+                             ('size', '2048 MiB'), ('settings', 'Continue')):
+            d.choose(name, wanted, 90)
+        d.expect('confirm')
+        d.press('DELETE', 'enter')
+        deadline = time.time() + 60
+        while b'Copying the files' not in d.data:
+            check(time.time() < deadline, 'the copying did not begin')
+            d.read(0.2)
+        time.sleep(1)
+        machine.proc.kill()
+        machine.proc.wait()
+    check(not untouched(target), 'the power was cut before anything was written: this test shows nothing')
+    with open(target, 'rb') as f:
+        check(not any(f.read(440)), 'the interrupted installation left boot code in the first block')
+    out = os.path.join(run, 'again')
+    with hw_machine(out, options, True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        run_installer(d, 'pfs3')
+        d.press('enter')
+        machine.proc.wait(30)
+    check_installed(run, target, 'pfs3', True)
+    return 'power cut while copying: no boot code on the disk; the second installation is in order'
+
+
+def test_bootcfg(a):
+    """amithlon/boot.cfg of an installed disk: a kernel option gets to
+    Linux, also from a file with Windows' line ends; a broken file does not
+    stop the start; the Settings entry writes it."""
+    run = directory_for('bootcfg')
+    disk = os.path.join(run, 'disk.img')
+    tool(['mkusb.py', '--harddisk', '4096', '-o', disk, '--iso', a.iso, '--firmware-dir', 'none', '--timeout', '0',
+          '--screen-mode', 'firmware', '--timezone', 'utc', '--append', 'amithlon.install_tty=ttyS0'])
+    fat = '%s@@%d' % (disk, 1 << 20)
+    environment = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+
+    def put(text):
+        path = os.path.join(run, 'boot.cfg')
+        with open(path, 'wb') as f:
+            f.write(text)
+        subprocess.run(['mcopy', '-o', '-i', fat, path, '::amithlon/boot.cfg'], check=True, env=environment)
+
+    def get(name):
+        return subprocess.run(['mtype', '-i', fat, '::amithlon/' + name], check=True, capture_output=True,
+                              env=environment).stdout
+
+    def start(name, firmware):
+        out = os.path.join(run, name)
+        with hw_machine(out, ['--boot-from', 'disk', '--firmware', firmware, '--memory', a.memory or '2048', '--cd',
+                              'image', '--target-disk', 'sata:' + disk]) as machine:
+            wait_log(machine, out, 'supervisor: screen mode 640x480', 100)
+            time.sleep(2)               # the log file
+        line = re.search(rb'ommand line: ([^\r\n]*)', get('log.txt'))
+        check(line, 'the log has no command line')
+        return line.group(1).decode()
+
+    put(b'# mine\r\nmenu_timeout=0\r\nkernel_options="test.windows=1 loglevel=5"\r\n')
+    line = start('windows', 'bios')
+    check('test.windows=1 loglevel=5' in line and '\\r' not in line and '\r' not in line,
+          'the options are not on the command line: ' + line)
+    put(b'menu_timeout=0\nkernel_options="test.broken=1\nif [ fi }\n')
+    start('broken', 'uefi')
+    put(b'menu_timeout=0\nmenu_entry=settings\n# kept\n')
+    out = os.path.join(run, 'settings')
+    with hw_machine(out, ['--boot-from', 'disk', '--firmware', 'bios', '--memory', a.memory or '2048', '--cd', 'image',
+                          '--target-disk', 'sata:' + disk], True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        d.expect('settings', 90)
+        d.press(*['down'] * 8, 'enter')
+        d.expect('kernel')
+        d.press('test.settings=1', 'enter')
+        d.expect('settings')
+        d.press(*['up'] * 8)
+        d.screen()
+        d.choose('settings', 'Save and restart')
+        machine.proc.wait(40)
+    text = get('boot.cfg')
+    check(b'# kept' in text and b'kernel_options="test.settings=1"' in text, 'boot.cfg after Settings: %r' % text)
+    put(text.replace(b'menu_entry=settings\n', b''))
+    check('test.settings=1' in start('after', 'uefi'), 'the option set in Settings did not get to Linux')
+    return 'kernel options from boot.cfg (Windows line ends too) and from Settings get to Linux; a broken file starts'
+
+
+def test_harddisk(a):
+    """The ready image of mkusb.py --harddisk is the disk the installer
+    makes, and starts."""
+    run = directory_for('harddisk')
+    for layout, firmware in (('ffs', 'uefi'), ('pfs3', 'bios')):
+        image = os.path.join(run, layout + '.img')
+        tool(['mkusb.py', '--harddisk', '8192', '--amiga-fs', layout, '-o', image, '--iso', a.iso, '--firmware-dir',
+              'none', '--timeout', '0', '--screen-mode', 'firmware', '--timezone', 'utc'])
+        check_installed(run, image, layout, False)
+        out = os.path.join(run, firmware)
+        with hw_machine(out, ['--boot-from', 'disk', '--firmware', firmware, '--memory', a.memory or '2048', '--cd',
+                              'image', '--target-disk', 'nvme:' + image]) as machine:
+            log = wait_log(machine, out, 'supervisor: screen mode 640x480', 100)
+        check('given to the Amiga as /dev/hdb' in log, 'the Amiga did not get both volumes')
+    return 'ready disk images, FFS and PFS3: tables as the installer writes them; they start on UEFI and BIOS'
+
+
+def test_iso(a):
+    """The install medium keeps every file of the AmigaOS XL CD, and starts
+    the Workbench without installing, as a disc and as a stick, with itself
+    as CD0:."""
+    run = directory_for('iso')
+    image = install_iso(a, 'amithlon')
+
+    def names(path):
+        listing = subprocess.run([os.environ.get('XORRISO', 'xorriso'), '-indev', path, '-find', '/', '-exec',
+                                  'lsdl', '--'], capture_output=True, check=True).stdout.decode('latin-1')
+        found = {}
+        for line in listing.splitlines():
+            match = re.match(r"(\S+)\s+\d+\s+\S+\s+\S+\s+(\d+) .{12} '(.*)'$", line)
+            if match and not re.match(r'/(PCBOOT|AmithlonSetup)(/|$)', match.group(3)):
+                found[match.group(3)] = match.group(1), match.group(2)
+        return found
+    before, after = names(a.iso), names(image)
+    before.pop('/isolinux/boot.cat', None)      # the list of the old boot record, not a file of the CD's
+    check(len(before) > 1000 and before == after, 'the names, modes or sizes of the CD\'s files changed: %s' % (
+        sorted(set(before.items()) ^ set(after.items()))[:10]))
+    for way, firmware in (('cd', 'bios'), ('usb', 'uefi')):
+        out = os.path.join(run, way)
+        with hw_machine(out, ['--cd', 'none', '--boot-iso', '%s:%s' % (way, image), '--firmware', firmware, '--memory',
+                              a.memory or '2048']) as machine:
+            log = wait_log(machine, out, 'supervisor: screen mode 640x480', 100)
+            machine.settle(6, 60)
+            machine.screenshot('workbench')
+        check('mounted on /medium, for reading only' in log, 'the medium is not mounted for reading only')
+        check(re.search(r'cdinit: CD-ROM drive ready', log), 'there is no CD-ROM drive for CD0:')
+        check_desktop(a, os.path.join(out, 'workbench.png'), 640, 480, (800, 600) if firmware == 'bios' else HW_SCREEN)
+    return '%d files of the AmigaOS XL CD unchanged; starts the Workbench as a disc and as a stick' % len(before)
+
+
 def exchange_files(directory):
     """Files for the Amiga with known content: a text with a long name and
     five megabytes that do not compress."""
@@ -3352,7 +4090,7 @@ def test_soak(a):
                amiga_before // 1024, amiga_after // 1024, linux[1], linux[-1], len(failed)))
 
 
-TESTS = [('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
+TESTS = [('safety', test_safety), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
          ('cdplug', test_cdplug), ('cdmulti', test_cdmulti), ('cdstrict', test_cdstrict), ('typing', test_typing), ('usb', test_usb), ('laptop', test_laptop),
          ('disks', test_disks), ('display', test_display), ('native', test_native), ('scale', test_scale),
          ('sound', test_sound), ('hda', test_hda), ('usbsound', test_usbsound),
@@ -3360,7 +4098,13 @@ TESTS = [('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd'
          ('wifi', test_wifi), ('wifibad', test_wifibad), ('wificable', test_wificable),
          ('touchpad', test_touchpad), ('keys', test_keys), ('picture', test_picture), ('picturedeep', test_picturedeep), ('power', test_power), ('pci', test_pci), ('reset', test_reset), ('f12', test_f12), ('f12_held', test_f12_held),
          ('counter', test_counter), ('clock', test_clock), ('menu', test_menu), ('log', test_log),
-         ('speed', test_speed), ('soak', test_soak), ('realdisk', test_realdisk), ('bigdisk', test_bigdisk), ('exchange', test_exchange),
+         ('speed', test_speed), ('soak', test_soak), ('realdisk', test_realdisk), ('bigdisk', test_bigdisk), ('bigffs', test_bigffs), ('bigpfs', test_bigpfs),
+         ('longline', test_longline), ('install1', test_install1), ('install2', test_install2),
+         ('install3', test_install3), ('install4', test_install4), ('install5', test_install5),
+         ('install6', test_install6), ('iso', test_iso), ('harddisk', test_harddisk), ('tui', test_tui),
+         ('installabort', test_installabort), ('bootcfg', test_bootcfg),
+         ('hdtoolbox', test_hdtoolbox), ('os39ffs', test_os39ffs), ('os39pfs', test_os39pfs),
+         ('exchange', test_exchange),
          ('pcfiles', test_pcfiles),
          ('os39', test_os39)]
 
@@ -3370,6 +4114,9 @@ def main():
     p.add_argument('tests', nargs='*', help='tests to run (default: all)')
     p.add_argument('--iso', default=os.path.join(ROOT, 'AmigaOS XL', 'AmigaOS XL.iso'),
                    help='the original AmigaOS XL CD')
+    p.add_argument('--memory', metavar='MIB',
+                   help='memory of each machine, where a test does not say (default: that of boot.py); with '
+                        '1536 two runs of --machine hw fit beside each other in a host of 8 GB')
     p.add_argument('--cpus', type=int, default=boot.DEFAULT_CPUS, metavar='N',
                    help='number of virtual CPUs in every boot (default %(default)s)')
     p.add_argument('--machine', choices=['pc', 'hw'], default='pc',
@@ -3401,7 +4148,7 @@ def main():
         sys.exit('unknown test: %s' % ', '.join(unknown))
     failures = 0
     for name, test in TESTS:
-        if a.tests and name not in a.tests:
+        if a.tests and name not in a.tests and name != 'safety':
             continue
         try:
             print('PASS %-9s %s' % (name, test(a)), flush=True)
@@ -3410,6 +4157,9 @@ def main():
         except (Failed, subprocess.CalledProcessError) as problem:
             failures += 1
             print('FAIL %-9s %s' % (name, problem), flush=True)
+            if name == 'safety':
+                print('nothing else is run', flush=True)
+                break
     return 1 if failures else 0
 
 

@@ -603,7 +603,7 @@ included, in five kernel modules and nine programs, and about 4,600 lines
 of Python that build, start and test it.
 
 ```
- QEMU -kernel            or   UEFI firmware -> boot manager on the stick
+ QEMU -kernel            or   BIOS or UEFI firmware -> GRUB on the stick, CD or disk
         \                    /
          Linux 7.2.7, unpacks the initramfs and runs
            /init        disks (or the boot medium), the log
@@ -663,6 +663,7 @@ system calls and console output.
 | Program | Source | What it does |
 | --- | --- | --- |
 | `init` | `diskinit.c` | Gives the emulator its disks ([3.6](#36-disks-and-the-cd-rom)), and on a real machine starts a log file on the boot medium. Leaves a child behind that flushes writes every second. Tells the kernel not to restart the machine at Ctrl-Alt-Del. |
+| `installer` | `installer.c` | Not in a normal start: `init` starts it in place of the later stages when the command line has `amithlon.install=disk` (puts the system on a hard disk) or `=settings` (changes the settings files). Full-screen dialogs (`tui.h`), also on a serial line with `amithlon.install_tty=ttyS0`, which is how the tests use them. [HARDDISK_INSTALL](HARDDISK_INSTALL.md). |
 | `pciinit` | `pci_init.c` | Loads `amithlon_pci` before any Linux driver is loaded, with the `amithlon_pci.` options of the kernel command line, so that a card named there stays with the Amiga. |
 | `soundinit` | `sound_init.c` | Waits for the sound cards, chooses one output among them, switches its mixer on, and sets ALSA's OSS emulation up for the emulator on that card ([3.10](#310-sound)). Says what it found and did in the log. Does nothing harmful without a sound card. |
 | `netinit` | `netinit.c` | Loads the network drivers, takes the first Ethernet interface, names it `eth0` if the kernel did not, and brings it up. Finds the address the Amiga is to use, from the network's DHCP server or from the kernel command line, and writes it to a file that the Amiga reads; a child it leaves behind does the asking, so that the boot does not wait, and renews the lease later ([3.7](#37-network)). Linux itself never has an address. If there is no network card the child waits for one, for as long as the machine runs: a USB adapter may be found late or plugged in. |
@@ -1351,6 +1352,27 @@ the files where the emulator looks, in one of two ways:
   there: it has acted on its line already. No
   other partition of any disk is opened, and `/dev` has no node for any
   disk of the machine, unless one is named:
+
+**The boot medium and an installed disk** (since 2026-12-29). GRUB
+(`mkgrub.py`) starts every medium, on a BIOS and on UEFI, with one menu
+file; what differs is in `medium.cfg` beside it. The medium is named to
+`init` in one of three ways: by partition name (a stick), as `partuuid=ID`
+(an installed disk, so that an install medium left in the PC cannot be
+taken for it), or as `iso:ID` (the CD image of `mkiso.py`: a CD-ROM or a USB
+disk with the file `PCBOOT/amithlon/media-ID`, mounted for reading only, so
+that the Amiga's boot disk is a copy in memory and there is no log file).
+
+With `amithlon.boot=auto`, which an installed disk has, `init` looks into the
+bootable partitions it gives the Amiga for `S/Startup-Sequence`
+(`amigadisk.h`, which only reads, FFS and PFS3). If one has it, the CD's
+Workbench is left out and the Amiga starts from the disk.
+
+**The emulator's command line.** The emulator reads `/proc/cmdline` itself,
+and hangs at its start, with a black screen, if that is longer than about
+500 characters *(ran: 519 started, 573 did not)*. An installed disk's line
+is. So the supervisor gives it a shorter one, without the options that are
+not for it, in a mount namespace of its own (`supervisor/cmdline.h`, test
+`longline`).
 
 **Disks of the machine** (`amithlon.disk=`, since 2026-10-14;
 [REAL_HARDWARE](REAL_HARDWARE.md), sections 5 and 13, have the rules and
