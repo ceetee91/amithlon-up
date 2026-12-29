@@ -4100,14 +4100,14 @@ def fat_offset(image, number):
         return struct.unpack('<Q', f.read(8))[0] * 512
 
 
-def test_prebuilt(a):
+def test_prebuilt(a, firmware='uefi'):
     """The stick that is given away (make prebuilt): nothing of Amithlon on
     it until the PC has made it from the CD image and the 1.31 update the
     user copies onto it. Starts it twice: the first start makes the
     emulator's files, the boot disk, the CD and PC0:AmithlonSetup; the second
     finds everything made and changes nothing."""
     check(a.machine == 'hw', 'prebuilt runs with --machine hw')
-    run = directory_for('prebuilt')
+    run = directory_for('prebuilt' if firmware == 'uefi' else 'prebuilt-' + firmware)
     given = os.path.join(HERE, 'build', 'amithlon-prebuilt.img')
     check(os.path.exists(given), 'no %s: make prebuilt builds it' % given)
     stick = os.path.join(run, 'stick.img')
@@ -4119,7 +4119,8 @@ def test_prebuilt(a):
     for start in ('first', 'second'):
         where = os.path.join(run, start)
         started = time.time()
-        with hw_machine(where, ['--stick', stick, '--cd', 'none', '--memory', a.memory or '2048']) as machine:
+        with hw_machine(where, ['--stick', stick, '--cd', 'none', '--memory', a.memory or '2048',
+                                '--firmware', firmware]) as machine:
             log = wait_log(machine, where, 'supervisor: screen mode', 900)
             # The emulator resets the Amiga once early on; the Workbench
             # comes about three minutes later under TCG.
@@ -4141,11 +4142,16 @@ def test_prebuilt(a):
     expected = sum(1 for field in recipe if field[0] == 'file')
     found = sum(1 for line in listing.splitlines() if line.strip() and not line.endswith('/'))
     check(found >= expected, 'PC0:AmithlonSetup has %d files, the recipe makes %d' % (found, expected))
-    return 'first start %d s: payload, boot disk, CD, update and PC0:AmithlonSetup (%d files) made; second start %d s, ' \
+    return firmware.upper() + ': first start %d s: payload, boot disk, CD, update and PC0:AmithlonSetup (%d files) made; second start %d s, ' \
            'nothing made again' % (logs[0][1], found, logs[1][1])
 
 
-TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
+
+def test_prebuiltbios(a):
+    """test_prebuilt on a PC with a BIOS: GRUB from the stick's block 0."""
+    return test_prebuilt(a, 'bios')
+
+TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('prebuiltbios', test_prebuiltbios), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
          ('cdplug', test_cdplug), ('cdmulti', test_cdmulti), ('cdstrict', test_cdstrict), ('typing', test_typing), ('usb', test_usb), ('laptop', test_laptop),
          ('disks', test_disks), ('display', test_display), ('native', test_native), ('scale', test_scale),
          ('sound', test_sound), ('hda', test_hda), ('usbsound', test_usbsound),
