@@ -11,7 +11,8 @@
  *     needs its own driver, bochs, which is loaded here. That driver can
  *     switch to any resolution.
  *   - The graphics chip that the firmware's picture is on gets its own
- *     driver, if it is an AMD chip (amdgpu), an Intel chip (i915; the
+ *     driver, if it is an AMD chip (amdgpu; radeon for those before 2012,
+ *     which amdgpu does not know), an Intel chip (i915; the
  *     Atoms' GMA 500, 600 and 3600 gma500) or an NVIDIA chip (nouveau), and
  *     that driver takes the screen over from simpledrm. It knows the
  *     panel's modes and is what sets the brightness of a laptop's panel
@@ -24,7 +25,7 @@
  *     is loaded, and never one for the other chip, which would have no
  *     monitor or only the outside socket.
  *     The driver is loaded with the modules it needs, in the order
- *     mkinitramfs.py wrote into /gpu/amdgpu, /gpu/i915, /gpu/gma500_gfx or
+ *     mkinitramfs.py wrote into /gpu/amdgpu, /gpu/radeon, /gpu/i915, /gpu/gma500_gfx or
  *     /gpu/nouveau.
  *     amdgpu only if its firmware directory is on the boot medium (or in
  *     /lib/firmware): without its files the chip cannot start, and by then
@@ -58,7 +59,7 @@
  *   too (sound_after_nouveau()).
  *
  *   amithlon.display=bochs loads bochs even if the firmware's picture is
- *   there (it then takes the card over), amithlon.display=amdgpu, =i915,
+ *   there (it then takes the card over), amithlon.display=amdgpu, =radeon, =i915,
  *   =gma500 or =nouveau loads that driver even without such a chip, with
  *   its picture or not, or its firmware, and amithlon.display=firmware
  *   loads none of them.
@@ -121,7 +122,8 @@ struct gpu {
     const char *parameters;     /* ours, before those */
     const char *firmware;       /* the directory of firmware it cannot start without, or 0 */
     const char *optional;       /* the firmware it can do without, for the log, or 0 */
-    const char *devices;        /* only these chips of its maker (device IDs, each followed by a space), or 0 */
+    const char *devices;        /* only these chips of its maker (device IDs, each followed by a space; or the
+                                 * name of a file with them), or 0 */
 };
 
 /* The first entry that fits a chip is its driver, so gma500 comes before
@@ -129,7 +131,12 @@ struct gpu {
  * Cedarview, the table of drivers/gpu/drm/gma500/psb_drv.c) are Intel
  * chips that i915 does not take. */
 static const struct gpu gpus[] = {
-    {"amdgpu", "AMD", "0x1002", "/gpu/amdgpu", "amdgpu.", "dcdebugmask=0x410", "amdgpu", 0, 0},
+    /* AMD's chips before amdgpu's: before amdgpu, for its list is the short
+     * one. amdgpu is told to take the first two generations it knows, of
+     * which it would leave some to radeon. */
+    {"radeon", "AMD", "0x1002", "/gpu/radeon", "radeon.", "", "radeon", 0, "/gpu/radeon.ids"},
+    {"amdgpu", "AMD", "0x1002", "/gpu/amdgpu", "amdgpu.", "dcdebugmask=0x410 si_support=1 cik_support=1",
+     "amdgpu", 0, 0},
     {"gma500", "Intel", "0x8086", "/gpu/gma500_gfx", "gma500_gfx.", "", 0, 0,
      "8108 8109 4100 4101 4102 4103 4104 4105 4106 4107 4108 0be0 0be1 0be2 0be3 0be4 0be5 0be6 0be7 0be8 "
      "0be9 0bea 0beb 0bec 0bed 0bee 0bef "},
@@ -678,12 +685,18 @@ static int card_monitor(unsigned int number)
  * list of devices, in it? */
 static int gpu_fits(const struct gpu *gpu, const struct chip *chip)
 {
+    static char file[8192];
     const char *device = chip->ids, *listed = gpu->devices;
 
     if (!text_equal(chip->vendor, gpu->vendor))
         return 0;
     if (!listed)
         return 1;
+    if (*listed == '/') {
+        if (read_small(listed, file, sizeof(file)) <= 0)
+            return 0;
+        listed = file;
+    }
     while (*device && *device != ':')
         ++device;
     if (*device)

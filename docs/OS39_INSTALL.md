@@ -12,6 +12,8 @@ and used such a disk. The `os39` test of `runtime/regress.py` runs the
 setup step on an installed disk at every run. Section 6 lists what was not
 tried.
 
+On a PC's own hard disk: [HARDDISK_INSTALL](HARDDISK_INSTALL.md).
+
 Each statement is marked with where it comes from, as in
 [ARCHITECTURE](ARCHITECTURE.md): *(ran it)* means it was done on
 2026-10-11 with the image built from `runtime/`, under KVM, by the agent

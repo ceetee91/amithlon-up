@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Build the image of a USB stick that starts Amithlon on a real PC.
+"""Build the image of a USB stick that starts Amithlon on a real PC, or of
+a hard disk that does.
 
     python3 mkusb.py                      # build/amithlon-usb.img
+    python3 mkusb.py --harddisk 60000 --iso "AmigaOS XL.iso" -o build/disk.img
     python3 mkusb.py --work-size 2048 --iso "../AmigaOS XL/AmigaOS XL.iso"
 
 The result is an image *file*. This script never writes to a device;
@@ -12,14 +14,21 @@ The image has a GPT partition table. Its first partition is an EFI system
 partition named AMITHLON with a FAT32 file system, which every operating
 system can read and write. On it:
 
-    EFI/BOOT/BOOTX64.EFI          the boot manager (systemd-boot), which UEFI
-                                  firmware starts from a removable medium
-    loader/loader.conf            its settings: how long the menu waits
-    EFI/Linux/AMITHLON.EFI        the kernel (kernel-build/), the initramfs
-                                  (make initramfs) and the kernel command
-                                  line of every menu entry, in one EFI
-                                  program with an 8.3 name (one_file(),
-                                  profiles())
+    EFI/BOOT/BOOTX64.EFI          GRUB, which UEFI firmware starts from a
+                                  removable medium. For a BIOS it is in the
+                                  first block and a small partition of its
+                                  own behind the partition table (mkgrub.py)
+    amithlon/grub/grub.cfg        its menu (grub_entries())
+    amithlon/boot.cfg             the user's settings for it, plain text
+    amithlon/vmlinuz              the kernel (kernel-build/)
+    amithlon/initramfs.cpio.gz    the initramfs (make initramfs)
+    amithlon/install/             what the installer puts on a hard disk
+                                  beside copies of these files
+    EFI/Linux/AMITHLON.EFI        kernel, initramfs and the command line of
+                                  every menu entry in one EFI program
+                                  (one_file(), profiles()), the other way
+                                  for UEFI; with --boot-loader systemd the
+                                  only one
     amithlon/options.txt          more options for every start, plain text,
                                   which /init adds to the kernel command
                                   line (userspace/diskinit.c, options_file)
@@ -70,6 +79,8 @@ import subprocess
 import sys
 
 import mkdisk
+import mkgrub
+import safety
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIB = 1024 * 1024
@@ -85,6 +96,16 @@ STUBS = ['/usr/lib/systemd/boot/efi/linuxx64.efi.stub',
 ONE_FILE = 'EFI/Linux/AMITHLON.EFI'     # a name of 8.3 letters on purpose (one_file())
 MENU_ID = 'amithlon.efi'                # what systemd-boot calls its first entry
 OPTIONS_FILE = 'amithlon/options.txt'   # userspace/diskinit.c reads it (options_file)
+BOOT_FILE = 'amithlon/boot.cfg'         # GRUB reads it (mkgrub.py)
+# A disk made by the installer or --harddisk.
+SYSTEM_MIB = 2048               # its first partition
+EXCHANGE_MIB = 1024
+INSTALLED_LABEL = 'AMITHLONHD'  # not the stick's: both may be in one machine
+INSTALLED_FIRST = 2048         # MiB of its DH0:
+AMIGA_DISK = '414D4947-4100-4F53-8D69-74686C6F6E00'     # the type of the Amiga's partition: our own (installer.c)
+INSTALLED_PRIORITY = -5         # of its first Amiga partition: below the CD's Workbench (-2), so
+                                # that a disk not formatted yet does not stop the start
+BIOS_BOOT = '21686148-6449-6E6F-744E-656564454649'      # the partition type for GRUB's core.img
 
 # The kernel command line of a real machine. What is not here on purpose:
 # memmap= (the Amiga's memory is allocated when amithlon_compat loads, see
@@ -657,6 +678,7 @@ def run(command, **options):
 
 def mtools(image, command, *arguments):
     """Runs one mtools command on the partition inside the image file."""
+    safety.image(image)
     return run([command, '-i', '%s@@%d' % (image, PARTITION_START)] + list(arguments),
                env=dict(os.environ, MTOOLS_SKIP_CHECK='1'))
 
@@ -954,6 +976,117 @@ def entries(a):
     }, **more)
 
 
+LIVE_TITLE = 'Amithlon, the CD\'s own small Workbench (to install or repair AmigaOS)'
+
+
+def grub_entries(a):
+    """The same menu entries for GRUB (mkgrub.menu), with the medium and
+    the disks as the menu's variables, which medium.cfg sets on a disk that
+    the installer made; and the entries only GRUB's menu has."""
+    disks = ','.join(([] if not a.exchange_size else ['partlabel=' + EXCHANGE_NAME]) + a.amiga_disk)
+    result = []
+    for ident, title, options in profiles(a):
+        words = []
+        for word in options.split():
+            if word == 'amithlon.medium=' + PARTITION_NAME:
+                word = 'amithlon.medium=$medium'
+            elif disks and word == 'amithlon.disk=' + disks:
+                continue                # the menu adds it ($extra)
+            words.append(word)
+        result.append((ident, 'Amithlon' + (', ' + title if title else ''), ' '.join(words), ident != 'careful', None))
+    normal = result[0][2]
+    from_cd, from_disk = '[ "$installed" = no ]', '[ "$installed" = yes ]'
+    if a.install_medium:
+        # The CD: the installer first, and nothing can be saved on it. The
+        # disk that is installed from it gets this same file.
+        return ([('install', 'Install Amithlon on a disk of this PC', normal + ' amithlon.install=disk', True, from_cd),
+                 ('amithlon', 'Try Amithlon without installing it (nothing is kept)', normal, True, from_cd),
+                 result[0][:4] + (from_disk,),
+                 ('live', LIVE_TITLE, normal + ' amithlon.live', True, from_disk)] + result[1:] +
+                [('settings', 'Settings of this system ...', normal + ' amithlon.install=settings', True,
+                  from_disk)]), disks
+    result.append(('install', 'Install Amithlon on a disk of this PC ...', normal + ' amithlon.install=disk',
+                   True, from_cd))
+    result.append(('settings', 'Settings of this system ...', normal + ' amithlon.install=settings', True, None))
+    result.insert(1, ('live', LIVE_TITLE, normal + ' amithlon.live', True, from_disk))
+    return result, disks
+
+
+def boot_programs(a, scratch, files, texts, kernel, initrd, chain=None):
+    """Adds what GRUB needs to the files of a medium: its programs, its
+    menu, and the kernel and the initramfs as files of their own."""
+    programs = mkgrub.build(os.path.join(scratch, 'grub'), a.grub_dir)
+    entries, disks = grub_entries(a)
+    files += [(os.path.join(programs, 'bootx64.efi'), 'EFI/BOOT/BOOTX64.EFI'),
+              (kernel, 'amithlon/vmlinuz'), (initrd, 'amithlon/initramfs.cpio.gz')]
+    texts['amithlon/grub/grub.cfg'] = mkgrub.menu(entries, PARTITION_NAME, disks, a.timeout, a.entry, chain)
+    texts[BOOT_FILE] = mkgrub.BOOT_CFG
+    files += install_files(a, scratch)
+
+
+def install_files(a, scratch):
+    """What the installer (userspace/installer.c) writes to a disk, made
+    here because the PC it runs on has no tools: (source, name) pairs for
+    amithlon/install/ on every medium that can install.
+
+        boot.img, core.img   GRUB for block 0 and for CORE_SECTOR
+        bootx64.efi          GRUB for UEFI, as a disk has it
+        system.fat           the beginning of an empty FAT32 volume of
+                             SYSTEM_MIB: all of it that is not zeros
+        exchange.fat         the same of the exchange volume, EXCHANGE_MIB,
+                             with the blocks that make it PC0:
+        ffs.rdb, pfs3.rdb    the beginning of an Amiga disk: a partition
+                             table with one partition, and the file system
+        layout               the sizes, for the installer to check
+    """
+    programs = mkgrub.build(os.path.join(scratch, 'grub'), a.grub_dir)
+    made = [(os.path.join(programs, name), name) for name in ('boot.img', 'core.img', 'bootx64.efi')]
+    template = os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
+
+    def head(image, name):
+        """The image up to its last block that is not zeros."""
+        with open(image, 'rb') as f:
+            data = f.read(16 * MIB)
+        data = data.rstrip(b'\0')
+        data += bytes(-len(data) % 4096)
+        with open(os.path.join(scratch, name), 'wb') as f:
+            f.write(data)
+        made.append((os.path.join(scratch, name), name))
+        os.unlink(image)
+
+    volume = os.path.join(scratch, 'volume')
+    with open(volume, 'wb') as f:
+        f.truncate(SYSTEM_MIB * MIB)
+    run(['mkfs.vfat', '-F', '32', '-s', '8', '-R', '32', '-n', INSTALLED_LABEL, '-S', '512', volume])
+    head(volume, 'system.fat')
+    with open(volume, 'wb') as f:
+        f.truncate(EXCHANGE_MIB * MIB)
+    mkdisk.fat_volume(volume, 0, EXCHANGE_MIB * MIB, EXCHANGE_NAME, template, a.fat95)
+    head(volume, 'exchange.fat')
+    for system, options in (('ffs', ['--filesystem']), ('pfs3', ['--fs', 'pfs3'])):
+        if system == 'pfs3' and not os.path.exists(mkdisk.PFS3_PROGRAM):
+            print('no extra/pfs3aio (getpfs3.py fetches it): the installer will not offer PFS3')
+            continue
+        run([sys.executable, os.path.join(HERE, 'mkdisk.py'), volume, '--size', '64', '--name', 'DH0',
+             '--boot-priority', str(INSTALLED_PRIORITY), '--template', template] + options)
+        head(volume, system + '.rdb')
+    with open(os.path.join(scratch, 'layout'), 'w') as f:
+        f.write('system=%d\nexchange=%d\ncore=%d\n' % (SYSTEM_MIB, EXCHANGE_MIB, mkgrub.CORE_SECTOR))
+    made.append((os.path.join(scratch, 'layout'), 'layout'))
+    return [(source, 'amithlon/install/' + name) for source, name in made]
+
+
+def bios_boot_code(image, programs):
+    """Block 0's code and core.img, into an image file."""
+    safety.image(image)
+    with open(image, 'r+b') as f:
+        with open(os.path.join(programs, 'boot.img'), 'rb') as code:
+            f.write(code.read())
+        f.seek(mkgrub.CORE_SECTOR * 512)
+        with open(os.path.join(programs, 'core.img'), 'rb') as code:
+            f.write(code.read())
+
+
 def payload_missing(a):
     """True when the initramfs was built without the original files
     (mkinitramfs.py --no-payload, which says so in OUTPUT.payload)."""
@@ -979,19 +1112,85 @@ def complete_initrd(a, scratch):
     return path
 
 
-def build(a):
-    if a.screen_mode not in ('largest', 'firmware') and not re.fullmatch(r'\d+x\d+', a.screen_mode):
-        sys.exit('--screen-mode: largest, firmware or a size such as 1920x1080, not %s' % a.screen_mode)
+def harddisk(a):
+    """An image of a whole hard disk, as the installer makes one, for
+    writing to a disk with dd: --harddisk MIB. Space of the real disk
+    behind it stays unused."""
+    import uuid
+    scratch = a.output + '.parts'
+    shutil.rmtree(scratch, ignore_errors=True)
+    os.makedirs(scratch)
+    a.disk = a.disk or os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
+    a.fat95 = a.fat95 or os.path.join(a.payload, 'uaefiles', 'fat95')
+    a.exchange_size, a.work_size, a.stub = 0, 0, None
+    files = [(source, name) for source, name in medium_files(a, scratch)
+             if not name.startswith('amithlon/install/') and name != ONE_FILE]
+    amiga = a.harddisk - 1 - SYSTEM_MIB - EXCHANGE_MIB - 1
+    if amiga < 256:
+        sys.exit('--harddisk: at least %d MiB' % (SYSTEM_MIB + EXCHANGE_MIB + 258))
+    if sum(os.path.getsize(source) for source, _ in files) > (SYSTEM_MIB - 64) * MIB:
+        sys.exit('the files do not fit the disk\'s first partition of %d MiB' % SYSTEM_MIB)
+    idents = [str(uuid.uuid4()) for _ in range(3)]
+    config = os.path.join(scratch, 'medium.cfg')
+    with open(config, 'w') as f:
+        f.write("# This disk, by the identifiers of its partitions. Written by mkusb.py --harddisk.\n"
+                "set medium='partuuid=%s'\nset disks='partuuid=%s,partuuid=%s'\n"
+                "set extra='amithlon.boot=auto'\nset installed=yes\n" % (idents[0], idents[2], idents[1]))
+    files.append((config, 'amithlon/grub/medium.cfg'))
+    starts = [PARTITION_START, PARTITION_START + SYSTEM_MIB * MIB, PARTITION_START + (SYSTEM_MIB + EXCHANGE_MIB) * MIB]
+    image = a.output + '.tmp'
+    with open(image, 'wb') as f:
+        f.truncate(a.harddisk * MIB)
+    line = '%d : start=%d, size=%d, type=%s, name=%s, uuid=%s\n'
+    run(['sfdisk', '--quiet', image], input='label: gpt\nfirst-lba: %d\n' % mkgrub.CORE_SECTOR +
+        line % (1, starts[0] // 512, SYSTEM_MIB * 2048, 'uefi', INSTALLED_LABEL, idents[0]) +
+        line % (2, starts[1] // 512, EXCHANGE_MIB * 2048, BASIC_DATA, 'AMIEXCHHD', idents[1]) +
+        line % (3, starts[2] // 512, amiga * 2048, AMIGA_DISK, 'AMIGAHD', idents[2]) +
+        '4 : start=%d, size=%d, type=%s, name=BIOSBOOT\n' % (mkgrub.CORE_SECTOR, mkgrub.CORE_BLOCKS, BIOS_BOOT))
+    bios_boot_code(image, os.path.join(scratch, 'grub'))
+    template = os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
+    mkdisk.fat_volume(image, starts[1], EXCHANGE_MIB * MIB, EXCHANGE_NAME, template, a.fat95)
+    run(['mkfs.vfat', '-F', '32', '-s', '8', '-R', '32', '-n', INSTALLED_LABEL, '-S', '512', '--offset',
+         str(starts[0] // 512), image, str(SYSTEM_MIB * 1024)])
+    if a.amiga_layout == 'prepared':
+        rdb = os.path.join(scratch, 'amiga.hdf')
+        parts = 'DH0:%d,DH1' % INSTALLED_FIRST if amiga > INSTALLED_FIRST + 128 else 'DH0'
+        run([sys.executable, os.path.join(HERE, 'mkdisk.py'), rdb, '--size', str(amiga), '--parts', parts,
+             '--boot-priority', str(INSTALLED_PRIORITY), '--template', template] +
+            (['--fs', 'pfs3'] if a.amiga_fs == 'pfs3' else ['--filesystem']))
+        with open(rdb, 'rb') as source, open(image, 'r+b') as f:
+            f.seek(starts[2])
+            f.write(source.read(MIB))
+    put_files(image, files)
+    os.replace(image, a.output)
+    shutil.rmtree(scratch, ignore_errors=True)
+
+
+def put_files(image, files, directories=('EFI', 'EFI/BOOT', 'amithlon', 'amithlon/shared')):
+    """Copies the files into the first partition of an image."""
+    directories = list(directories)
+    for _, name in files:
+        parts = name.split('/')[:-1]
+        directories += [path for path in ('/'.join(parts[:depth + 1]) for depth in range(len(parts)))
+                        if path not in directories]
+    for directory in directories:
+        mtools(image, 'mmd', '::' + directory)
+    for source, name in files:
+        mtools(image, 'mcopy', source, '::' + name)
+
+
+def medium_files(a, scratch):
+    """Everything the first partition of a stick holds, and the CD below
+    PCBOOT (mkiso.py): (source, name) pairs. What has to be made is made in
+    the directory `scratch`."""
     a.disk = a.disk or os.path.join(a.payload, 'uaefiles', 'diskfile_haage')
     a.fat95 = a.fat95 or os.path.join(a.payload, 'uaefiles', 'fat95')
     for path in (a.kernel, a.initrd, a.disk):
         if not os.path.exists(path):
             sys.exit('%s is missing%s' % (path, ': run extract_payload.py' if path.startswith(a.payload) else ''))
-    loader = a.loader or find_loader()
+    systemd = a.boot_loader == 'systemd'
+    loader = (a.loader or find_loader()) if systemd else None
 
-    scratch = a.output + '.parts'
-    shutil.rmtree(scratch, ignore_errors=True)
-    os.makedirs(scratch)
     initrd = complete_initrd(a, scratch)
     work = a.image
     if not work and a.work_size:
@@ -999,7 +1198,9 @@ def build(a):
         run([sys.executable, os.path.join(HERE, 'mkdisk.py'), work, '--size', str(a.work_size),
              '--name', 'DH1'])
 
-    files = [(loader, 'EFI/BOOT/BOOTX64.EFI'), (a.disk, 'amithlon/boot.hdf')]
+    files = [(a.disk, 'amithlon/boot.hdf')]
+    if systemd:
+        files.insert(0, (loader, 'EFI/BOOT/BOOTX64.EFI'))
     if work:
         files.append((work, 'amithlon/work.hdf'))
     if a.iso:
@@ -1016,29 +1217,37 @@ def build(a):
     menu = profiles(a)
     # The default entry is the first anyway, also where loader.conf cannot
     # be read (one_file()); "default" is there for --entry.
-    chosen = [ident for ident, _, _ in menu]
+    chosen = [ident for ident, _, _ in menu] + ([] if systemd else ['install', 'settings'])
     if a.entry not in chosen:
         sys.exit('--entry: one of %s, not %s' % (', '.join(chosen), a.entry))
     default = MENU_ID + ('' if a.entry == chosen[0] else '@' + a.entry)
-    texts = {'loader/loader.conf': 'default %s\ntimeout %d\nconsole-mode keep\neditor yes\n' % (default, a.timeout),
-             'amithlon/README.txt': README,
+    texts = {'amithlon/README.txt': README,
              OPTIONS_FILE: OPTIONS + ''.join(line.strip() + '\n' for line in a.options),
              'amithlon/wifi.txt': WIFI % (quoted(a.wifi_ssid), quoted(a.wifi_password), a.wifi_country)}
     # The whole system is one EFI program, so it needs systemd's stub, and
     # systemd 257 or later for the menu entries in it ("profiles").
-    stub = a.stub or next((path for path in STUBS if os.path.exists(path)), None)
-    if not stub:
+    # With GRUB that file is a second way to start, for UEFI only, and is
+    # left out where the stub is missing.
+    stub = None if a.install_medium or a.harddisk else a.stub or next((path for path in STUBS if os.path.exists(path)), None)
+    if systemd:
+        texts['loader/loader.conf'] = 'default %s\ntimeout %d\nconsole-mode keep\neditor yes\n' % (default, a.timeout)
+    else:
+        boot_programs(a, scratch, files, texts, kernel=a.kernel, initrd=initrd, chain=stub and '/' + ONE_FILE)
+    if not stub and systemd:
         sys.exit('systemd-stub was not found (looked for %s); install it (systemd-boot, or '
                  'systemd-ukify on some distributions) or name one with --stub' % ', '.join(STUBS))
     for program, what in ((stub, '--stub'), (loader, '--loader')):
+        if not program:
+            continue
         version = systemd_version(program)
         if version is None:
             print('warning: %s does not say which systemd it is from; the menu needs 257 or later' % program)
         elif version < 257:
             sys.exit('%s is from systemd %d, and the stick\'s menu entries need 257 or later (UKI '
                      'profiles); name a newer one with %s' % (program, version, what))
-    one_file(stub, a.kernel, initrd, menu, os.path.join(scratch, 'amithlon.efi'))
-    files.append((os.path.join(scratch, 'amithlon.efi'), ONE_FILE))
+    if stub:
+        one_file(stub, a.kernel, initrd, menu, os.path.join(scratch, 'amithlon.efi'))
+        files.append((os.path.join(scratch, 'amithlon.efi'), ONE_FILE))
     for name, text in texts.items():
         path = os.path.join(scratch, name.replace('/', '_'))
         with open(path, 'w', newline='\r\n' if name.endswith('.txt') else '\n') as f:
@@ -1046,6 +1255,20 @@ def build(a):
         files.append((path, name))
     blobs, a.firmware_missing = firmware(a, scratch)
     files += blobs
+    return files
+
+
+def build(a):
+    for path in (a.output, a.output + '.tmp', a.disk, a.image, a.iso, a.kernel, a.initrd):
+        if path:
+            safety.image(path)
+    if a.screen_mode not in ('largest', 'firmware') and not re.fullmatch(r'\d+x\d+', a.screen_mode):
+        sys.exit('--screen-mode: largest, firmware or a size such as 1920x1080, not %s' % a.screen_mode)
+    scratch = a.output + '.parts'
+    shutil.rmtree(scratch, ignore_errors=True)
+    os.makedirs(scratch)
+    systemd = a.boot_loader == 'systemd'
+    files = medium_files(a, scratch)
 
     # Room for the files, the two FATs (4 bytes a cluster, twice; a small
     # volume has clusters of 512 bytes), the log, and whatever --free adds;
@@ -1058,14 +1281,21 @@ def build(a):
     exchange = a.exchange_size * MIB
     with open(image, 'wb') as f:
         f.truncate(PARTITION_START + size + exchange + MIB)     # the last MiB holds the backup partition table
-    table = 'label: gpt\nstart=%d, size=%d, type=uefi, name=%s\n' % (
-        PARTITION_START // 512, size // 512, PARTITION_NAME)
+    # GRUB's core.img is in blocks 34 to 2047, which no stick used before:
+    # the partitions that have started machines so far stay where they were.
+    table = 'label: gpt\nfirst-lba: %d\n1 : start=%d, size=%d, type=uefi, name=%s\n' % (
+        mkgrub.CORE_SECTOR, PARTITION_START // 512, size // 512, PARTITION_NAME)
+    if not systemd:
+        table += '4 : start=%d, size=%d, type=%s, name=BIOSBOOT\n' % (
+            mkgrub.CORE_SECTOR, mkgrub.CORE_BLOCKS, BIOS_BOOT)
     if exchange:
         # Behind the partition the machine starts from, which stays where
         # it was on every stick that has started a machine so far.
-        table += 'start=%d, size=%d, type=%s, name=%s\n' % (
+        table += '2 : start=%d, size=%d, type=%s, name=%s\n' % (
             (PARTITION_START + size) // 512, exchange // 512, BASIC_DATA, EXCHANGE_NAME)
     run(['sfdisk', '--quiet', image], input=table)
+    if not systemd:
+        bios_boot_code(image, os.path.join(scratch, 'grub'))
     if exchange:
         mkdisk.fat_volume(image, PARTITION_START + size, exchange, EXCHANGE_NAME,
                           os.path.join(a.payload, 'uaefiles', 'diskfile_haage'), a.fat95)
@@ -1077,15 +1307,7 @@ def build(a):
     # partition for FAT32 (mkdisk.fat32_cluster).
     run(['mkfs.vfat', '-F', '32', '-s', str(mkdisk.fat32_cluster(size // 512)), '-n', PARTITION_NAME, '-S', '512',
          '--offset', str(PARTITION_START // 512), image, str(size // 1024)])
-    directories = ['EFI', 'EFI/BOOT', 'loader', 'amithlon', 'amithlon/shared']
-    for _, name in files:
-        parts = name.split('/')[:-1]
-        directories += [path for path in ('/'.join(parts[:depth + 1]) for depth in range(len(parts)))
-                        if path not in directories]
-    for directory in directories:
-        mtools(image, 'mmd', '::' + directory)
-    for source, name in files:
-        mtools(image, 'mcopy', source, '::' + name)
+    put_files(image, files, ['EFI', 'EFI/BOOT', 'loader', 'amithlon', 'amithlon/shared'])
     for name in sorted(os.listdir(a.shared_files)) if a.shared_files else []:
         mtools(image, 'mcopy', '-s', os.path.join(a.shared_files, name), '::amithlon/shared/')
     # FAT has no sparse files, so the zeros of an empty Amiga disk were
@@ -1254,6 +1476,20 @@ def parser():
                    help='the menu entry started by default: amithlon (the normal one, default), '
                         'verbose, careful, nogpu, keyboard1, keyboard2, screen. Where loader.conf '
                         'cannot be read, the normal one is started anyway')
+    p.add_argument('--boot-loader', choices=['grub', 'systemd'], default='grub',
+                   help='what starts the system: grub (default), on BIOS and UEFI machines, with '
+                        'lasting settings in amithlon/boot.cfg; or systemd, the stick as it was until '
+                        '2026-12-28, for UEFI only')
+    p.add_argument('--harddisk', type=int, default=0, metavar='MIB',
+                   help='make an image of a whole hard disk of this size in place of a stick, as the '
+                        'installer makes one: at least %d' % (SYSTEM_MIB + EXCHANGE_MIB + 258))
+    p.add_argument('--amiga-layout', choices=['prepared', 'hdtoolbox'], default='prepared',
+                   help='--harddisk: partitions for the Amiga, to be formatted there (default), or an '
+                        'empty disk for HDToolBox')
+    p.add_argument('--amiga-fs', choices=['ffs', 'pfs3'], default='ffs',
+                   help='--harddisk: the file system of prepared partitions (default %(default)s)')
+    p.set_defaults(install_medium=False)        # mkiso.py
+    p.add_argument('--grub-dir', help='the directory with GRUB\'s i386-pc and x86_64-efi (mkgrub.py)')
     p.add_argument('--loader', help='the boot manager to install as EFI/BOOT/BOOTX64.EFI '
                                     '(default: the host\'s systemd-boot, 257 or later)')
     p.add_argument('--stub', help='systemd-stub, the EFI program that the kernel, the initramfs and '
@@ -1263,6 +1499,7 @@ def parser():
 
 def main():
     a = parser().parse_args()
+    safety.image(a.output)
     if not a.kernel:
         recorded = a.initrd + '.kernel'
         if not os.path.exists(recorded):
@@ -1284,6 +1521,12 @@ def main():
     for value in a.amiga_disk_overwrite:
         if value not in values:
             sys.exit('--amiga-disk-overwrite %s names no --amiga-disk' % value)
+    if a.harddisk:
+        harddisk(a)
+        print('%s: %d MiB, a hard disk that starts Amithlon on a PC with a BIOS or UEFI. Nothing was written to '
+              'any device. docs/HARDDISK_INSTALL.md says how to put it on a disk, all of which it takes.'
+              % (a.output, a.harddisk))
+        return 0
     size, files = build(a)
     print('%s: %d MiB, partition "%s" with' % (a.output, (size + (a.exchange_size + 2) * MIB) // MIB,
                                                PARTITION_NAME))

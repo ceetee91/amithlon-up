@@ -19,9 +19,9 @@ can be created without root. Three kinds of content go in:
     with checksums, is written to OUTPUT.wifi, which also lists the
     firmware files the drivers may ask for: mkusb.py puts those on the
     stick. Without wpa_supplicant the image is built without any of it.
-  * for AMD, Intel and NVIDIA graphics chips: Linux's drivers amdgpu, i915,
+  * for AMD, Intel and NVIDIA graphics chips: Linux's drivers amdgpu, radeon, i915,
     gma500_gfx (the Atoms' GMA 500, 600 and 3600) and nouveau and the
-    modules they need, in /gpu/, with /gpu/amdgpu, /gpu/i915,
+    modules they need, in /gpu/, with /gpu/amdgpu, /gpu/radeon, /gpu/i915,
     /gpu/gma500_gfx and /gpu/nouveau listing them in the order /coreinit
     loads them. Their firmware is wanted on the
     stick as well, and OUTPUT.gpu says so in the form of OUTPUT.wifi.
@@ -44,7 +44,7 @@ DIR, FILE, CHR = 0o040000, 0o100000, 0o020000
 # Our programs. The first seven run in this order, each one setting something
 # up and starting the next; /session then starts the last three.
 PROGRAMS = ['init', 'pciinit', 'soundinit', 'netinit', 'cdinit', 'coreinit', 'session',
-            'cdbridge', 'supervisor', 'hotkeys']
+            'cdbridge', 'supervisor', 'hotkeys', 'installer']
 MODULES = ['amithlon_compat', 'amithlon_input_irq', 'amithlon_ps2', 'amithlon_sg_front', 'amithlon_pci',
            'amithlon_fb']
 
@@ -110,7 +110,7 @@ RIG_MODULES = ['bridge', 'mac80211_hwsim']
 # Graphics chips with a driver of their own (kernel-build/amithlon.config
 # says why there is one): the module, and what /coreinit is to find in the
 # directory gpu/ of the image. What it depends on is read from the module.
-GPU_DRIVERS = ['amdgpu', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu']
+GPU_DRIVERS = ['amdgpu', 'radeon', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu']
 # The firmware each may ask for. amdgpu.ko names hundreds of files in its
 # module information, but which ones a chip needs the driver works out
 # while it starts, from the versions of the chip's parts that the chip
@@ -137,7 +137,8 @@ GPU_DRIVERS = ['amdgpu', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu']
 # one: 52 MB for every chip from GA102 on, which mkusb.py puts on the
 # stick once (links.txt), and 14 MB for Turing. And nothing of the
 # chips that are part of a Tegra system, never on a PCI card.
-GPU_FIRMWARE = {'amdgpu': ['amdgpu/*'], 'i915': [], 'gma500_gfx': [], 'nouveau': [], 'virtio_gpu': []}
+# radeon asks for few files (radeon/, 2 MB in all), and gets them all.
+GPU_FIRMWARE = {'amdgpu': ['amdgpu/*'], 'radeon': ['radeon/*'], 'i915': [], 'gma500_gfx': [], 'nouveau': [], 'virtio_gpu': []}
 DMC_FIRMWARE = re.compile(r'i915/[a-z0-9_]+_dmc[a-z0-9_.]*\.bin$')
 NVIDIA_FIRMWARE = re.compile(r'nvidia/(?!gk20a/|gm20b/|gp10b/|ga10b/|tegra)(?!.*-535\.113\.01\.bin$)')
 NAMED_FIRMWARE = {'i915': DMC_FIRMWARE, 'nouveau': NVIDIA_FIRMWARE}
@@ -403,7 +404,14 @@ def graphics(a, say):
         table = ['# The modules of %s, in the order to load them. From mkinitramfs.py.' % driver]
         entries.append(('gpu/' + driver, FILE | 0o444,
                         ('\n'.join(table + ['/gpu/%s.ko' % name for name in order]) + '\n').encode(), (0, 0)))
-        named = module_facts(modules.read(driver))[1]
+        _, named, cards = module_facts(modules.read(driver))
+        if driver == 'radeon':
+            # Both drivers know the chips of 2012 and 2013. Those are
+            # amdgpu's; /coreinit reads here which are left for radeon.
+            newer = module_facts(modules.read('amdgpu'))[2] if 'amdgpu' in modules.index else []
+            left = sorted(card.split(':')[1] for card in cards if card not in newer)
+            entries.append(('gpu/radeon.ids', FILE | 0o444, ''.join(name + ' ' for name in left).encode(), (0, 0)))
+            say('graphics: radeon has %d chips that amdgpu does not have' % len(left))
         record += ['modules %s %s' % (driver, ' '.join(order))]
         wanted = GPU_FIRMWARE[driver] + (
             [name for name in named if NAMED_FIRMWARE[driver].match(name)] if driver in NAMED_FIRMWARE else [])
@@ -547,7 +555,7 @@ def main():
     p.add_argument('--wifi-drivers', default='all', metavar='LIST',
                    help='the wireless card drivers to include, with commas: %s; or all (default), '
                         'which adds 2.7 MB to the image' % ', '.join(sorted(WIFI_DRIVERS)))
-    p.add_argument('--gpu-drivers', default='amdgpu,i915,gma500_gfx,nouveau,virtio_gpu', metavar='LIST',
+    p.add_argument('--gpu-drivers', default=','.join(GPU_DRIVERS), metavar='LIST',
                    help='the graphics chip drivers to include, with commas: %s (default: all), or none'
                         % ', '.join(GPU_DRIVERS))
     p.add_argument('--firmware', default='/usr/lib/firmware',

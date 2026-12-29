@@ -29,8 +29,9 @@ What you need
 - A USB stick of 4 GB or more. Everything on it will be lost. A 2 GB
   stick takes the image with --exchange-size 256, which makes the
   exchange drive 256 MB instead of 1 GB.
-- The PC to test: x86-64 with UEFI. Secure Boot must be switched off in
-  its firmware setup. Old BIOS-only PCs do not start this stick.
+- The PC to test: x86-64, with UEFI or an older one with a BIOS. Secure
+  Boot must be switched off in its firmware setup. (With a BIOS it has only
+  been seen in a virtual machine so far.)
 
 
 Build the image
@@ -48,6 +49,20 @@ It never writes to a device. Useful additions (python3 mkusb.py --help lists all
     --timezone Europe/Madrid
                        the Amiga's time zone (default: this computer's)
     --no-cd            leave the CD image off the stick
+
+
+Install it on a hard disk
+-------------------------
+
+The stick's menu has "Install Amithlon on a disk of this PC". It ERASES a
+whole disk of the PC, after asking, and then the PC starts Amithlon without
+the stick. A CD that does the same is made with
+
+    python3 mkstick.py --cd "/path/to/AmigaOS XL.iso" --install-cd
+
+(needs xorriso too). It has your copy of AmigaOS on it: give it to nobody.
+This is new and has only run in virtual machines. The project's
+docs/HARDDISK_INSTALL.md describes it, with what to do on the Amiga then.
 
 
 Write it to the stick, and only to the stick
@@ -134,14 +149,16 @@ What is in the kit
     mkstick.py           builds the stick image (this file says how)
     extract_payload.py   takes the original files out of your CD image
     payload.sha256       what those files must be
-    mkusb.py, mkdisk.py, mkinitramfs.py
+    mkusb.py, mkiso.py, mkgrub.py, mkdisk.py, mkinitramfs.py, safety.py
                          the stick builder of the project, unchanged
     build/               the Linux kernel (bzImage) and the initramfs
                          with this project's programs and drivers, but
                          without Amithlon's files
     firmware/            firmware of network cards and graphics chips,
                          from the linux-firmware collection
-    efi/                 systemd-boot and systemd-stub, which start the
-                         kernel from the stick
+    grub/                GRUB, which starts the kernel
+    efi/                 systemd-boot and systemd-stub, a second way for UEFI
+    extra/pfs3aio        the PFS3 file system for the Amiga. This product
+                         includes software developed by Michiel Pelt.
     licenses/            the licences of all of the above
     SOURCES.txt          where the source of every part is

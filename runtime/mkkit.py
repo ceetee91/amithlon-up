@@ -6,8 +6,8 @@
 
 The kit holds this project's kernel, an initramfs without Amithlon's own
 files (mkinitramfs.py --no-payload), the firmware files the drivers in it
-may ask for, systemd-boot and systemd-stub, the scripts that make a stick
-(mkusb.py, mkdisk.py, mkinitramfs.py, extract_payload.py and the kit's own
+may ask for, GRUB, systemd-boot and systemd-stub, the PFS3 file system, the
+scripts that make a stick or an install CD (mkusb.py, mkiso.py, mkdisk.py, mkinitramfs.py, extract_payload.py and the kit's own
 mkstick.py and README.txt, from kit/), the licences of all of that and
 where its sources are. Whoever has the Amithlon CD runs mkstick.py with
 its image; extract_payload.py takes the original files out of it, and
@@ -34,13 +34,17 @@ import subprocess
 import sys
 import tarfile
 
+import getpfs3
+import mkgrub
 import mkusb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SCRIPTS = ['mkusb.py', 'mkdisk.py', 'mkinitramfs.py', 'extract_payload.py', 'payload.sha256']
+SCRIPTS = ['mkusb.py', 'mkiso.py', 'mkgrub.py', 'safety.py', 'mkdisk.py', 'mkinitramfs.py', 'extract_payload.py', 'payload.sha256']
 KIT_FILES = ['kit/mkstick.py', 'kit/README.txt']
 LICENSES = '/usr/share/licenses'
+GPL3 = ['/usr/share/licenses/spdx/GPL-3.0-or-later.txt', '/usr/share/licenses/common/GPL3/license.txt',
+        '/usr/share/common-licenses/GPL-3']
 
 SOURCES = '''Where the source of every part of this kit is
 =============================================
@@ -74,6 +78,16 @@ firmware/: files of the linux-firmware collection,
   Each file's licence is named in WHENCE (licenses/linux-firmware-whence)
   and given in licenses/linux-firmware-*. They are redistributed as they
   are, as those licences allow.
+
+grub/: GNU GRUB %(grub)s, boot programs made by runtime/mkgrub.py of the
+  project from its unchanged modules. GPL-3.0-or-later (licenses/GPL-3.0).
+  Its source: https://ftp.gnu.org/gnu/grub/ , and the changes of the
+  distribution it was taken from: %(grub_from)s
+
+extra/pfs3aio: the PFS3 file system for the Amiga, version 3.1, unchanged,
+  with source, from https://aminet.net/package/disk/misc/pfs3aio
+  BSD licence with four clauses (licenses/pfs3aio).
+  This product includes software developed by Michiel Pelt.
 
 efi/: systemd-boot and systemd-stub of systemd %(systemd)s,
   https://github.com/systemd/systemd/releases/tag/v%(systemd)s
@@ -214,6 +228,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--build', default=os.path.join(HERE, 'build'))
     p.add_argument('--firmware', default='/usr/lib/firmware')
+    p.add_argument('--grub-dir', help='as for mkusb.py')
+    p.add_argument('--grub-version', help='the version of GRUB, for SOURCES.txt (default: what grub-mkimage says)')
+    p.add_argument('--grub-from', default='the package grub of Arch Linux, '
+                   'https://gitlab.archlinux.org/archlinux/packaging/packages/grub', help='and where it is from')
+    p.add_argument('--gpl3', help='the text of the GNU GPL, version 3')
     p.add_argument('--project', default='https://github.com/m6502/amithlon', metavar='URL',
                    help='where the project is published, for SOURCES.txt')
     p.add_argument('--name', default='amithlon-kit-' + datetime.date.today().strftime('%Y%m%d'))
@@ -232,6 +251,12 @@ def main():
     with open(open_initrd + '.payload') as f:
         if f.read().strip() != 'none':
             sys.exit('%s was built with the payload' % open_initrd)
+    if not os.path.exists(getpfs3.OUTPUT):
+        sys.exit('extra/pfs3aio is missing: run getpfs3.py')
+    gpl3 = a.gpl3 or next((path for path in GPL3 if os.path.exists(path)), None)
+    if not gpl3:
+        sys.exit('the kit needs the text of GRUB\'s licence: --gpl3 FILE')
+    grub_version = a.grub_version or run([os.environ.get('GRUB_MKIMAGE', 'grub-mkimage'), '--version']).split()[-1]
     stub = next((path for path in mkusb.STUBS if os.path.exists(path)), None)
     loader = next((path for path in mkusb.LOADERS if os.path.exists(path)), None)
     if not stub or not loader:
@@ -254,6 +279,13 @@ def main():
         f.write('bzImage\n')
     copy(loader, os.path.join(kit, 'efi', 'systemd-bootx64.efi'))
     copy(stub, os.path.join(kit, 'efi', 'linuxx64.efi.stub'))
+    # GRUB, made here, so that whoever uses the kit needs none.
+    mkgrub.build(os.path.join(kit, 'grub'), a.grub_dir or mkgrub.find_grub(), '')
+    os.unlink(os.path.join(kit, 'grub', 'cd.cfg'))
+    with open(getpfs3.OUTPUT, 'rb') as f:
+        if hashlib.sha256(f.read()).hexdigest() != getpfs3.PROGRAM:
+            sys.exit('extra/pfs3aio is not what getpfs3.py fetches')
+    copy(getpfs3.OUTPUT, os.path.join(kit, 'extra', 'pfs3aio'))
     count = firmware(os.path.join(kit, 'build', 'initramfs.cpio.gz'), a.firmware, os.path.join(kit, 'firmware'))
     say('firmware: %d files from %s' % (count, a.firmware))
 
@@ -261,6 +293,8 @@ def main():
     for directory in sorted(glob.glob(os.path.join(LICENSES, 'linux-firmware*')) +
                             [os.path.join(LICENSES, 'wireless-regdb')]):
         shutil.copytree(directory, os.path.join(licenses, os.path.basename(directory)), symlinks=False)
+    copy(gpl3, os.path.join(licenses, 'GPL-3.0'))
+    copy(os.path.join(HERE, 'kit', 'licenses', 'pfs3aio'), os.path.join(licenses, 'pfs3aio'))
     source = os.path.join(HERE, 'kernel-build', 'work')
     tree = sorted(glob.glob(os.path.join(source, 'linux-*')))
     if not tree:
@@ -282,6 +316,7 @@ def main():
     with open(os.path.join(kit, 'SOURCES.txt'), 'w') as f:
         f.write(SOURCES % {'project': a.project or '(the address is given where you got this kit)', 'revision': revision, 'wifi': wifi.rstrip('\n'),
                            'kernel': os.path.basename(tree[-1]).removeprefix('linux-'),
+                           'grub': grub_version, 'grub_from': a.grub_from,
                            'systemd': mkusb.systemd_version(stub)})
 
     check_clean(kit, os.path.join(HERE, 'payload'))

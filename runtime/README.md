@@ -463,7 +463,12 @@ python3 mkusb.py --iso "../AmigaOS XL/AmigaOS XL.iso"
 python3 boot.py --machine hw --cd none --stick build/amithlon-usb.img
 ```
 
-`mkusb.py` builds the image of a stick that UEFI firmware can start: one
+`mkiso.py --iso "AmigaOS XL.iso"` builds the image of a CD, or of a stick, that
+installs the system on a PC's hard disk; `mkusb.py --harddisk MIB` builds such a
+disk as a file ([HARDDISK_INSTALL](../docs/HARDDISK_INSTALL.md)). Both need GRUB's
+modules for `i386-pc` and `x86_64-efi` (`mkgrub.py`), as the stick does.
+
+`mkusb.py` builds the image of a stick that a BIOS or UEFI firmware can start: one
 FAT32 partition with a boot manager (the host's systemd-boot), one EFI
 program with the kernel, the initramfs and every menu entry's options
 (`EFI/Linux/AMITHLON.EFI`), `amithlon/options.txt` for more options, and
@@ -925,7 +930,10 @@ arguments have changed, nothing says so: run `regress.py`.
 | `mkdisk.py`, `mkos39.py` | Make an empty Amiga disk image, or a FAT volume for exchanging files; install AmigaOS 3.9 on one. |
 | `mksetupcd.py`, `amiga/` | The setup CD: its builder, and the Amiga-side scripts (`install`, `Start-Network`, `Configure-Network`) and network files that go on it; the `reboot` command comes from the update archive. Also in `amiga/`: `pcitest_x86.c`, the x86 test driver of the `pci` test; `ahiplay.s`, a 68k test player used for the sound measurements; and `scsicmd.s`, a 68k program that sends the CD-ROM drive one SCSI command, used by the `cdcmd`, `cdusb` and `cdstrict` tests. |
 | `wavcheck.py`, `soundtest.py` | Sound recordings: level and tone of one, and a test signal with a comparison that finds dropouts, repeats and lost samples. |
-| `mkusb.py` | Builds the image of a USB stick that starts the system on a real PC. |
+| `mkusb.py` | Builds the image of a USB stick that starts the system on a real PC, or of an installed hard disk (`--harddisk`). |
+| `mkiso.py` | Builds the image of the CD (or stick) that installs the system on a hard disk. |
+| `mkgrub.py`, `getpfs3.py` | GRUB's boot programs and menu; fetches the PFS3 file system. |
+| `safety.py` | Refuses devices wherever the scripts take the name of an image. |
 | `mkkit.py`, `kit/` | The stick kit for testers ([4.13](#413-the-stick-kit-for-testers)), and the two files of it that are not here otherwise: `mkstick.py` and `README.txt`. |
 | `payload/`, `build/`, `disk/` | Not in git: the original files, build output, and your Amiga disk images. Nor are `kernel-build/work/` and `wifi-build/work/`, or anything third-party: the firmware of wireless cards goes from the build host straight onto a stick. |
 

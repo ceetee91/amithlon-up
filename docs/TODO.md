@@ -88,11 +88,13 @@ worked on and is not listed. A laptop's keys, the MacBook trackpad and
   adapter, first with `:ro`; a partition of the laptop's own disk.
 - **A stick plugged in while the Amiga runs** is not seen: disks are
   looked for at the start.
-- **Partitioning with HDToolBox** on a disk given to the Amiga: it lists
-  the disks; nobody has partitioned one with it here.
-- **Installing to the machine's own disk** in place of the stick. No
-  installer; [REAL_HARDWARE](REAL_HARDWARE.md), section 13, says what it
-  takes.
+- **Partitioning with HDToolBox** works with its default setup (test
+  `hdtoolbox`, 2026-12-29); storing a file system with it has not been tried.
+- **Installing to the machine's own disk** exists since 2026-12-29
+  ([HARDDISK_INSTALL](HARDDISK_INSTALL.md)) and has only run in QEMU. To
+  try: any real PC with a BIOS, and one with UEFI. Not built: installing
+  beside Windows or Linux, updating an installed disk without erasing it,
+  Secure Boot, disks with 4096-byte blocks.
 - **A switch-off in the Workbench.** `PowerOff` and `RestartPC` are Shell
   commands; there is no icon or menu entry.
 - **Colour video in a window.** The ACTION player shows videos in grey in

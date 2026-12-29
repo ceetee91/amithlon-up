@@ -71,6 +71,7 @@
 #include "ps2.h"
 #include "power.h"
 #include "disks.h"
+#include "cmdline.h"
 
 /* The clone flags of the threads the emulator starts: its own workers share
  * memory, filesystem state and signal handlers; the threads of its sound
@@ -198,6 +199,7 @@ static void emulator_start(void)
     if (ptrace(PTRACE_TRACEME, 0, 0, 0) == 0) {
         /* Wait here until the supervisor has set its tracing options. */
         (void)sys(__NR_kill, sys(__NR_getpid), SIGSTOP);
+        cmdline_prepare_emulator();
         if (affinity_apply() == 0 && filter_install() == 0 && ps2_prepare_emulator() == 0 &&
             tsc_prepare_emulator() == 0 && disks_prepare_emulator() == 0)
             (void)execute(EMULATOR);

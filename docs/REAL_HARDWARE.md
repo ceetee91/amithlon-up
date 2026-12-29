@@ -95,14 +95,19 @@ python3 mkusb.py                         # writes build/amithlon-usb.img
 | `--options TEXT` | Options written into `amithlon/options.txt` on the stick, which every start but the careful one adds (below). They can be changed there later; the kernel's own options cannot go there. |
 | `--entry NAME` | The menu entry started by default: `careful`, `nogpu`, ... (default the normal one). Where `loader.conf` cannot be read, the normal one starts anyway. |
 
-What the image contains: a GPT partition table with two partitions. The
+What the image contains: a GPT partition table with two partitions, and a
+third of 1 MB with GRUB for a BIOS. (`--boot-loader systemd` makes the stick
+as it was until 2026-12-29, for UEFI only.) The
 second, `AMIGAXCHG`, is the FAT32 volume for exchanging files (section
 14). The first is an EFI system partition named `AMITHLON`, FAT32. On it:
 
 ```
-EFI/BOOT/BOOTX64.EFI          systemd-boot, copied from the build host
-loader/loader.conf            its settings (3 s menu)
-EFI/Linux/AMITHLON.EFI        Linux 7.2.7 as built by "make kernel", the initramfs boot.py uses,
+EFI/BOOT/BOOTX64.EFI          GRUB for UEFI; for a BIOS it is outside the file system (runtime/mkgrub.py)
+amithlon/grub/grub.cfg        its menu (3 s)
+amithlon/boot.cfg             your settings for it, and options for Linux itself, plain text
+amithlon/vmlinuz, initramfs.cpio.gz   what the menu starts
+amithlon/install/             what the installer needs (HARDDISK_INSTALL.md)
+EFI/Linux/AMITHLON.EFI        for the menu's last entry, with systemd-boot: Linux 7.2.7 as built by "make kernel", the initramfs boot.py uses,
                               and the options of every menu entry, in one file (below)
 amithlon/options.txt          more options for every start, plain text (below)
 amithlon/boot.hdf, work.hdf   the Amiga's disks
@@ -1120,10 +1125,8 @@ likely I thought trouble was. None of it was, or could be, seen in QEMU.
 
 ## 9. Known not to work, or not done
 
-- **BIOS-only machines.** There is no boot loader for them on the stick,
-  and without the firmware's framebuffer there would be no display
-  driver. Designed only: a BIOS boot loader that sets a VESA mode would
-  give `simpledrm` the same kind of framebuffer.
+- **BIOS-only machines** start the stick since 2026-12-29: GRUB sets a VESA
+  mode, which `simpledrm` takes over. Seen in QEMU only, with SeaBIOS.
 - **Sound over HDMI or DisplayPort.** The codec drivers are there and the
   outputs are listed in the log, but a monitor only gets sound when the
   graphics card's own driver switches it on in the picture signal, and
@@ -1177,8 +1180,8 @@ likely I thought trouble was. None of it was, or could be, seen in QEMU.
   drive, and firmware updates from the Amiga: held back on purpose.
 - **Disks of the machine**: they can be given to the Amiga since
   2026-10-14 (section 13), and none has been tried on a real machine.
-  Not done: starting from the machine's own disk, disks plugged in while
-  the Amiga runs, disks with 4096-byte blocks, card readers, floppies.
+  Starting from the machine's own disk: [HARDDISK_INSTALL](HARDDISK_INSTALL.md).
+  Not done: disks plugged in while the Amiga runs, disks with 4096-byte blocks, card readers, floppies.
 - **Native graphics drivers** (section 7, display, stage 3).
 - **Tablets and game controllers.** A touch screen works as a touchpad,
   not as a screen. Touchpads that are neither PS/2 devices nor HID
@@ -2212,18 +2215,9 @@ for every disk *(ran: a 12 GiB disk without a stored file system got
 
 ### Not done
 
-- **Starting from the machine's own disk.** Nothing in the design is in
-  its way, and no installer exists. What it takes: the kernel, the
-  initramfs and the boot manager's entries on the machine's EFI system
-  partition (systemd-boot loads a kernel only from there), started by the
-  firmware's boot menu; and a FAT partition for the Amiga disk images
-  and the log, which `/init` finds by its GPT name, the `amithlon.medium=`
-  option. That name must not be `AMITHLON` while a stick may also be in
-  the machine: `/init` takes the first partition of that name it sees. The
-  Amiga's disks can then be real partitions (`amithlon.disk=`) and no
-  image at all: without `boot.hdf` the emulator still has the CD's small
-  Workbench in memory, with boot priority -2, and a bootable partition of
-  a real disk comes before it.
+- **Starting from the machine's own disk** is done since 2026-12-29, for a
+  whole disk: [HARDDISK_INSTALL](HARDDISK_INSTALL.md). Not beside another
+  system on the same disk.
 - **Plugging a disk in while the Amiga runs.** The emulator looks for
   disks when it starts and at an Amiga reset (*ran:* after a reset the
   disks given, one of them read-only, were found again as the same

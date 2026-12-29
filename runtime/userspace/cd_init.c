@@ -76,6 +76,9 @@
 #define DEVTMPFS "/compat/devtmpfs"
 #define SG_VIEW "/compat/proc-scsi-sg"
 #define CD_IMAGE "/medium/amithlon/cd.iso"
+/* The stick this system was started from, if it holds the image of the
+ * install CD (mkiso.py): /init makes the node, and it is the CD. */
+#define CD_STICK "/medium-disc"
 #define MAX_GENERIC 32
 #define DEFAULT_UNITS 2     /* at least, when amithlon.cd_units= does not say */
 
@@ -92,7 +95,7 @@ static void load(const char *path, const char *parameters)
 {
     long result = load_module(path, parameters);
 
-    if (result) {
+    if (result && result != -EEXIST) {      /* /init has loaded some already */
         print("cdinit: could not load %s (error %ld)\n", path, -result);
         fail("a CD-ROM driver is missing");
     }
@@ -278,8 +281,9 @@ static unsigned int wait_for_drives(int gadget, unsigned int tenths, int numbers
 /* Presents the image file as a USB CD-ROM drive. Returns 1 if the modules
  * for it could be loaded.
  */
-static int image_drive_start(void)
+static int image_drive_start(const char *image)
 {
+    char parameters[96];
     static const char *const modules[] = {
         "/gadget-configfs.ko", "/gadget-libcomposite.ko", "/gadget-usb_f_mass_storage.ko",
         "/gadget-dummy_hcd.ko",
@@ -291,7 +295,8 @@ static int image_drive_start(void)
             return 0;
         }
     }
-    if (load_module("/gadget-g_mass_storage.ko", "file=" CD_IMAGE " cdrom=1 ro=1 removable=1")) {
+    (void)format(parameters, sizeof(parameters), "file=%s cdrom=1 ro=1 removable=1", image);
+    if (load_module("/gadget-g_mass_storage.ko", parameters)) {
         print("cdinit: the image file was not accepted as a CD\n");
         return 0;
     }
@@ -410,6 +415,7 @@ int main(void)
         "/cd-cdrom.ko", "/cd-sr_mod.ko", "/cd-sg.ko", "/cd-ata_piix.ko",
     };
     char choice[16] = "", commands[16] = "", name[32], from[32], parameters[32];
+    const char *file = CD_IMAGE;
     struct stat node;
     int drives[ASG_UNITS];
     unsigned int found = 0, image = 0, units = 0, wanted;
@@ -425,10 +431,10 @@ int main(void)
         load(drivers[i], "");
 
     if (!text_equal(choice, "none") && !text_equal(choice, "drive") &&
-        sys(__NR_stat, CD_IMAGE, &node) == 0 && image_drive_start()) {
+        (sys(__NR_stat, file, &node) == 0 || sys(__NR_stat, file = CD_STICK, &node) == 0) && image_drive_start(file)) {
         found = image = wait_for_drives(1, 100, drives, 1);
         if (!image)
-            print("cdinit: the CD-ROM drive made of " CD_IMAGE " did not appear\n");
+            print("cdinit: the CD-ROM drive made of %s did not appear\n", file);
     }
     if (!text_equal(choice, "none") && !text_equal(choice, "image"))
         /* The drives are found a moment after their driver is loaded. A

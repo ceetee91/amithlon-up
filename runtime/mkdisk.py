@@ -29,11 +29,17 @@ import struct
 import subprocess
 import sys
 
+import safety
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLOCK = 512
 HEADS, SECTORS = 16, 63
 NONE = 0xffffffff
 MAX_MIB = 2 * 1024 * 1024   # 2 TiB: block numbers of 32 bits; see the note at the size check
+FFS = 0x444f5303           # DOS\3: Fast File System, international
+PFS3 = 0x50465303          # PFS\3, which pfs3aio answers to
+PFS3_PROGRAM = os.path.join(HERE, 'extra', 'pfs3aio')      # getpfs3.py
+PFS3_VERSION = 19 << 16 | 2
 FAT95 = 0x46415401         # the file system type FAT95 answers to: "FAT", 1
 # Where the Amiga's blocks lie in a FAT volume made by fat_volume(): the
 # partition table must be among the first 16 blocks, and FAT32 keeps a copy
@@ -91,6 +97,32 @@ def stored_segments(code, first):
         values += struct.unpack('>%dI' % (len(piece) // 4), piece)
         blocks.append(sealed(values + [0] * (128 - len(values))))
     return blocks
+
+
+def pfs3_filesystem(template, program):
+    """The blocks that store pfs3aio in a partition table, from block 2 on,
+    in the form of template_filesystem(): its header, then the program. The
+    emulator loads it from there, as it does FFS and FAT95, and gives it
+    every partition of its type."""
+    if not os.path.exists(program):
+        sys.exit('%s is missing: run getpfs3.py' % program)
+    with open(template, 'rb') as f:
+        f.seek(2 * BLOCK)
+        header = longs(f.read(BLOCK))
+    with open(program, 'rb') as f:
+        code = f.read()
+    if header[0] != 0x46534844:
+        sys.exit('template does not store a filesystem at block 2')
+    if code[:4] != bytes.fromhex('000003f3') or b'Professional-File-System-III 19.2 ' not in code:
+        sys.exit('%s is not the pfs3aio that getpfs3.py fetches' % program)
+    header[4] = NONE
+    header[8], header[9] = PFS3, PFS3_VERSION
+    header[10] = 0x190      # take from here: the stack size, the program, the global vector
+    header[15] = 8192
+    header[18], header[19] = 3, NONE
+    text = b'pfs3aio'.ljust(84, b'\0')
+    header[43:64] = struct.unpack('>21I', text)
+    return b''.join([sealed(header)] + stored_segments(code, 3))
 
 
 def fat_bridge(template, fat95, sectors, name='PC0'):
@@ -180,6 +212,7 @@ def fat_volume(image, offset, size, label, template, fat95):
     sectors = size // BLOCK
     if sectors < 66 * 1024 * 2:
         sys.exit('a FAT32 volume needs at least 66 MiB')
+    safety.image(image)
     with open(fat95, 'rb') as f:
         reserved = BRIDGE_FSHD + 1 + (len(f.read()) + 491) // 492
     reserved = (reserved + 31) // 32 * 32
@@ -264,10 +297,16 @@ def main():
     p.add_argument('--filesystem', action='store_true',
                    help='also copy the filesystem stored on the template disk (FastFileSystem 45.9 of '
                         'AmigaOS 3.9), so the partition does not depend on the older one in ROM')
+    p.add_argument('--fs', choices=['ffs', 'pfs3'], default='ffs',
+                   help='the file system of the partitions: ffs, Amiga\'s own (default), or pfs3, whose '
+                        'program, pfs3aio, is then stored on the disk (getpfs3.py)')
+    p.add_argument('--pfs3', default=PFS3_PROGRAM, metavar='FILE', help='pfs3aio (default %(default)s)')
     p.add_argument('--update', action='store_true',
                    help='change the boot priority of the first partition of an existing image, which '
                         'is what "Bootable" in HDToolBox does; nothing else is touched')
     a = p.parse_args()
+    for path in (a.output, a.template, a.fat95):
+        safety.image(path)
 
     if a.boot_priority is not None and not -127 <= a.boot_priority <= 127:
         sys.exit('boot priority must be between -127 and 127')
@@ -294,7 +333,7 @@ def main():
     # (ran). Which of the two a partition gets depends on the other disks:
     # the emulator uses the newest one it has loaded from any partition
     # table. So a disk this large carries 45.9 itself.
-    if a.size > 4000 and not a.filesystem:
+    if a.size > 4000 and not a.filesystem and a.fs == 'ffs':
         a.filesystem = True
         print('larger than 4000 MiB: the FastFileSystem 45.9 is stored on the disk (--filesystem), '
               'because the one in ROM overwrites data beyond 4 GiB')
@@ -315,7 +354,8 @@ def main():
         rdsk, part = longs(f.read(BLOCK)), longs(f.read(BLOCK))
     if rdsk[0] != 0x5244534b or part[0] != 0x50415254:
         sys.exit('template is not an Amiga disk with a partition table')
-    filesystem = template_filesystem(a.template) if a.filesystem else b''
+    filesystem = pfs3_filesystem(a.template, a.pfs3) if a.fs == 'pfs3' else \
+        template_filesystem(a.template) if a.filesystem else b''
 
     cylinder_blocks = HEADS * SECTORS
     cylinders = a.size * 1024 * 1024 // BLOCK // cylinder_blocks
@@ -363,7 +403,7 @@ def main():
         if a.boot_priority is not None and n == 0:
             block[5] = 1       # bootable
             block[environment + 15] = a.boot_priority & 0xffffffff
-        block[environment + 16] = 0x444f5303   # DOS\3: Fast File System, international
+        block[environment + 16] = PFS3 if a.fs == 'pfs3' else FFS
         blocks.append((places[n], sealed(block)))
         told.append('%s cylinders %d-%d (%d MiB)' % (name, start, start + count - 1,
                                                      count * cylinder_blocks * BLOCK >> 20))
