@@ -3,7 +3,7 @@
  * the Amithlon CD (AMIthlon/Extras/puhderbaer). GNU General Public License,
  * version 2 or later.
  *
- * Changed for Amithlon NG, 2026-12-30: a channel's interrupt comes at once
+ * Changed for AmithlonUp, 2026-12-30: a channel's interrupt comes at once
  * when its DMA is switched on, as Paula's does (dma_on()). The original
  * raised it when AHI began to play the sound. audio.device starts a channel
  * at volume 0 and sets the volume in that interrupt, and a program that took

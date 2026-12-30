@@ -1,4 +1,9 @@
-# Amithlon
+# AmithlonUp
+
+AmithlonUp is a fork of [m6502/amithlon](https://github.com/m6502/amithlon),
+which it was made from and whose text follows. It adds 3D graphics and a
+PowerPC card ([readme_ppc.md](readme_ppc.md)) and a hard disk installer
+([readme-inst.md](readme-inst.md)).
 
 Amithlon (Haage & Partner, 2001) was a project capable of running 
 68k AmigaOS on IBM compatible PCs. It was comprised of a 68k

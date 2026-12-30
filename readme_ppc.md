@@ -1,6 +1,7 @@
-# 3D and PowerPC on Amithlon (branch `ppc`)
+# AmithlonUp: 3D and PowerPC on Amithlon
 
-This fork of Amithlon adds two things to the runtime of [README.md](README.md):
+AmithlonUp is a fork of [m6502/amithlon](https://github.com/m6502/amithlon).
+It adds two things to the runtime of [README.md](README.md):
 
 - **3D graphics through the PC's GPU.** Warp3D, MiniGL, StormMESA's
   agl.library (OpenGL 1.2), minigl.library (PiStorm3D's shared MiniGL) and
