@@ -434,7 +434,7 @@ In Amithlon under QEMU:
 | agl_test | 19/19 |
 | es_test (ES 2 / ES 3) | 24/24, 36/36 |
 | warpos_test | 20/20 |
-| powerup_test (with the hook checks) | 28/28 |
+| powerup_test (with the hook checks) | 32/32 |
 
 ### Software
 

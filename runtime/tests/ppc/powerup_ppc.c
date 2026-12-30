@@ -39,6 +39,7 @@ void PPCDeleteMessage(void *message);
 unsigned long PPCSendMessage(void *port, void *message, void *data, unsigned long length, unsigned long id);
 void *PPCWaitPort(void *port);
 void *PPCGetMessage(void *port);
+unsigned long PPCReplyMessage(void *message);
 unsigned long PPCGetMessageAttr(void *message, unsigned long attribute);
 unsigned long strlen(const char *s);
 int strcmp(const char *a, const char *b);
@@ -51,6 +52,7 @@ int strcmp(const char *a, const char *b);
 #define SIGBREAKF_CTRL_E (1ul << 14)
 #define PPCINFOTAG_CPU 0x8001f001ul
 #define PPCPORTTAG_NAME 0x80024000ul
+#define PPCMSGTAG_MSGID 0x80025002ul
 #define PPCMSGTAG_MSGTYPE 0x80025003ul
 
 static int counter = 5;
@@ -130,6 +132,20 @@ unsigned long _start(unsigned long what, unsigned long x, unsigned long y, doubl
         return *(volatile unsigned long *)x;
     case 10:
         return PPCGetTaskAttr(x);
+    case 11: {
+        /* waits at its own port (PPCTASKTAG_MSGPORT) for a message, then signals y */
+        void *port = (void *)PPCGetTaskAttr(0x80020014ul), *m;
+        unsigned long id;
+
+        if (!port)
+            return 0;
+        PPCWaitPort(port);
+        m = PPCGetMessage(port);
+        id = PPCGetMessageAttr(m, PPCMSGTAG_MSGID);
+        PPCReplyMessage(m);
+        PPCSignal((void *)y, id == 0x4321 ? SIGBREAKF_CTRL_E : SIGBREAKF_CTRL_C);
+        return id;
+    }
     case 7:
         common_thing = (int)x;
         return (unsigned long)common_thing + PPCGetAttr(PPCINFOTAG_CPU);

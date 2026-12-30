@@ -1344,6 +1344,19 @@ int powerup_call(struct ppc_cpu *cpu, uint32_t number)
 
 /* --- the 68k side of ppc.library's ports: AMITHLON_PPC_KERNEL, with the lock held ---------- */
 
+/* PPCGetTaskAttrs(PPCTASKINFOTAG_MSGPORT) of the 68k: the port of the task
+ * whose 68k process is "mirror"; 0 while it does not run yet. Lock held. */
+static uint32_t pu_task_port(uint32_t mirror)
+{
+    struct task *u = task_of_mirror(mirror);
+
+    if (!u || !u->want_port)
+        return 0;
+    if (!u->msgport)
+        u->msgport = pu_create_port(u, 0, -1, 0);
+    return u->msgport;
+}
+
 void powerup_from_68k(uint32_t request)
 {
 #define ARG(n) rd32(request + offsetof(struct amithlon_ppc_kernel, args) + 4 * (n))
@@ -1353,6 +1366,7 @@ void powerup_from_68k(uint32_t request)
 
     switch (function) {
     case AMITHLON_KERNEL_CREATETASKPPC: result = warpos_create_task(ARG(0), 0); break;
+    case AMITHLON_KERNEL_TASKPORT: result = pu_task_port(ARG(0)); break;
     case AMITHLON_KERNEL_EXCEPTION: result = (uint32_t)exception_message(task, ARG(0)); break;
     case POWERUP_PPCCreatePort: result = pu_create_port(0, task, (int)ARG(1), ARG(0)); break;
     case POWERUP_PPCDeletePort: result = pu_delete_port(ARG(0)); break;

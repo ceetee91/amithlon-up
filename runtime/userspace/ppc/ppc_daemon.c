@@ -129,6 +129,15 @@ struct task *first_task(void)
     return tasks;
 }
 
+struct task *task_of_mirror(uint32_t process)
+{
+    struct task *t = tasks;
+
+    while (t && t->mirror != process)
+        t = t->next;
+    return t;
+}
+
 struct task *task_of_taskppc(uint32_t taskppc)
 {
     for (struct task *t = tasks; t; t = t->next)
@@ -1289,8 +1298,10 @@ static void serve_run(struct task *t, uint32_t block)
     old_want_port = t->want_port;
     old_port = t->msgport;
     if (flags & AMITHLON_PPF_MSGPORT) {
-        t->want_port = 1;
+        lock();     /* the 68k may ask for the port: pu_task_port */
         t->msgport = 0;
+        t->want_port = 1;
+        unlock();
     }
     if (flags & AMITHLON_PPF_STARTUP)
         for (int i = 0; i < 4; ++i)
@@ -1706,9 +1717,8 @@ static void message(const struct amithlon_ppc_message *m)
     case AMITHLON_PPC_SIGNAL:
         /* a TaskPPC, or a 68k task whose mirror it is (ppc.library's PPCSignalTask) */
         t = task_of_taskppc(m->a);
-        for (struct task *u = tasks; !t && u; u = u->next)
-            if (u->mirror == m->a)
-                t = u;
+        if (!t)
+            t = task_of_mirror(m->a);
         if (t) {
             t->signals |= m->b;
             pthread_cond_broadcast(&t->wake);

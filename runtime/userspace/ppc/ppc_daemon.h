@@ -146,6 +146,7 @@ void warpos_put_from_68k(uint32_t port, uint32_t message, int reply);
 /* ppc_powerup.c */
 int powerup_call(struct ppc_cpu *cpu, uint32_t number);
 uint32_t powerup_delete_port(uint32_t address);   /* lock held */
+struct task *task_of_mirror(uint32_t process);    /* lock held; 0 if it has none */
 /* A PowerUp call from ppc.library on the 68k (AMITHLON_PPC_KERNEL); lock held */
 void powerup_from_68k(uint32_t request);
 /* Warp3DPPC.library function "index" (ppc_w3dppc.c) */

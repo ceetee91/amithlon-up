@@ -125,6 +125,9 @@ struct amithlon_ppc_call {
  * there was one (it is then forgotten), 0 if not */
 #define AMITHLON_KERNEL_EXCEPTION 0x1001u
 #define AMITHLON_EXCEPTION_BYTES 636u
+/* ppc.library's PPCGetTaskAttrs(PPCTASKINFOTAG_MSGPORT): args[0] the 68k
+ * process of a PowerUp task; result its own port, 0 while it does not run */
+#define AMITHLON_KERNEL_TASKPORT 0x1002u
 
 struct amithlon_ppc_kernel {
     amithlon_ppc_u32 function;

@@ -83,6 +83,9 @@ static ULONG call(LONG lvo, ULONG d0, ULONG d1, APTR a0, APTR a1, APTR a2)
 #define PPCDeletePort(p) call(-276, 0, 0, (p), 0, 0)
 #define PPCGetMessageAttr(m, a) call(-306, (a), 0, (m), 0, 0)
 #define PPCGetMessage(p) (APTR) call(-312, 0, 0, (p), 0, 0)
+#define PPCCreateMessage(p, n) (APTR) call(-294, (n), 0, (p), 0, 0)
+#define PPCDeleteMessage(m) call(-300, 0, 0, (m), 0, 0)
+#define PPCSendMessage(p, m, d, n, id) call(-330, (n), (id), (p), (m), (d))
 #define PPCReplyMessage(m) call(-324, 0, 0, (m), 0, 0)
 #define PPCCreatePortList(ports, s) (APTR) call(-366, (s), 0, (ports), 0, 0)
 #define PPCDeletePortList(l) call(-372, 0, 0, (l), 0, 0)
@@ -119,6 +122,8 @@ static double run_fpu(APTR o, APTR m)
 #define PPCTASKTAG_ERROR 0x8002000cul
 #define PPCTASKTAG_WAITFINISH 0x80020031ul
 #define PPCTASKINFOTAG_NAME 0x80021001ul
+#define PPCTASKTAG_MSGPORT 0x80020014ul
+#define PPCTASKINFOTAG_MSGPORT 0x80021013ul
 #define PPCINFOTAG_CPU 0x8001f001ul
 #define PPCELFLOADTAG_ELFADDRESS 0x80023301ul
 #define PPCELFLOADTAG_ELFLENGTH 0x80023302ul
@@ -341,6 +346,31 @@ int main(int argc, char **argv)
         check(port && PPCDeletePort(port), "PPCDeletePort on the 68k");
     }
 
+    /* the other way: to the port PowerUp makes for a task, asked for at once */
+    {
+        struct TagItem tags[] = {
+            {PPCTASKTAG_ARG1, 11}, {PPCTASKTAG_ARG3, (ULONG)FindTask(0)}, {PPCTASKTAG_MSGPORT, TRUE},
+            {PPCTASKTAG_NAME, (ULONG)"powerup receiver"}, {TAG_DONE, 0},
+        };
+        struct TagItem port_tag[] = {{PPCTASKINFOTAG_MSGPORT, 0}, {TAG_DONE, 0}};
+        APTR reply = PPCCreatePort(0), m = reply ? PPCCreateMessage(reply, 4) : 0, port;
+        ULONG got = 0;
+
+        SetSignal(0, SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_C);
+        task = m ? (APTR)PPCCreateTask(o, tags) : 0;
+        port = task ? (APTR)PPCGetTaskAttrs(task, port_tag) : 0;
+        check(port != 0, "PPCGetTaskAttrs(MSGPORT): a new task's own port");
+        if (port && PPCSendMessage(port, m, m, 4, 0x4321))
+            got = Wait(SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_C);
+        check(got & SIGBREAKF_CTRL_E, "PPCSendMessage to it");
+        while (port && task && !PPCDeleteTask(task))
+            Delay(5);
+        if (port && m)
+            PPCDeleteMessage(m);
+        if (port && reply)
+            PPCDeletePort(reply);
+    }
+
     /* the same object again, from memory */
     {
         BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
@@ -362,8 +392,17 @@ int main(int argc, char **argv)
 
             copy = file && size ? PPCLoadObjectTagList(tags) : 0;
         }
-        FreeVec(file);
         check(copy && run_waiting(copy, 0, 1, 0) == 8, "PPCLoadObjectTagList(ELFADDRESS): its own .data");
+        if (copy)
+            PPCUnLoadObject(copy);
+        {
+            /* as Drowned Offshore's va3dppc.library does */
+            struct TagItem tags[] = {{PPCELFLOADTAG_ELFADDRESS, (ULONG)file}, {TAG_DONE, 0}};
+
+            copy = file && size ? PPCLoadObjectTagList(tags) : 0;
+        }
+        FreeVec(file);
+        check(copy && run_waiting(copy, 0, 1, 0) == 8, "PPCLoadObjectTagList(ELFADDRESS) without its length");
         if (copy)
             PPCUnLoadObject(copy);
     }

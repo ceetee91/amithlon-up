@@ -163,6 +163,7 @@ static ULONG kernel(ULONG function, ULONG a, ULONG b, ULONG c, ULONG d, ULONG e,
 #define PPCTASKINFOTAG_TASK 0x80021006ul
 #define PPCTASKINFOTAG_ELFOBJECT 0x80021010ul
 #define PPCTASKINFOTAG_EXCEPTIONHOOK 0x80021011ul
+#define PPCTASKINFOTAG_MSGPORT 0x80021013ul
 #define PPCTASKTAG_EXCEPTIONHOOK 0x80020013ul
 
 /* struct TaskHookMsg_*: {MethodID, Version[, ElfObject], Tags} */
@@ -695,6 +696,25 @@ static APTR PPCLoadObject(const char *path R(a0))
     return add_object(load_named(path));
 }
 
+/* How long the ELF file in memory at "file" is, by its own headers; 0 if it is none */
+static ULONG elf_length(const UBYTE *file)
+{
+    const struct elf_header *h = (const struct elf_header *)file;
+    ULONG length, i;
+
+    if (h->ident[0] != 0x7f || h->ident[1] != 'E' || h->ident[2] != 'L' || h->ident[3] != 'F' || !h->shoff ||
+        h->shentsize < sizeof(struct elf_section))
+        return 0;
+    length = h->shoff + (ULONG)h->shnum * h->shentsize;
+    for (i = 0; i < h->shnum; ++i) {
+        const struct elf_section *sh = (const struct elf_section *)(file + h->shoff + i * h->shentsize);
+
+        if (sh->type != SHT_NOBITS && sh->offset + sh->size > length)
+            length = sh->offset + sh->size;
+    }
+    return length;
+}
+
 static APTR PPCLoadObjectTagList(struct TagItem *tags R(a0))
 {
     const char *path = (const char *)tag_data(PPCELFLOADTAG_ELFNAME, 0, tags);
@@ -703,6 +723,10 @@ static APTR PPCLoadObjectTagList(struct TagItem *tags R(a0))
     BPTR fh = (BPTR)tag_data(PPCELFLOADTAG_FILE, 0, tags);
     struct ElfObject *o = 0;
 
+    /* The length is optional: Drowned Offshore's va3dppc.library gives the
+     * address of the object it carries, and a name, only. */
+    if (address && !length)
+        length = elf_length(address);
     if (address && length) {
         UBYTE *copy = AllocVec(length, MEMF_PUBLIC);
 
@@ -1024,12 +1048,14 @@ static ULONG PPCGetTaskAttrs(APTR task R(a0), struct TagItem *tags R(a1))
 {
     struct powerup_task *t;
     struct TagItem *tag;
-    ULONG result = 0;
+    ULONG result = 0, tries = 0;
+    APTR process = 0;
 
     ObtainSemaphore(&lock);
     t = known_task(task);
     if (t && (tag = next_tag(&tags))) {
         switch (tag->ti_Tag) {
+        case PPCTASKINFOTAG_MSGPORT: process = t->msgport ? t->process : 0; break;
         case PPCTASKINFOTAG_NAME: result = (ULONG)t->name; break;
         case PPCTASKINFOTAG_PRIORITY: result = (ULONG)t->priority; break;
         case PPCTASKINFOTAG_STACKSIZE: result = t->stack_size; break;
@@ -1040,6 +1066,16 @@ static ULONG PPCGetTaskAttrs(APTR task R(a0), struct TagItem *tags R(a1))
         }
     }
     ReleaseSemaphore(&lock);
+    /* The port is made on the PPC's side, and the task may only just have been
+     * created: Drowned Offshore's va3dppc.library asks at once, and gives up if
+     * it gets none. Up to 5 seconds, or until the task has ended. */
+    while (process && !(result = kernel(AMITHLON_KERNEL_TASKPORT, (ULONG)process, 0, 0, 0, 0, 0)) && tries++ < 250) {
+        Delay(1);
+        ObtainSemaphore(&lock);
+        t = known_task(task);
+        process = t ? t->process : 0;
+        ReleaseSemaphore(&lock);
+    }
     return result;
 }
 
