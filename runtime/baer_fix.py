@@ -13,7 +13,7 @@ makes the flag "when" 0 or 1, and it is never anything else.
 
     python3 baer_fix.py IN [OUT]        patches IN into OUT (or IN itself)
 
-The other half, puh.elf, stays as it is.
+The other half, puh.elf, has a source of its own here: amiga/puh_x86.c.
 """
 import hashlib
 import sys

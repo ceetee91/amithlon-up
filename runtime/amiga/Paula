@@ -1,0 +1,31 @@
+.KEY OFF/S
+.BRA {
+.KET }
+; C:Paula - sound for programs that know only the Amiga's own sound chip.
+; Installed by the setup CD (runtime/mksetupcd.py).
+;
+;     Paula          before such a program
+;     Paula OFF      afterwards: while it is on, it has the sound card, and
+;                    programs that play through AHI themselves are silent
+;
+; It runs "baer" (docs/SOUND.md), which loads puh.elf from the current
+; drawer: so a second script does it, whose current drawer is its own.
+FailAt 21
+Status >T:Paula.tmp COMMAND baer
+If NOT WARN
+  If "{OFF}" EQ "OFF"
+    Break >NIL: <T:Paula.tmp ?
+    Echo "Paula's sound is off."
+  Else
+    Echo "Paula's sound is on already."
+  EndIf
+Else
+  If "{OFF}" EQ "OFF"
+    Echo "Paula's sound is not on."
+  Else
+    Run >NIL: <NIL: Execute C:AmithlonC/Paula-Start
+    Wait 3
+    Echo "Paula's sound goes to AHI."
+  EndIf
+EndIf
+Delete >NIL: T:Paula.tmp

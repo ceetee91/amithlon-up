@@ -1,0 +1,4 @@
+; Run by C:Paula: baer with AHI's mode "Amithlon-1:16 bit stereo++", 44100 Hz
+CD C:AmithlonC
+Stack 100000
+baer >NIL: 0x1c0001 44100

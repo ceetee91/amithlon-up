@@ -115,6 +115,16 @@ If EXISTS CD0:C/PowerOff
   Protect >NIL: C:PowerOff srwed
   Protect >NIL: C:RestartPC srwed
 EndIf
+; C:Paula gives programs that know only the Amiga's own sound chip their
+; sound (docs/SOUND.md).
+If EXISTS CD0:C/puh.elf
+  Copy >NIL: CD0:C/baer C:AmithlonC
+  Copy >NIL: CD0:C/puh.elf C:AmithlonC
+  Copy >NIL: CD0:C/Paula-Start C:AmithlonC
+  Copy >NIL: CD0:C/Paula C:
+  Protect >NIL: C:AmithlonC/baer rwed
+  Protect >NIL: C:Paula srwed
+EndIf
 ; And every Shell gets the stack, so that the command also works as it is
 ; typed: S:Shell-Startup, which each new Shell runs, sets it, unless it
 ; sets a stack already (the CD's Workbench has "Stack 200000").

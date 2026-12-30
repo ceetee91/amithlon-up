@@ -866,28 +866,36 @@ Amithlon has no Paula, so a program that plays through `audio.device` or
 the chip's registers is silent; it is told that its sounds were played
 (*ran it*: `tests/warp3d/paula_tone.c`). The CD has a replacement by
 Bernd Meyer, `AMIthlon/Extras/puhderbaer`: `baer` takes over the
-registers and plays through AHI. In its own drawer (it loads `puh.elf`
-from the current one):
+registers and plays through AHI. The setup CD installs it as a command:
 
-    Stack 100000
-    Run >NIL: baer 0x1c0001 44100
+    Paula          before the program
+    Paula OFF      afterwards
 
-It ends with Ctrl-C (`Break`). *Ran it, 2026-12-30, in QEMU, from the
-recording: the tone, Quake III Arena and BlitzQuake play through it.*
+While it is on it has the sound card, and programs that play through AHI
+themselves are silent. A program that can use AHI does not need it:
+BlitzQuake plays with `-ahi`. By hand, in a drawer with `baer` and
+`puh.elf`: `Stack 100000`, `Run >NIL: baer 0x1c0001 44100`; it ends with
+Ctrl-C (`Break`).
 
-It plays all four channels on the right side, a mistake of its own;
-`runtime/baer_fix.py IN OUT` puts 0 and 3 on the left, as on an Amiga
-(*ran it: each channel alone*). Nothing installs it or the fix yet. A program
-that can use AHI itself does not need it: BlitzQuake plays with `-ahi`.
+The CD's version had two faults, both mended here:
 
-**Open: the left side of Quake III is sometimes missing.** `audio.device`
-starts a channel at volume 0 and sets the real volume in the channel's first
-interrupt. Paula raises that at once; `baer` only when AHI begins to play
-the sound. Quake III puts its own interrupt in the place of channel 0's
-directly after the start, and when it is first, the volume stays 0. *Ran it:
-the same steps in a small program lost the left side in 6 of 12 starts; the
-AHI calls, logged, show the order.* A fix would have `puh.elf` raise the
-interrupt when the DMA is switched on; not done.
+- **All four channels were on the right.** `runtime/baer_fix.py` puts 0 and
+  3 on the left, as on an Amiga.
+- **Channels stayed silent, at random.** `audio.device` starts a channel at
+  volume 0 and sets the real volume in the channel's first interrupt. Paula
+  raises that at once; the CD's `puh.elf` did when AHI began to play the
+  sound. Quake III puts its own interrupt in the place of channel 0's
+  directly after the start, and when it was first, the volume stayed 0.
+  `runtime/amiga/puh_x86.c`, made from the CD's `puh.c` (GPL, version 2 or
+  later), raises the interrupt when the DMA is switched on.
+
+*Ran it, 2026-12-30, in QEMU, from the recording:* Quake III's steps in a
+small program lost the left side in 6 of 12 starts with the CD's `puh.elf`
+and in none of 12 with ours; each channel alone, and two at once, come out
+on their own side; `Paula` and `Paula OFF` switch it. Quake III plays on
+both sides (one run), and Logik! and UltraPunch, silent before, play their
+music. In Quake III both versions of `puh.elf` also gave stretches at a
+constant level (-8192), most of them while it loads; not looked into.
 
 ## What to listen for
 

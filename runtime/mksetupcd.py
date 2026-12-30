@@ -17,6 +17,10 @@ there by itself). In short:
   sound              Amithlon's Linux-backed AHI driver, AHI preferences
                      that select it, the AUDIO: handler, a test tone, and,
                      if the archive is there, a newer ahi.device (--ahi)
+  Paula's sound      C:Paula, which gives programs that know only the
+                     Amiga's own sound chip their sound through AHI: the
+                     CD's "baer" (baer_fix.py) with a new x86 half
+                     (amiga/puh_x86.c)
   network            Amithlon's generic network driver, and Genesis (the
                      TCP/IP stack of AmigaOS 3.9) with two start scripts,
                      which take the address from the Linux side at every
@@ -59,6 +63,7 @@ import subprocess
 import sys
 
 import ahi_driver_fix
+import baer_fix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -106,6 +111,7 @@ FROM_UPDATE.update({'Patches/' + name: 's/amithlon_patches/' + name for name in 
 FROM_CD = {         # path on the CD -> path inside the AmigaOS XL CD
     'L/AHI-Handler': 'Contribution/AmigaOS 3.9/AHI5/User/L/AHI-Handler',
     'Devs/DOSDrivers/AUDIO': 'Contribution/AmigaOS 3.9/AHI5/User/Devs/DOSDrivers/AUDIO',
+    'C/baer': 'AMIthlon/Extras/puhderbaer/baer',
 }
 FROM_AMIGA = {      # path on the CD -> file in amiga/
     'install': 'install',
@@ -114,6 +120,8 @@ FROM_AMIGA = {      # path on the CD -> file in amiga/
     # The reboot command with the stack it asks for, under names of their own.
     'C/PowerOff': 'PowerOff',
     'C/RestartPC': 'RestartPC',
+    'C/Paula': 'Paula',
+    'C/Paula-Start': 'Paula-Start',
     'AmiTCP/db/interfaces': 'interfaces',
     'AmiTCP/db/resolv.conf': 'resolv.conf',
 }
@@ -295,6 +303,19 @@ def pc_commands(work):
     with open(half, 'rb') as f:
         built['C/pcfile.elf'] = f.read()
     return built, ''
+
+
+def puh(work):
+    """puh.elf, the x86 half of baer, built from amiga/puh_x86.c, or None with the reason."""
+    code, half = os.path.join(work, 'puh.o'), os.path.join(work, 'puh.elf')
+    result = subprocess.run([os.environ.get('X86_CC', 'gcc')] + X86_FLAGS + ['-fno-strict-aliasing', '-c',
+                             os.path.join(AMIGA, 'puh_x86.c'), '-o', code], capture_output=True, text=True)
+    if result.returncode:
+        return None, 'gcc -m32 could not compile amiga/puh_x86.c: ' + result.stderr.strip()[-300:]
+    subprocess.run([os.environ.get('X86_LD', 'ld'), '-m', 'elf_i386', '-d', '-r', '-T',
+                    os.path.join(AMIGA, 'warp3d', 'elf.ld'), '-o', half, code], check=True)
+    with open(half, 'rb') as f:
+        return f.read(), ''
 
 
 def speed_command(work):
@@ -488,7 +509,12 @@ def main():
                 print('amithlon.audio: %s' % reason)
         store(os.path.join(tree, name), data)
     for name, member in FROM_CD.items():
-        store(os.path.join(tree, name), extract(a.iso, member))
+        data = extract(a.iso, member)
+        if name == 'C/baer':
+            data, reason = baer_fix.patch(data)     # all four channels on the right
+            if reason:
+                sys.exit('baer: %s' % reason)
+        store(os.path.join(tree, name), data)
 
     # Genesis sits in the AmigaOS 3.9 installation archive on the CD.
     os39 = os.path.join(a.work, 'OS3.9-Install.lha')
@@ -525,6 +551,10 @@ def main():
     for name, data in (commands or {}).items():
         store(os.path.join(tree, name), data)
     print('PCGet, PCPut, PCDir: %s' % ('on the CD' if commands else 'not on the CD (%s)' % reason))
+    half, reason = puh(a.work)
+    if half:
+        store(os.path.join(tree, 'C', 'puh.elf'), half)
+    print("Paula's sound: %s" % ('on the CD' if half else 'not on the CD (%s)' % reason))
     speed, reason = speed_command(a.work)
     if speed:
         store(os.path.join(tree, 'C', 'Speed'), speed)
