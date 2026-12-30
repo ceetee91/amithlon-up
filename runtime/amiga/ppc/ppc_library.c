@@ -1174,9 +1174,22 @@ static ULONG PPCSetAttrs(struct TagItem *tags R(a0))
 
 /* --- memory ----------------------------------------------------------------------------- */
 
+/* Room behind every block a 68k program gets. The demo Velocity writes 298
+ * bytes past one: it makes its polygon list as if every polygon of
+ * event/ring2dots.lwo were a triangle (68, and 300 bytes to spare), then
+ * stores a surface for each of the 128 there are (most are single points).
+ * That broke exec's list of free memory: PPCAllocVec then failed on the
+ * PPC, which wrote through the null pointer, over ExecBase. */
+#define SPARE 512
+
+static APTR alloc_spare(ULONG size, ULONG attributes)
+{
+    return size < 0x7fffffff - SPARE ? AllocVec32(size + SPARE, attributes) : 0;
+}
+
 static APTR PPCAllocMem(ULONG size R(d0), ULONG attributes R(d1))
 {
-    return AllocVec32(size, attributes);
+    return alloc_spare(size, attributes);
 }
 
 static void PPCFreeMem(APTR memory R(a1), ULONG size R(d0))
@@ -1186,7 +1199,7 @@ static void PPCFreeMem(APTR memory R(a1), ULONG size R(d0))
 
 static APTR PPCAllocVec(ULONG size R(d0), ULONG attributes R(d1))
 {
-    return AllocVec32(size, attributes);
+    return alloc_spare(size, attributes);
 }
 
 static void PPCFreeVec(APTR memory R(a1))
