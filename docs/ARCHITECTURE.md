@@ -1010,10 +1010,11 @@ the supervisor accepts, and they appear in the ScreenMode preferences as
 
 This table and the pixel formats beside it are the only data of the emulator
 the supervisor changes, instead of the outcome of a system call. (It also
-changes five bytes of its code, for a mistake in the 68k compiler that made
-GCC's `FMOVEM` with an index an illegal instruction:
-`userspace/supervisor/jit.h`.) `/linuxrc` on disk is not
-touched; an entry is only replaced if it holds exactly what the known
+changes its code in two places, for mistakes in the 68k compiler: one made
+GCC's `FMOVEM` with an index an illegal instruction; the other lost the
+carry after `ADDX`, `SUBX`, `BTST`, `BCHG`, `BCLR` and `BSET` on processors
+whose `BSF` does not keep the flags, which the supervisor tries out first:
+`userspace/supervisor/jit.h`.) `/linuxrc` on disk is not touched; an entry is only replaced if it holds exactly what the known
 emulator has there, and otherwise the log says so and nothing is added.
 The alternatives were weighed and rejected: the emulator does not take a
 mode from the device's current mode or from any option; answering a probe

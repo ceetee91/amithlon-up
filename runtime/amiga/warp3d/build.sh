@@ -43,4 +43,6 @@ $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/screen_test" ../../tests/warp
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/screenwatch" ../../tests/warp3d/screenwatch.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/clut_test" ../../tests/warp3d/clut_test.c
 $M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/presskey" ../../tests/warp3d/presskey.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/trapcatch" ../../tests/warp3d/trapcatch.c
+$M68K -noixemul -O2 -m68020 -Wall -Werror -o "$OUT/carry_test" ../../tests/warp3d/carry_test.c
 echo "built $OUT/Warp3D.library $OUT/warp3d.elf $OUT/w3d_test"
