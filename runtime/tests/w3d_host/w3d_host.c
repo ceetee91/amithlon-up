@@ -662,13 +662,54 @@ int main(void)
         uint32_t scissor = args(4, 8u, 8u, 8u, 8u);
 
         w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff000000u, 0u, 0u));
-        w3dn_scissor(native, scissor);
-        w3dn_set_state(native, W3D_SCISSOR, W3D_ENABLE);
+        w3dn_scissor(native, scissor);     /* W3D_SCISSOR is not enabled: it clips all the same */
         w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xffffffffu, 0u, 0u));
         w3dn_flush(native, 1);
         CHECK("scissored clear: inside white", pixel16(bitmap, bpr, 10, 10) == 0xffff);
         CHECK("scissored clear: outside black", pixel16(bitmap, bpr, 20, 20) == 0 && pixel16(bitmap, bpr, 7, 7) == 0);
-        w3dn_set_state(native, W3D_SCISSOR, W3D_DISABLE);
+        {
+            struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 1, 0, 0, 1), c = at(0, 64, 0.5, 1, 0, 0, 1);
+
+            w3dn_set_state(native, W3D_SCISSOR, W3D_DISABLE);
+            w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+            w3dn_flush(native, 1);
+            CHECK("clipped triangle: inside red", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+            CHECK("clipped triangle: outside black", pixel16(bitmap, bpr, 20, 20) == 0 && pixel16(bitmap, bpr, 7, 7) == 0);
+            w3dn_scissor(native, 0);
+            w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+            w3dn_flush(native, 1);
+            CHECK("no scissor: red outside too", pixel16(bitmap, bpr, 20, 20) == 0xf800);
+            /* texturing without a texture: refused, nothing drawn */
+            w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff000000u, 0u, 0u));
+            w3dn_set_state(native, W3D_TEXMAPPING, W3D_ENABLE);
+            CHECK("no texture: W3D_NOTEXTURE", w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0)) ==
+                                                   (uint32_t)W3D_NOTEXTURE);
+            w3dn_set_state(native, W3D_TEXMAPPING, W3D_DISABLE);
+            w3dn_flush(native, 1);
+            CHECK("no texture: nothing drawn", pixel16(bitmap, bpr, 10, 10) == 0);
+        }
+    }
+
+    /* a new context writes Z once W3D_ZBUFFER is enabled; clearing Z
+     * without a value is 0 */
+    {
+        uint32_t context2 = amiga_alloc(64 + W3DN_CONTEXT_BYTES), native2 = context2 + 64, z = amiga_alloc(8);
+        struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 1, 0, 0, 1), c = at(0, 64, 0.5, 1, 0, 0, 1);
+        uint32_t one = amiga_alloc(8);
+
+        putd(one, 1.0);
+        w3dn_context_new(native2, 0);
+        w3dn_set_target(native2, args(5, amiga_alloc(64 * 4 * 64), 64u * 4, 64u, 64u, W3D_FMT_A8R8G8B8));
+        w3dn_buffers(native2, 1, 0);
+        w3dn_clear(native2, R3D_CLEAR_DEPTH, args(3, 0u, one, 0u));
+        w3dn_set_state(native2, W3D_ZBUFFER, W3D_ENABLE);
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_span_read(native2, args(5, (uint32_t)R3D_SPAN_DEPTH, 10u, 10u, 1u, z));
+        CHECK("Z written by default", fabs(getd(z) - 0.5) < 0.001);
+        w3dn_clear(native2, R3D_CLEAR_DEPTH, args(3, 0u, 0u, 0u));
+        w3dn_span_read(native2, args(5, (uint32_t)R3D_SPAN_DEPTH, 10u, 10u, 1u, z));
+        CHECK("Z cleared to 0 without a value", getd(z) == 0.0);
+        w3dn_context_free(native2);
     }
 
     /* a second context on a 32-bit (B8G8R8A8) bitmap: the byte order */
@@ -721,6 +762,46 @@ int main(void)
         }
         w3dn_flush(native, 1);
         CHECK("after wrapping the ring still drawing", pixel16(bitmap, bpr, 1, 1) == 0x001f);
+    }
+
+    /* two buffers in one bitmap, as W3D_SetDrawRegion with a Y offset makes
+     * them (targets of different heights): the Z values stay when the
+     * target changes, to a smaller one and to a larger one */
+    {
+        uint32_t context2 = amiga_alloc(64 + W3DN_CONTEXT_BYTES), native2 = context2 + 64;
+        uint32_t both = amiga_alloc(64 * 2 * 100);
+        struct v a = at(0, 0, 0.5, 1, 0, 0, 1), b = at(64, 0, 0.5, 1, 0, 0, 1), c = at(0, 40, 0.5, 1, 0, 0, 1);
+        struct v d = at(0, 0, 0.3f, 0, 1, 0, 1), e = at(64, 0, 0.3f, 0, 1, 0, 1), f = at(0, 40, 0.3f, 0, 1, 0, 1);
+
+        CHECK("two buffers: context", w3dn_context_new(native2, 0) == 0);
+        /* the second, smaller one first */
+        w3dn_set_target(native2, args(6, both + 60 * 128, 128u, 64u, 40u, W3D_FMT_R5G6B5PC, 0u));
+        CHECK("two buffers: Z buffer", w3dn_buffers(native2, 1, 0) == W3D_SUCCESS);
+        w3dn_set_state(native2, W3D_ZBUFFER, W3D_ENABLE);
+        w3dn_set_state(native2, W3D_ZBUFFERUPDATE, W3D_ENABLE);
+        w3dn_zcompare(native2, W3D_Z_GEQUAL);
+        w3dn_clear(native2, R3D_CLEAR_COLOR | R3D_CLEAR_DEPTH, args(3, 0xff0000ffu, 0u, 0u));
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_set_target(native2, args(6, both, 128u, 64u, 100u, W3D_FMT_R5G6B5PC, 0u));
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&d, &e, &f, 0));     /* behind: hidden by the kept Z */
+        w3dn_flush(native2, 1);
+        CHECK("two buffers: drawn in the second", pixel16(both + 60 * 128, 128, 4, 4) == 0xf800);
+        CHECK("two buffers: Z kept in a larger target", pixel16(both, 128, 4, 4) == 0);
+        a.z = b.z = c.z = 0.7f;
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native2, 1);
+        CHECK("two buffers: nearer is drawn", pixel16(both, 128, 4, 4) == 0xf800);
+        w3dn_set_target(native2, args(6, both + 60 * 128, 128u, 64u, 40u, W3D_FMT_R5G6B5PC, 0u));
+        d.z = e.z = f.z = 0.6f;
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&d, &e, &f, 0));
+        w3dn_flush(native2, 1);
+        CHECK("two buffers: Z kept in a smaller target", pixel16(both + 60 * 128, 128, 4, 4) == 0xf800);
+        d.z = e.z = f.z = 0.8f;
+        w3dn_draw(native2, W3DN_TRIANGLE, triangle(&d, &e, &f, 0));
+        w3dn_flush(native2, 1);
+        CHECK("two buffers: and nearer drawn there", pixel16(both + 60 * 128, 128, 4, 4) == 0x07e0);
+        CHECK("two buffers: the first untouched", pixel16(both, 128, 4, 4) == 0xf800);
+        w3dn_context_free(native2);
     }
 
     /* an 8-bit (CLUT) bitmap of its own context: the nearest of the

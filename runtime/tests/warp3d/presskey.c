@@ -5,15 +5,19 @@
  * requester: "Run presskey 15 return".
  *
  * EVENT is a key name (return, enter, esc, space, tab, up, down, left,
- * right, a-z, 0-9, and kp0-kp9 on the numeric keypad, by which FreeSpace
- * flies), "click X Y" (left button at screen position X Y), or
+ * right, a-z, 0-9, f1-f10, and kp0-kp9 on the numeric keypad, by which
+ * FreeSpace flies), "click X Y" (left button at screen position X Y), or
  * "wait SECONDS", or "wbfront" (the Workbench screen to the front, for a
  * requester that opened behind a program's own screen, as demotron++'s
  * AHI requester does) and "wbback" (behind the others again), and "hold
  * TICKS" (how long the keys and buttons after it stay down, and the
  * pointer rests before a click, in 50ths of a second, 5 at first: a game
  * that looks at the mouse once a frame, at a few frames a second, misses
- * a quicker click, as FreeSpace's briefing does). Click positions are in the frontmost screen. For bebbo's m68k-amigaos-gcc (libnix). */
+ * a quicker click, as FreeSpace's briefing does), or "move DX DY" (the
+ * mouse moves by that much, for a game that draws its own pointer and
+ * looks only at the movement, as BlockQuest does) and "button" (the left
+ * button where the pointer is). Click positions are in the frontmost
+ * screen. For bebbo's m68k-amigaos-gcc (libnix). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +42,8 @@ static int rawkey(const char *name)
         {"up", 0x4c}, {"down", 0x4d}, {"right", 0x4e}, {"left", 0x4f},
         {"kp0", 0x0f}, {"kp1", 0x1d}, {"kp2", 0x1e}, {"kp3", 0x1f}, {"kp4", 0x2d},
         {"kp5", 0x2e}, {"kp6", 0x2f}, {"kp7", 0x3d}, {"kp8", 0x3e}, {"kp9", 0x3f},
+        {"f1", 0x50}, {"f2", 0x51}, {"f3", 0x52}, {"f4", 0x53}, {"f5", 0x54},
+        {"f6", 0x55}, {"f7", 0x56}, {"f8", 0x57}, {"f9", 0x58}, {"f10", 0x59},
     };
     const char *p;
 
@@ -112,6 +118,44 @@ static void click(struct IOStdReq *io, int x, int y)
     Delay(5);
 }
 
+static void button(struct IOStdReq *io)
+{
+    struct InputEvent e;
+
+    memset(&e, 0, sizeof(e));
+    e.ie_Class = IECLASS_RAWMOUSE;
+    e.ie_Code = IECODE_LBUTTON;
+    e.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    send(io, &e);
+    Delay(hold);
+    e.ie_Code = IECODE_LBUTTON | IECODE_UP_PREFIX;
+    send(io, &e);
+    Delay(5);
+}
+
+static void move(struct IOStdReq *io, int x, int y)
+{
+    struct InputEvent e;
+
+    while (x || y) {        /* small steps, which mouse acceleration leaves alone */
+        int dx = x > 4 ? 4 : x < -4 ? -4 : x, dy = y > 4 ? 4 : y < -4 ? -4 : y;
+
+        memset(&e, 0, sizeof(e));
+        e.ie_Class = IECLASS_RAWMOUSE;
+        e.ie_Code = IECODE_NOBUTTON;
+        e.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+        e.ie_X = (WORD)dx;
+        e.ie_Y = (WORD)dy;
+        io->io_Command = IND_WRITEEVENT;
+        io->io_Data = &e;
+        io->io_Length = sizeof(e);
+        DoIO((struct IORequest *)io);
+        Delay(1);
+        x -= dx;
+        y -= dy;
+    }
+}
+
 int main(int argc, char **argv)
 {
     struct MsgPort *port;
@@ -119,7 +163,7 @@ int main(int argc, char **argv)
     int i;
 
     if (argc < 3) {
-        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, wait S, hold TICKS, wbfront, wbback)\n");
+        printf("usage: presskey SECONDS EVENT... (return, esc, space, a-z, 0-9, click X Y, move DX DY, button, wait S, hold TICKS, wbfront, wbback)\n");
         return 20;
     }
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
@@ -138,6 +182,13 @@ int main(int argc, char **argv)
             click(io, atoi(argv[i + 1]), atoi(argv[i + 2]));
             printf("presskey: click %s %s\n", argv[i + 1], argv[i + 2]);
             i += 2;
+        } else if (!strcmp(argv[i], "move") && i + 2 < argc) {
+            move(io, atoi(argv[i + 1]), atoi(argv[i + 2]));
+            printf("presskey: move %s %s\n", argv[i + 1], argv[i + 2]);
+            i += 2;
+        } else if (!strcmp(argv[i], "button")) {
+            button(io);
+            printf("presskey: button\n");
         } else if (!strcmp(argv[i], "wait") && i + 1 < argc) {
             Delay(50 * atoi(argv[++i]));
         } else if (!strcmp(argv[i], "hold") && i + 1 < argc) {

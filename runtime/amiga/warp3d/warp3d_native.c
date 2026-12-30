@@ -412,7 +412,11 @@ ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
     memset(c, 0, sizeof(*c));
     c->magic = CONTEXT_MAGIC;
     c->id = client.next_context++;
-    c->enable = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE;
+    /* Z writes are on from the start, as in 4.2a: programs that enable
+     * only W3D_ZBUFFER rely on it. Gouraud shading and perspective are off
+     * there until enabled; here they are on, for what was made with this
+     * library. */
+    c->enable = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE | W3D_ZBUFFERUPDATE;
     c->front_face = W3D_CW;     /* Warp3D's default (library.c) */
     c->state.blend_source = W3D_SRC_ALPHA;
     c->state.blend_destination = W3D_ONE_MINUS_SRC_ALPHA;
@@ -900,6 +904,16 @@ static int send_state(struct native_context *c, struct native_texture *t)
     uint32_t chroma_low = 0, chroma_high = 0;
     const float *env_color = c->env_color;
 
+    /* 4.2a's drivers clip drawing and clears to the scissor rectangle
+     * whether W3D_SCISSOR is enabled or not (W3D_Permedia2 and
+     * W3D_AvengerBE, also after W3D_DISABLE); only W3D_SetScissor and
+     * W3D_SetDrawRegion without one take it away. */
+    if (c->state.scissor_x > 0 || c->state.scissor_y > 0 ||
+        (int64_t)c->state.scissor_x + c->state.scissor_width < (int64_t)c->target.width ||
+        (int64_t)c->state.scissor_y + c->state.scissor_height < (int64_t)c->target.height)
+        enable |= W3D_SCISSOR;
+    else
+        enable &= ~W3D_SCISSOR;
     if (!t)
         enable &= ~W3D_TEXMAPPING;
     if (t && !(c->enable & W3D_GLOBALTEXENV)) {
@@ -1228,7 +1242,7 @@ ELFFUN uint32_t w3dn_draw(uint32_t native, uint32_t kind, uint32_t p)
         uint32_t texture = be32(p + texture_field);
 
         t = texture_at(texture);
-        if (texture && !t)
+        if (!t)
             return (uint32_t)W3D_NOTEXTURE;
     }
     if (!(size > 0.0f && size < 1024.0f))
@@ -1291,6 +1305,8 @@ ELFFUN uint32_t w3dn_draw_array(uint32_t native, uint32_t p)
         t = texture_at(texture);
         if (texture && !t)
             return (uint32_t)W3D_NOTEXTURE;
+        if (!t)
+            return W3D_SUCCESS;     /* nothing drawn and no error, as 4.2a */
     }
     a.tscale_u = a.tscale_v = 1.0f;
     if (t && (a.tflags & W3D_TEXCOORD_NORMALIZED)) {
@@ -1329,7 +1345,7 @@ ELFFUN uint32_t w3dn_clear(uint32_t native, uint32_t buffers, uint32_t args)
         return (uint32_t)W3D_ILLEGALINPUT;
     k.buffers = buffers;
     k.color = be32(args);
-    k.depth = depth ? (float)bed(depth) : 1.0f;
+    k.depth = depth ? (float)bed(depth) : 0.0f;     /* W3D_ClearZBuffer(context, NULL): 0 */
     k.stencil = be32(args + 8);
     /* a scissored clear needs the state that has the scissor */
     if (select_context(c) || send_state(c, 0) || send(R3D_CLEAR, &k, sizeof(k)))

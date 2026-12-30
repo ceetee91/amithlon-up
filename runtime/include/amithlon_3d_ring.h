@@ -61,7 +61,7 @@ struct r3d_context {
 
 /* Where the current context draws: a bitmap in Amiga memory (video memory
  * or not). format is one W3D_FMT_* bit. The context's depth and stencil
- * buffers follow the size; their contents are lost when it changes. */
+ * buffers keep their contents, whatever the target's size and address. */
 /* palette: for W3D_FMT_CLUT, the address of 256 colours 0x00RRGGBB
  * (big-endian) in Amiga memory, read again at each load and flush */
 struct r3d_target {

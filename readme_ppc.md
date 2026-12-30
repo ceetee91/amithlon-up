@@ -393,6 +393,7 @@ faster and never gets stuck:
 | tests/ppc_host | real 68k PPC programs on Musashi with exec/dos in C and the real libraries; jobs in parallel | `sh tests/ppc_host/build.sh && tests/ppc_host/run_jobs.py --out build/host-jobs tests/ppc_host/jobs_aminet.txt` |
 | tests/gl_stream | GL commands through the encoders into glstream.c on llvmpipe | `sh tests/gl_stream/run.sh` |
 | tests/w3d_host | Warp3D's renderer on llvmpipe | `sh tests/w3d_host/run.sh` |
+| tests/w3d_compare | our Warp3D.library against the original 4.2 with its Permedia2 driver: the same calls, results and drawing compared; intended differences and open gaps are in `known-differences.txt`; needs `amiga/warp3d/build.sh` first | `sh tests/w3d_compare/run.sh` |
 
 In Amithlon under QEMU:
 
@@ -408,12 +409,22 @@ In Amithlon under QEMU:
 - tests/ppc/jobs_loadseg.txt: lha and arc started by name after a bare
   `runelf` (run with `tests/run_parallel.py --jobs 1`).
 - tests/warp3d/presskey: `presskey SECONDS EVENT...` sends input.device
-  events: key names (return, esc, space, up, a-z, 0-9, kp0-kp9 on the keypad...), `click X Y` at
-  a position of the front screen, `wait S`, and `hold TICKS` (how long
-  the keys and buttons after it stay down, and the pointer rests on its
-  spot before a click, in 50ths of a second; 5 at first). It gets demos past their screen-mode requesters. A game that
+  events: key names (return, esc, space, up, a-z, 0-9, f1-f10, kp0-kp9 on
+  the keypad...), `click X Y` at a position of the front screen, `move DX DY`
+  and `button` for a game that looks only at the mouse's movement
+  (BlockQuest), `wait S`, and `hold TICKS` (how long the keys and buttons
+  after it stay down, and the pointer rests on its spot before a click, in
+  50ths of a second; 5 at first). It gets demos past their screen-mode
+  requesters. The list in such a requester grows with the modes the machine
+  has, so look at a screenshot before reusing a click position. A game that
   looks at the input once a frame, at a few frames a second, misses
   short presses: FreeSpace needs `hold 25`.
+- tests/warp3d/trapcatch: `trapcatch PROGRAM` runs a 68k program and, when
+  a CPU exception stops it, writes where to `RAM:trapcatch-PROGRAM`: the
+  hunk and offset, the code, the registers and the stack.
+- tests/warp3d/carry_test: C, X and Z after ADDX, SUBX and the bit
+  instructions, compiled by the emulator's 68k compiler
+  (`userspace/supervisor/jit.h`; 264,000 cases).
 - Demos with music need an AHI mode the machine has. The disk's own
   ahi.prefs selects VIAAC97, which QEMU's ICH card is not, so AHI fails
   quietly; demos that follow their music (Planet Potion's dbplayer sync)
@@ -425,7 +436,8 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 75/75 |
+| w3d_host | 90/90 |
+| w3d_compare | 157 cases, 56 known differences, 0 failures |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
 | w3d_test (in Amithlon) | 29/29 |
@@ -433,6 +445,7 @@ In Amithlon under QEMU:
 | jobs_loadseg (lha, arc by name, in Amithlon) | 2/2 |
 | agl_test | 19/19 |
 | es_test (ES 2 / ES 3) | 24/24, 36/36 |
+| carry_test (in Amithlon) | 264,000 cases, 0 wrong (119,024 wrong before the fix) |
 | warpos_test | 20/20 |
 | powerup_test (with the hook checks) | 32/32 |
 
@@ -449,7 +462,11 @@ In Amithlon under QEMU:
 | GLSokoban | agl | in a window and fullscreen |
 | Bounce, Cybermand | Warp3D | draw (Cybermand with the swapping window on) |
 | PiStorm3D gears, cube, warp, library_test | minigl.library | draw |
-| BlockQuest, GLBench | GL | draw |
+| BlockQuest | GL | its menu, the generated world and the game draw (presskey `move` and `button`: it looks only at the mouse's movement) |
+| GLBench | GL | draws |
+| DSoaB (CdBSSoftware, VIP 1999; Aminet) | WarpOS + Warp3DPPC, dbplayer on AHI | plays: its sound and screen-mode requesters, titles, chapel, crypt and landscape. Its scenes have accents in their file names (`crédits_complets.tts`), which must be Latin-1 on the Amiga's side: unpack the archive on the Amiga, not on the PC |
+| Mini Metal Slug 1.01 (Aminet game/actio/Minislug-wos) | WarpOS, SDL | title, how-to-play and high scores, in the right colours on a 16-bit Workbench. The archive holds only the program: the levels, pictures and sounds are in game/actio/MiniSlug, the music (`sfx/mus_*.ym`) in the original's own archive. presskey's keys did not start a game; not looked into |
+| Lamintvro (New Amiga E-mag invitation) | 68k, Warp3D, ptreplay on AHI | plays, with a 16-bit mode clicked in its requester. Before, it died with error 80000004: it is packed with CRUa, whose bits come through the carry after ADDX, which the emulator's 68k compiler lost (`userspace/supervisor/jit.h`) |
 | crc2, PPCUnArj, AFinch, AFlops, bzip2, lha, arc, siod, musicin, dhry | WarpOS / PowerUp | run (in ppc_host and in Amithlon) |
 | ppclibemu timerobj, threadtest, hello_world, msgtest, portlists, objattr_demo | PowerUp | run |
 | bzip2 writing to FFS, mpencode | PowerUp | fail through bugs of their own (also on real hardware) |

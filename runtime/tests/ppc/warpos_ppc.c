@@ -104,6 +104,20 @@ u32 memory(u32 base)
     return (u32)m;
 }
 
+/* What PPC programs do to the lowest memory: read ExecBase at 4, and write
+ * through a null pointer, harmless on a real Amiga (GLSokoban: a byte to
+ * 0xf3c). Returns what is at 4, or 0 if the byte is not there again. */
+u32 low(void)
+{
+    volatile uint8_t *null;
+
+    __asm__ volatile("li %0,0" : "=b"(null));
+    null[0xf3c] = 0x5a;
+    if (null[0xf3c] != 0x5a)
+        return 0;
+    return *(volatile u32 *)(null + 4);
+}
+
 /* A list of three nodes in "space": NewListPPC, AddTailPPC, RemHeadPPC;
  * returns the order of the nodes taken off, as digits */
 u32 lists(u32 base, u32 space)

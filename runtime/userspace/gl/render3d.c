@@ -58,7 +58,7 @@ struct context {
     struct r3d_state state;
     int have_state, have_depth, have_stencil;
     GLuint framebuffer, color, depth_stencil;
-    GLsizei width, height;      /* of the textures */
+    GLsizei width, height;      /* of the textures: the largest target so far */
     int loaded;                 /* the colour texture holds the target's pixels */
     int drawn;                  /* since the last flush, within [x0, x1) x [y0, y1) */
     int x0, y0, x1, y1;
@@ -530,18 +530,48 @@ static void attach(struct render3d *r, struct context *c)
                            c->have_depth || c->have_stencil ? c->depth_stencil : 0, 0);
 }
 
-/* The framebuffer, the size of the target; 0 on success. */
+/* The depth and stencil values of a context into a larger buffer, which has
+ * been cleared; the old one goes away. */
+static void depth_move(struct render3d *r, struct context *c, GLuint old, GLsizei width, GLsizei height)
+{
+    GLuint from;
+
+    glGenFramebuffers(1, &from);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, old, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c->framebuffer);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
+                      GL_NEAREST);
+    glDeleteFramebuffers(1, &from);
+    glDeleteTextures(1, &old);
+    glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
+    r->applied = 0;
+}
+
+/* The framebuffer, at least the size of the target; 0 on success. It only
+ * grows: the Z buffer belongs to the context, not to the bitmap, and a
+ * program that draws into two halves of a bitmap in turn, by
+ * W3D_SetDrawRegion's Y offset, has two targets of different heights and
+ * expects the Z values to stay (MadWizards' demos do). What is drawn past
+ * the target is not written to the bitmap (flush). */
 static int context_storage(struct render3d *r, struct context *c)
 {
     GLsizei width = (GLsizei)c->target.width, height = (GLsizei)c->target.height;
+    GLsizei old_width = c->width, old_height = c->height;
+    GLuint old_depth = 0;
 
     if (!c->framebuffer)
         glGenFramebuffers(1, &c->framebuffer);
+    if (c->color) {
+        if (width < c->width)
+            width = c->width;
+        if (height < c->height)
+            height = c->height;
+    }
     if (!c->color || c->width != width || c->height != height) {
         if (c->color)
             glDeleteTextures(1, &c->color);
-        if (c->depth_stencil)
-            glDeleteTextures(1, &c->depth_stencil);
+        old_depth = c->depth_stencil;
         c->depth_stencil = 0;
         glGenTextures(1, &c->color);
         glBindTexture(GL_TEXTURE_2D, c->color);
@@ -551,6 +581,7 @@ static int context_storage(struct render3d *r, struct context *c)
         c->width = width;
         c->height = height;
         c->loaded = 0;
+        r->applied = 0;
     }
     if ((c->have_depth || c->have_stencil) && !c->depth_stencil) {
         glGenTextures(1, &c->depth_stencil);
@@ -567,6 +598,10 @@ static int context_storage(struct render3d *r, struct context *c)
         glClearStencil(0);
         glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         r->applied = 0;
+        if (old_depth)
+            depth_move(r, c, old_depth, old_width, old_height);
+    } else if (old_depth) {
+        glDeleteTextures(1, &old_depth);
     }
     attach(r, c);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
@@ -1537,7 +1572,8 @@ static int target(struct render3d *r, const struct r3d_memory *memory, const str
         return -1;
     if (c->drawn && flush(r, memory, c))
         return -1;
-    if (c->target.address != t->address || c->target.format != t->format)
+    if (c->target.address != t->address || c->target.format != t->format || c->target.width != t->width ||
+        c->target.height != t->height || c->target.bytes_per_row != t->bytes_per_row)
         c->loaded = 0;
     if (l->bytes == 1 && !t->palette)
         return -1;
