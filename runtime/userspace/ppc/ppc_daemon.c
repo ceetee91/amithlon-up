@@ -43,7 +43,8 @@
 #include "ppc_kernel.h"
 
 #define SPACE (1ull << 32)
-#define MIRROR_STACK (256u << 10)
+#define MIRROR_STACK (256u << 10)      /* at least, whatever the 68k task has */
+#define MIRROR_STACK_MAX (2u << 20)     /* the pool is 8 MiB, for all tasks */
 #define MAX_MIRRORS 48
 #define SLICE (1u << 20)
 #define EMULATOR_SIGNAL 63
@@ -690,6 +691,8 @@ static void dequeue(struct task *t, uint32_t *type, uint32_t *block)
     memmove(t->queue, t->queue + 2, t->queued * sizeof(t->queue[0]));
 }
 
+static void mirror_fit_stack(struct task *t);
+
 static void serve_run(struct task *t, uint32_t block);
 
 /* Until the reply to "block" is there; RunPPCs that the 68k makes while
@@ -1245,6 +1248,8 @@ static void serve_run(struct task *t, uint32_t block)
     uint32_t outer_block = t->block, sp, status = PPERR_SUCCESS;
 
     lock();
+    if (!t->depth && t->mirror)
+        mirror_fit_stack(t);
     t->depth++;
     t->block = block;
     t->last_used = ++uses;
@@ -1502,6 +1507,50 @@ static void trim_mirrors(void)
     }
 }
 
+/* The stack a 68k task's mirror needs: WarpOS programs say how much in the
+ * Shell ("needs at least 600K stack set manually", BlitzQuake), as 68k
+ * ones do. The stack lies in the pool, just above powerpc.elf: past its
+ * end is our own code. */
+static uint32_t mirror_stack(uint32_t task68k)
+{
+    uint32_t size = MIRROR_STACK, lower, upper, cli;
+
+    if (!task68k)
+        return size;
+    lower = rd32(task68k + 58);                 /* tc_SPLower, tc_SPUpper */
+    upper = rd32(task68k + 62);
+    if (upper > lower && upper - lower > size)
+        size = upper - lower;
+    if (rd8(task68k + 8) == 13) {               /* ln_Type: NT_PROCESS */
+        if (rd32(task68k + 132) > size && rd32(task68k + 132) < SPACE / 2)
+            size = rd32(task68k + 132);         /* pr_StackSize */
+        cli = rd32(task68k + 172) << 2;         /* pr_CLI; cli_DefaultStack, in longwords */
+        if (cli && rd32(cli + 52) < (MIRROR_STACK_MAX >> 2) && rd32(cli + 52) << 2 > size)
+            size = rd32(cli + 52) << 2;
+        else if (cli && rd32(cli + 52) >= (MIRROR_STACK_MAX >> 2))
+            size = MIRROR_STACK_MAX;
+    }
+    return size > MIRROR_STACK_MAX ? MIRROR_STACK_MAX : size;
+}
+
+/* Before an outermost call, when nothing is on the mirror's stack: a larger
+ * one, if the Shell's "Stack" has grown since the mirror was made. With the
+ * lock held. */
+static void mirror_fit_stack(struct task *t)
+{
+    uint32_t size = (mirror_stack(t->mirror) + 31) & ~31u, stack;
+
+    if (size <= t->stack_size)
+        return;
+    stack = pool_alloc(size);
+    if (!stack)
+        return;
+    pool_free(t->stack);
+    t->stack = stack;
+    t->stack_size = size;
+    warpos_set_stack(t);
+}
+
 static struct task *mirror_of(uint32_t task68k)
 {
     struct task *t;
@@ -1514,7 +1563,9 @@ static struct task *mirror_of(uint32_t task68k)
     trim_mirrors();
     own = task68k ? amiga_string(rd32(task68k + 10)) : 0;
     snprintf(name, sizeof(name), "%s", own ? own : "68k task");
-    t = task_new(name, MIRROR_STACK, (int8_t)rd8(task68k + 9));
+    t = task_new(name, mirror_stack(task68k), (int8_t)rd8(task68k + 9));
+    if (!t)
+        t = task_new(name, MIRROR_STACK, (int8_t)rd8(task68k + 9));
     if (!t)
         return 0;
     t->mirror = task68k;

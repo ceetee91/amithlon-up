@@ -453,6 +453,17 @@ void free_all(struct task *t, uint32_t owner, uint32_t pool)
 static uint32_t port_new(struct task *t);
 static void port_delete(uint32_t address);
 
+/* What the TaskPPC says of its stack. With the lock held. */
+void warpos_set_stack(struct task *t)
+{
+    uint32_t p = t->taskppc;
+
+    wr32(p + 58, t->stack);     /* tc_SPLower, tc_SPUpper */
+    wr32(p + 62, t->stack + t->stack_size);
+    wr32(p + TASKPPC_STACKSIZE, t->stack_size);
+    wr32(p + TASKPPC_STACKMEM, t->stack);
+}
+
 /* With the lock held. */
 void warpos_init_taskppc(struct task *t, const char *name)
 {
@@ -465,11 +476,8 @@ void warpos_init_taskppc(struct task *t, const char *name)
     wr32(p + 10, n);
     wr8(p + 15, 2);             /* TS_RUN */
     wr32(p + TASK_SIGALLOC, t->allocated);
-    wr32(p + 58, t->stack);     /* tc_SPLower, tc_SPUpper */
-    wr32(p + 62, t->stack + t->stack_size);
     list_new(p + 74);           /* tc_MemEntry */
-    wr32(p + TASKPPC_STACKSIZE, t->stack_size);
-    wr32(p + TASKPPC_STACKMEM, t->stack);
+    warpos_set_stack(t);
     wr32(p + TASKPPC_PRIORITY, (uint32_t)t->priority);
     wr32(p + TASKPPC_POWERPCBASE, library_base);
     wr32(p + TASKPPC_ID, t->id);

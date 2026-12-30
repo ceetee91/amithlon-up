@@ -137,6 +137,7 @@ extern uint32_t cpu_mhz;
 int warpos_call(struct ppc_cpu *cpu, uint32_t number);
 void warpos_reset(void);
 void warpos_task_gone(struct task *t);
+void warpos_set_stack(struct task *t);
 void warpos_init_taskppc(struct task *t, const char *name);
 /* PutXMsg of the 68k to a PPC port, or (reply 1) the 68k's reply to a
  * message of PutXMsgPPC; with the lock held */
