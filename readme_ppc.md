@@ -464,6 +464,8 @@ In Amithlon under QEMU:
 | PiStorm3D gears, cube, warp, library_test | minigl.library | draw |
 | BlockQuest | GL | its menu, the generated world and the game draw (presskey `move` and `button`: it looks only at the mouse's movement) |
 | GLBench | GL | draws |
+| DSoaB (CdBSSoftware, VIP 1999; Aminet) | WarpOS + Warp3DPPC, dbplayer on AHI | plays: its sound and screen-mode requesters, titles, chapel, crypt and landscape. Its scenes have accents in their file names (`crédits_complets.tts`), which must be Latin-1 on the Amiga's side: unpack the archive on the Amiga, not on the PC |
+| Mini Metal Slug 1.01 (Aminet game/actio/Minislug-wos) | WarpOS, SDL | title, how-to-play and high scores, in the right colours on a 16-bit Workbench. The archive holds only the program: the levels, pictures and sounds are in game/actio/MiniSlug, the music (`sfx/mus_*.ym`) in the original's own archive. presskey's keys did not start a game; not looked into |
 | Lamintvro (New Amiga E-mag invitation) | 68k, Warp3D, ptreplay on AHI | plays, with a 16-bit mode clicked in its requester. Before, it died with error 80000004: it is packed with CRUa, whose bits come through the carry after ADDX, which the emulator's 68k compiler lost (`userspace/supervisor/jit.h`) |
 | crc2, PPCUnArj, AFinch, AFlops, bzip2, lha, arc, siod, musicin, dhry | WarpOS / PowerUp | run (in ppc_host and in Amithlon) |
 | ppclibemu timerobj, threadtest, hello_world, msgtest, portlists, objattr_demo | PowerUp | run |
