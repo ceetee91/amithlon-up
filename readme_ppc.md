@@ -425,10 +425,10 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 73/73 |
+| w3d_host | 75/75 |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
-| w3d_test (in Amithlon) | 28/28 |
+| w3d_test (in Amithlon) | 29/29 |
 | clut_test (in Amithlon, 8-bit Workbench) | 14/14 |
 | jobs_loadseg (lha, arc by name, in Amithlon) | 2/2 |
 | agl_test | 19/19 |
@@ -478,9 +478,9 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Logik!, UltraPunch (Mankind, 64k) | WarpOS, software rendering; Paula | play; their music needs `Paula` (docs/SOUND.md) |
 | Plus (Encore & Nah-Kolor), Serial Interference (Encore) | WarpOS + StormMESA PPC + Warp3DPPC; AHI | play with music after their AHI and screen-mode requesters. Plus lost the background tiles at the edges until Z was ignored without the Z test: StormMESA's clipper leaves garbage in it |
 | AtLast (Harvester & Nah-Kolor) | WarpOS + Warp3DPPC; AHI | plays with music |
-| New Age (Encore) | WarpOS + StormMESA PPC + Warp3DPPC | runs, but **not right yet**: the title card has inverted colours and an opaque background (it draws with W3D_BLEND as texture environment), and pouet.net's picture has lights and dark lines where ours has none and pale ones |
-| Velocity | PowerUp; Paula | after a bare `runelf`, with `Paula`'s sound: **crashed the emulator in its first start**, then played with music after the restart (1 run); open |
-| Drowned Offshore (Venus Art) | PowerUp; Paula | **does not run yet**: opens no screen (its readme wants VA3D_Prefs.exe run first) |
+| New Age (Encore) | WarpOS + StormMESA PPC + Warp3DPPC | title and tunnel as in pouet.net's picture. It took three things: W3D_BLEND as texture environment is refused, as Warp3D 4.2a's Permedia 2 and ViRGE drivers refuse it (the mode before it, MODULATE, stays); without W3D_GOURAUD every primitive has W3D_SetCurrentColor's colour, not its vertices'; a negative fog start counts. Its loading screen shows white squares: letters whose shape is in the alpha channel, drawn with ONE/ONE; not known what the original cards showed. In 1 of 5 runs the screen stayed black after the title: the demo did not load its tunnel's textures and never left the title part; cause not known |
+| Velocity (Creative Minds) | PowerUp; Paula | after a bare `runelf`, with `Paula`'s sound. It crashed the emulator in most starts: the demo writes 298 bytes past its polygon list for `event/ring2dots.lwo`, over exec's list of free memory; ppc.library now leaves 512 bytes behind each block of a 68k program |
+| Drowned Offshore (Venus Art) | PowerUp; AHI | runs to its end, with music. Needs its preferences saved first: `VA3D_Prefs.exe`, which needs MUI (screen mode; Sound: an AHI mode and Play Music). The music is broken up in QEMU, and in 1 of 8 runs there was none; cause not known |
 | Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it gives up, and as it ends its main task waits for ever for a reply from its sound server, which has already ended (Glare's own error path; it would hang on any machine) |
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
 | demotron++ (Creative Minds) | WarpOS, software rendering into its locked screen; dbplayer on AHI | plays with `--pool 384` (`demo_buggy_ahi_req.exe`, the AHI version; presskey clicks its requester). It keeps its screen's bitmap locked for the whole demo, and with Picasso96's locks the GUI stood still: the Workbench, brought to the front for the requester, never went back, and the demo played unseen behind it (see the bitmap locks above) |
