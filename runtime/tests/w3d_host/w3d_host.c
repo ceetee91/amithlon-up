@@ -344,6 +344,19 @@ int main(void)
         w3dn_set_state(native, W3D_GOURAUD, W3D_ENABLE);
     }
 
+    /* without the Z test, any Z: StormMESA's clipper leaves garbage in it */
+    {
+        struct v a = at(0, 0, 3.5e18, 0, 0, 1, 1), b = at(64, 0, 0.0, 0, 0, 1, 1), c = at(0, 64, -5.5e17, 0, 0, 1, 1);
+        uint32_t z = w3dn_get_state(native, W3D_ZBUFFER);
+
+        w3dn_set_state(native, W3D_ZBUFFER, W3D_DISABLE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        CHECK("Z test off: a triangle with garbage in Z is drawn", pixel16(bitmap, bpr, 20, 20) == 0x001f);
+        if (z == W3D_ENABLED)
+            w3dn_set_state(native, W3D_ZBUFFER, W3D_ENABLE);
+    }
+
     /* linear fog: start and end are W values (1/z), as Warp3D's drivers
      * take them: W 1 to 0.25 is the distance 1 to 4; a white triangle at
      * W 0.5 (distance 2) in black fog keeps two thirds of its colour */

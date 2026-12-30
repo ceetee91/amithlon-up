@@ -424,7 +424,7 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 72/72 |
+| w3d_host | 73/73 |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
 | w3d_test (in Amithlon) | 28/28 |
@@ -472,6 +472,13 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
 | Third eye conqueror, New dawn fades, Till I feel you (MadWizards) | WarpOS + Warp3DPPC | work |
 | Cruel karma forms (MadWizards) | WarpOS + Warp3DPPC | works after its screen-mode requester, with its music. Before the fixes of the sound driver it played 0.06 s of music, and the emulator died in about half of the runs (see the driver's third bug) |
 | Another dream away (MadWizards) | WarpOS + Warp3DPPC | plays and quits by itself after 168 s (its mp3 lasts 215 s) |
+| No Sync, No Sync is Back! (Universe) | WarpOS, software rendering; AHI | play to their ends with music |
+| The Unbelievable Truth, 2004 version (Mankind) | WarpOS, software rendering; dbplayer on AHI | plays to its end after its requester (presskey clicks CyberGraphics) |
+| Logik!, UltraPunch (Mankind, 64k) | WarpOS, software rendering; Paula | play; their music needs `Paula` (docs/SOUND.md) |
+| Plus (Encore & Nah-Kolor), Serial Interference (Encore) | WarpOS + StormMESA PPC + Warp3DPPC; AHI | play with music after their AHI and screen-mode requesters. Plus lost the background tiles at the edges until Z was ignored without the Z test: StormMESA's clipper leaves garbage in it |
+| AtLast (Harvester & Nah-Kolor) | WarpOS + Warp3DPPC; AHI | plays with music |
+| New Age (Encore) | WarpOS + StormMESA PPC + Warp3DPPC | runs, but **not right yet**: the title card has inverted colours and an opaque background (it draws with W3D_BLEND as texture environment), and pouet.net's picture has lights and dark lines where ours has none and pale ones |
+| Velocity (PowerUp), Drowned Offshore (PowerUp) | PowerUp; Paula | **do not run yet**: Velocity reset the emulator, Drowned Offshore opens no screen (its readme wants VA3D_Prefs.exe run first) |
 | Glare (MadWizards) | PowerUp, software rendering into a locked bitmap | plays in correct colours (it reads the pixel format, see the swapping window above); needs a PNG datatype (akPNG from Aminet's util/dtype/akPNG-dt.lha), which Amithlon's disk lacks: without one it gives up, and as it ends its main task waits for ever for a reply from its sound server, which has already ended (Glare's own error path; it would hang on any machine) |
 | Universe (PowerUp version) | PowerUp, software rendering into a locked 32-bit ARGB, then 16-bit, screen; dbplayer on AHI | title, then its effects with `--pool 384` and presskey clicking its AHI requester; needs the ARGB32 screens, the AllocBitMap flags fix and the CyberGraphX lock behaviour above |
 | demotron++ (Creative Minds) | WarpOS, software rendering into its locked screen; dbplayer on AHI | plays with `--pool 384` (`demo_buggy_ahi_req.exe`, the AHI version; presskey clicks its requester). It keeps its screen's bitmap locked for the whole demo, and with Picasso96's locks the GUI stood still: the Workbench, brought to the front for the requester, never went back, and the demo played unseen behind it (see the bitmap locks above) |

@@ -80,7 +80,7 @@ struct render3d {
     EGLDisplay display;
     EGLContext egl;
     GLuint program, vertex_array, vertex_buffer;
-    GLint u_target_size, u_perspective, u_texture_size, u_point_size, u_texturing, u_kind, u_env,
+    GLint u_target_size, u_perspective, u_depth_test, u_texture_size, u_point_size, u_texturing, u_kind, u_env,
         u_env_color, u_gouraud, u_specular, u_alpha_function, u_alpha_reference, u_fog_mode, u_fog,
         u_fog_color, u_chroma, u_chroma_low, u_chroma_high, u_sampler;
     /* reading and writing depth and stencil values */
@@ -112,7 +112,7 @@ static const char vertex_source[] =
     "layout(location = 2) in vec4 color;\n"
     "layout(location = 3) in vec3 specular;\n"
     "uniform vec2 target_size, texture_size;\n"
-    "uniform bool perspective;\n"
+    "uniform bool perspective, depth_test;\n"
     "uniform float point_size;\n"
     "out vec2 uv;\n"
     "out vec4 shade;\n"
@@ -122,7 +122,7 @@ static const char vertex_source[] =
     "void main() {\n"
     "    float q = perspective && position.w > 0.0 ? 1.0 / position.w : 1.0;\n"
     "    vec2 ndc = position.xy / target_size * 2.0 - 1.0;\n"
-    "    gl_Position = vec4(ndc * q, (position.z * 2.0 - 1.0) * q, q);\n"
+    "    gl_Position = vec4(ndc * q, depth_test ? (position.z * 2.0 - 1.0) * q : 0.0, q);\n"
     "    uv = texcoord / texture_size;\n"
     "    shade = color;\n"
     "    flat_shade = color;\n"
@@ -323,6 +323,7 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
 #define UNIFORM(field, name) r->field = glGetUniformLocation(r->program, name)
     UNIFORM(u_target_size, "target_size");
     UNIFORM(u_perspective, "perspective");
+    UNIFORM(u_depth_test, "depth_test");
     UNIFORM(u_texture_size, "texture_size");
     UNIFORM(u_point_size, "point_size");
     UNIFORM(u_texturing, "texturing");
@@ -846,7 +847,14 @@ static void apply(struct render3d *r, struct context *c)
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(compare(s->depth_function));
         glDepthMask((e & W3D_ZBUFFERUPDATE) ? GL_TRUE : GL_FALSE);
+        glUniform1i(r->u_depth_test, 1);
     } else {
+        /* Without the Z test nothing looks at Z, and programs leave
+         * anything in it: StormMESA's clipper gives the vertices it makes
+         * no Z then (3.5e18 and the like), and OpenGL clipped those
+         * polygons away whole. The backgrounds of Plus and New Age lost
+         * every tile that touches the edge of the picture. */
+        glUniform1i(r->u_depth_test, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
     }
