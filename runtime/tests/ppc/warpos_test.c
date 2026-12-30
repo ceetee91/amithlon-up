@@ -153,6 +153,10 @@ int main(int argc, char **argv)
     status = RunPPC(&a);
     check(status == 0 && a.PP_Regs[0] == 16, "RunPPC inside Run68K inside RunPPC: 7 + 8 + 1");
 
+    args_for(&a, PPC_low);
+    RunPPC(&a);
+    check(a.PP_Regs[0] == *(ULONG *)4, "low memory: a write through a null pointer, ExecBase at 4");
+
     args_for(&a, PPC_memory);
     a.PP_Regs[0] = (ULONG)PowerPCBase;
     status = RunPPC(&a);
