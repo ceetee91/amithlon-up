@@ -436,7 +436,7 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 82/82 |
+| w3d_host | 90/90 |
 | w3d_compare | 157 cases, 56 known differences, 0 failures |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
