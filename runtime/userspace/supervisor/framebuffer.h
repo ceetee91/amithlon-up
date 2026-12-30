@@ -732,6 +732,7 @@ static int framebuffer_ioctl(struct task *task, int fd, __u32 command, __u32 poi
     case FBIOGET_VSCREENINFO:
         extra_modes_apply(task->pid);
         formats_apply(task->pid);
+        jit_apply(task->pid);
         result = tracee_write(task->pid, pointer, &current_mode, sizeof(current_mode));
         break;
     case FBIOGET_FSCREENINFO:

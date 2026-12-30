@@ -1008,8 +1008,11 @@ the supervisor accepts, and they appear in the ScreenMode preferences as
 2560x1600 from the firmware; 3840x2160 and 1366x768 through
 `amithlon.mode=`; saved and used at the next boot in 8, 16 and 32 bits)*.
 
-This is the one place where the supervisor changes data of the emulator
-instead of the outcome of a system call. `/linuxrc` on disk is not
+This table and the pixel formats beside it are the only data of the emulator
+the supervisor changes, instead of the outcome of a system call. (It also
+changes five bytes of its code, for a mistake in the 68k compiler that made
+GCC's `FMOVEM` with an index an illegal instruction:
+`userspace/supervisor/jit.h`.) `/linuxrc` on disk is not
 touched; an entry is only replaced if it holds exactly what the known
 emulator has there, and otherwise the log says so and nothing is added.
 The alternatives were weighed and rejected: the emulator does not take a

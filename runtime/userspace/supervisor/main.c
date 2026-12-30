@@ -62,6 +62,7 @@
 #include "default_palette.h"
 #include "picture.h"
 #include "presenter.h"
+#include "jit.h"
 #include "framebuffer.h"
 #include "sound.h"
 #include "clock.h"
