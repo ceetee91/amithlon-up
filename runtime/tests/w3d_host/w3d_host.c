@@ -259,6 +259,14 @@ static struct v at(float x, float y, double z, float r, float g, float b, float 
     return v;
 }
 
+static uint32_t amiga_color(float r, float g, float b, float a)
+{
+    uint32_t p = amiga_alloc(16);
+
+    putf(p, r), putf(p + 4, g), putf(p + 8, b), putf(p + 12, a);
+    return p;
+}
+
 int main(void)
 {
     EGLDisplay display;
@@ -341,6 +349,10 @@ int main(void)
         w3dn_flush(native, 1);
         middle = pixel16(bitmap, bpr, 30, 1);
         CHECK("flat: one colour", middle == 0xf800 || middle == 0x001f);
+        w3dn_current_color(native, amiga_color(0, 1, 0, 1));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        CHECK("flat: W3D_SetCurrentColor's colour, not the vertices'", pixel16(bitmap, bpr, 30, 1) == 0x07e0);
         w3dn_set_state(native, W3D_GOURAUD, W3D_ENABLE);
     }
 
@@ -372,6 +384,14 @@ int main(void)
         w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
         w3dn_flush(native, 1);
         CHECK("fog in W: two thirds of white", near565(pixel16(bitmap, bpr, 4, 4), 170, 170, 170));
+        /* a negative start is a distance behind the eye (New Age: -0.4): from
+         * -2 to 2, the distance 1 keeps a quarter */
+        a.w = b.w = c.w = 1.0f;
+        putf(fog, -0.5f), putf(fog + 4, 0.5f);
+        w3dn_fog(native, fog, W3D_FOG_LINEAR);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, 0));
+        w3dn_flush(native, 1);
+        CHECK("fog from a negative start: a quarter of white", near565(pixel16(bitmap, bpr, 4, 4), 64, 64, 64));
         w3dn_set_state(native, W3D_FOGGING, W3D_DISABLE);
     }
 

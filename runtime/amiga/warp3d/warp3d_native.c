@@ -360,6 +360,8 @@ struct native_context {
     float sent_env_color[4];
     uint32_t front_face;        /* W3D_CW, W3D_CCW (W3D_SetFrontFace) */
     int chroma_disabled;        /* W3D_CHROMATEST was disabled by the program */
+    int have_current;           /* W3D_SetCurrentColor was called: */
+    float current[4];
 };
 _Static_assert(sizeof(struct native_context) <= W3DN_CONTEXT_BYTES, "W3DN_CONTEXT_BYTES is too small");
 
@@ -592,6 +594,18 @@ ELFFUN uint32_t w3dn_fog(uint32_t native, uint32_t fog, uint32_t mode)
         c->state.fog_color[2] = bef(fog + 20);
     }
     c->state_dirty = 1;
+    return W3D_SUCCESS;
+}
+
+ELFFUN uint32_t w3dn_current_color(uint32_t native, uint32_t color)
+{
+    struct native_context *c = context_of(native);
+
+    if (c && color) {
+        for (uint32_t i = 0; i < 4; ++i)
+            c->current[i] = bef(color + 4 * i);
+        c->have_current = 1;
+    }
     return W3D_SUCCESS;
 }
 
@@ -975,6 +989,7 @@ struct source {
     uint32_t array;
     int pointers;
     const struct arrays *arrays;
+    const float *flat;          /* the colour of every vertex, or 0 */
 };
 
 static uint32_t array_index(const struct arrays *a, uint32_t i)
@@ -1073,6 +1088,8 @@ static int draw_command(uint32_t primitive, uint32_t texture, float size, const 
             array_vertex(&v[i], s->arrays, indices[i]);
         else
             vertex(&v[i], vertex_address(s, indices[i]));
+        if (s->flat)
+            v[i].r = s->flat[0], v[i].g = s->flat[1], v[i].b = s->flat[2], v[i].a = s->flat[3];
     }
     commit(h);
     return 0;
@@ -1158,12 +1175,19 @@ ELFFUN uint32_t w3dn_draw(uint32_t native, uint32_t kind, uint32_t p)
 {
     struct native_context *c = context_of(native);
     struct native_texture *t = 0;
-    struct source s = {p, 0, 0};
+    struct source s = {p, 0, 0, 0};
     uint32_t primitive, count, texture_field;
     float size = 1.0f;
 
     if (!c || !p)
         return (uint32_t)W3D_ILLEGALINPUT;
+    /* Flat shading takes W3D_SetCurrentColor's colour; the vertices' own
+     * are not read (W3D_Permedia2.library: the constant colour register).
+     * StormMesa leaves pointers in them: New Age's tunnel had white lines
+     * where black ones belong. Without a current colour the vertices'
+     * colours stay, which our MiniGL's GL_FLAT uses. */
+    if (!(c->enable & W3D_GOURAUD) && c->have_current)
+        s.flat = c->current;
     switch (kind) {
     case W3DN_TRIANGLE:
         primitive = R3D_TRIANGLES, count = 3, texture_field = W3D_TRIANGLE_TEX;
@@ -1226,7 +1250,7 @@ ELFFUN uint32_t w3dn_draw_array(uint32_t native, uint32_t p)
     struct native_context *c = context_of(native);
     struct native_texture *t = 0;
     struct arrays a;
-    struct source s = {0, 0, &a};
+    struct source s = {0, 0, &a, 0};
     uint32_t primitive, count;
 
     if (!c || !p)

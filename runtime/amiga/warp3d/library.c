@@ -528,6 +528,7 @@ static ULONG query(ULONG what, ULONG destination)
         return 2048;
     case W3D_Q_DRAW_LINE_ST: case W3D_Q_DRAW_POLY_ST: case W3D_Q_TEXMAPPING3D: case W3D_Q_ANTIALIASING:
     case W3D_Q_ANTI_POINT: case W3D_Q_ANTI_LINE: case W3D_Q_ANTI_POLYGON: case W3D_Q_ANTI_FULLSCREEN:
+    case W3D_Q_ENV_BLEND:       /* see W3D_SetTexEnv */
     case W3D_Q_PALETTECONV: case W3D_Q_LOGICOP: case W3D_Q_DITHERING:
         return W3D_NOT_SUPPORTED;
     case W3D_Q_INTERPOLATED:
@@ -656,8 +657,17 @@ static ULONG W3D_SetFilter(W3D_Context *c R(a0), W3D_Texture *t R(a1), ULONG min
 
 static ULONG W3D_SetTexEnv(W3D_Context *c R(a0), W3D_Texture *t R(a1), ULONG env R(d1), W3D_Color *color R(a2))
 {
-    ULONG result, a[2] = {env, (ULONG)color};
+    ULONG result, a[2] = {env & ~AMITHLON_TEXENV, (ULONG)color};
 
+    /* W3D_BLEND is refused, and the mode before it kept, as Warp3D 4.2a's
+     * drivers do (W3D_Permedia2.library returns -11; the ViRGE has REPLACE and
+     * DECAL only). Programs were made on those cards: New Age asks for it for
+     * its lights and its title, which must come out as W3D_MODULATE; done as
+     * OpenGL describes it the lights vanish and the title is inverted. Our
+     * own MiniGL, which knows what it asks for, sets AMITHLON_TEXENV. */
+    if (env == W3D_BLEND)
+        return (ULONG)W3D_UNSUPPORTEDTEXENV;
+    env &= ~AMITHLON_TEXENV;
     ObtainSemaphore(&lock);
     result = N(w3dn_tex_env, native_of(c), texture_native(t), a);
     if (result == W3D_SUCCESS && c && (!t || (c->state & W3D_GLOBALTEXENV))) {
@@ -1000,9 +1010,15 @@ static ULONG W3D_WriteZSpan(W3D_Context *c R(a0), ULONG x R(d0), ULONG y R(d1), 
 
 static ULONG W3D_SetCurrentColor(W3D_Context *c R(a0), W3D_Color *color R(a1))
 {
-    if (c && color)
+    ULONG result = W3D_SUCCESS;
+
+    if (c && color) {
         private_of(c)->current = *color;
-    return W3D_SUCCESS;
+        ObtainSemaphore(&lock);
+        result = N(w3dn_current_color, native_of(c), color, 0);
+        ReleaseSemaphore(&lock);
+    }
+    return result;
 }
 
 static ULONG W3D_SetCurrentPen(W3D_Context *c R(a0), ULONG pen R(d1))

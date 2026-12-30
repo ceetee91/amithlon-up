@@ -13,7 +13,7 @@
 #ifndef WARP3D_NATIVE_H
 #define WARP3D_NATIVE_H
 
-#define W3DN_VERSION 2      /* 2: V4 vertex arrays, culling */
+#define W3DN_VERSION 3      /* 2: V4 vertex arrays, culling; 3: w3dn_current_color */
 
 #define W3DN_CONTEXT_BYTES 512
 #define W3DN_TEXTURE_BYTES 128
@@ -47,6 +47,7 @@ enum w3dn_draw_kind {
     X(w3dn_blend_mode)       /* (native, source, destination) -> W3D result */ \
     X(w3dn_zcompare)         /* (native, mode) -> W3D result */ \
     X(w3dn_fog)              /* (native, address of W3D_Fog or 0, mode) -> W3D result */ \
+    X(w3dn_current_color)    /* (native, address of W3D_Color) */ \
     X(w3dn_color_mask)       /* (native, mask: 1 red, 2 green, 4 blue, 8 alpha) */ \
     X(w3dn_stencil_func)     /* (native, args: function, reference, mask) -> W3D result */ \
     X(w3dn_stencil_op)       /* (native, args: sfail, dpfail, dppass) -> W3D result */ \

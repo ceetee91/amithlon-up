@@ -431,7 +431,7 @@ static void send_fog(void)
     /* Warp3D takes the fog's start and end as W (1/z), as its drivers
      * read them (W3D_Virge's SetFogParams keeps 1/fog_start and
      * 1/fog_end); GL gives distances. */
-    fog.fog_start = g.fog_params.fog_start > 0.0f ? 1.0f / g.fog_params.fog_start : 1e30f;
+    fog.fog_start = g.fog_params.fog_start != 0.0f ? 1.0f / g.fog_params.fog_start : 1e30f;
     fog.fog_end = g.fog_params.fog_end > 0.0f ? 1.0f / g.fog_params.fog_end : 1e30f;
     if (g.w3d)
         W3D_SetFogParams(g.w3d, &fog, mode);
@@ -1289,7 +1289,7 @@ static struct texture *current_texture(void)
     }
     if (t && t->env_serial != g.env_serial) {
         ULONG env = g.env_mode == GL_REPLACE ? W3D_REPLACE : g.env_mode == GL_DECAL ? W3D_DECAL :
-                    g.env_mode == GL_BLEND ? W3D_BLEND : W3D_MODULATE;
+                    g.env_mode == GL_BLEND ? (W3D_BLEND | AMITHLON_TEXENV) : W3D_MODULATE;
 
         W3D_SetTexEnv(g.w3d, t->w3d, env, &g.env_color);
         t->env_serial = g.env_serial;

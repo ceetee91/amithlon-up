@@ -826,8 +826,10 @@ static void apply(struct render3d *r, struct context *c)
      * of Warp3D 4.2a keep their reciprocals (W3D_Virge's SetFogParams) and
      * compare a vertex's W with them, so linear fog runs over the
      * distance from 1/fog_start to 1/fog_end. ReBirth gives 1 and 5.2e-5
-     * with white fog; taken as distances everything came out white. */
-    glUniform3f(r->u_fog, s->fog_start > 0.0f ? 1.0f / s->fog_start : 0.0f,
+     * with white fog; taken as distances everything came out white.
+     * A negative start is a distance behind the eye, as the ViRGE driver
+     * and OpenGL take it (New Age: -0.4 and 0.83, fog from -2.5 to 1.2). */
+    glUniform3f(r->u_fog, s->fog_start != 0.0f ? 1.0f / s->fog_start : 0.0f,
                 s->fog_end > 0.0f ? 1.0f / s->fog_end : 1e30f, s->fog_density);
     glUniform3fv(r->u_fog_color, 1, s->fog_color);
     glUniform1i(r->u_chroma, (e & W3D_CHROMATEST) ? (int)s->chroma_mode : 0);

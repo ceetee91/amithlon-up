@@ -25,6 +25,8 @@
 #define W3D_NOTVISIBLE (-9)
 #define W3D_UNSUPPORTEDFILTER (-10)
 #define W3D_UNSUPPORTEDTEXENV (-11)
+/* with W3D_BLEND in W3D_SetTexEnv: do it, which Warp3D 4.2a's drivers did not */
+#define AMITHLON_TEXENV 0x414d0000u
 #define W3D_UNSUPPORTEDWRAPMODE (-12)
 #define W3D_UNSUPPORTEDZCMP (-13)
 #define W3D_UNSUPPORTEDATEST (-14)

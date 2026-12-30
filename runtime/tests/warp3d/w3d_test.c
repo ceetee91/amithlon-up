@@ -193,6 +193,8 @@ int main(int argc, char **argv)
         if (t) {
             W3D_SetFilter(c, t, W3D_NEAREST, W3D_NEAREST);
             W3D_SetTexEnv(c, t, W3D_REPLACE, 0);
+            check("W3D_SetTexEnv refuses W3D_BLEND, as Warp3D 4.2a's drivers do",
+                  W3D_SetTexEnv(c, t, W3D_BLEND, 0) == (ULONG)W3D_UNSUPPORTEDTEXENV);
             W3D_SetState(c, W3D_TEXMAPPING, W3D_ENABLE);
             W3D_LockHardware(c);
             tri.tex = t;
@@ -231,6 +233,7 @@ int main(int argc, char **argv)
         sprintf(line, "V4: magenta at (20, 300) and (300, 460): %06x %06x", pixel(c, 20, 300), pixel(c, 300, 460));
         check(line, near(pixel(c, 20, 300), 0xff00ff) && near(pixel(c, 300, 460), 0xff00ff));
         W3D_ColorPointer(c, yellow, 16, W3D_COLOR_FLOAT, W3D_CMODE_RGBA, 0);
+        W3D_SetFrontFace(c, W3D_CCW);       /* a new context has W3D_CW, as in 4.2a */
         W3D_SetState(c, W3D_CULLFACE, W3D_ENABLE);
         W3D_LockHardware(c);
         W3D_DrawElements(c, W3D_PRIMITIVE_TRIANGLES, W3D_INDEX_UWORD, 3, elements);
