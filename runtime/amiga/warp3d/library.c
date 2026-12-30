@@ -385,7 +385,7 @@ static W3D_Context *W3D_CreateContext(ULONG *error R(a0), struct TagItem *tags R
         N(w3dn_set_state, p->native, W3D_FAST, W3D_ENABLE);
     if (p->doubleheight)
         N(w3dn_set_state, p->native, W3D_DOUBLEHEIGHT, W3D_ENABLE);
-    c->state = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE;
+    c->state = W3D_AUTOTEXMANAGEMENT | W3D_GOURAUD | W3D_PERSPECTIVE | W3D_ZBUFFERUPDATE;
 done:
     ReleaseSemaphore(&lock);
     if (error)
@@ -750,17 +750,37 @@ SIMPLE(N, (w3dn_alpha_mode, native_of(c), mode, reference))
 static ULONG W3D_SetBlendMode(W3D_Context *c R(a0), ULONG source R(d0), ULONG destination R(d1))
 SIMPLE(N, (w3dn_blend_mode, native_of(c), source, destination))
 
+/* The scissor rectangle, or none, into the context and to the native side. */
+static ULONG set_scissor(W3D_Context *c, W3D_Scissor *scissor)
+{
+    if (scissor)
+        c->scissor = *scissor;
+    else
+        c->scissor.left = c->scissor.top = 0, c->scissor.width = c->width, c->scissor.height = c->height;
+    return N(w3dn_scissor, native_of(c), scissor, 0);
+}
+
 static ULONG W3D_SetDrawRegion(W3D_Context *c R(a0), struct BitMap *bitmap R(a1), int yoffset R(d1),
                                W3D_Scissor *scissor R(a2))
 {
+    struct RenderInfo info = {0, 0, 0, 0};
     LONG result;
 
     if (!c)
         return (ULONG)W3D_ILLEGALINPUT;
-    struct RenderInfo info = {0, 0, 0, 0};
-
     ObtainSemaphore(&lock);
-    if (c->HWlocked && private_of(c)->locked != bitmap) {
+    /* no bitmap: the one there is stays, with the new offset and scissor */
+    if (!bitmap && c->w3dbitmap) {
+        result = set_region(c, 0, (W3D_Bitmap *)c->drawregion, yoffset, 0, 0);
+        goto done;
+    }
+    if (!bitmap)
+        bitmap = c->drawregion;
+    if (c->HWlocked && private_of(c)->locked == bitmap) {
+        /* where W3D_LockHardware found it */
+        info.Memory = c->drawmem;
+        info.BytesPerRow = (WORD)c->bprow;
+    } else if (c->HWlocked) {
         /* the hardware stays locked, on the new bitmap */
         N(w3dn_flush, native_of(c), 1, 0);
         unlock_bitmap(c);
@@ -776,13 +796,9 @@ static ULONG W3D_SetDrawRegion(W3D_Context *c R(a0), struct BitMap *bitmap R(a1)
         }
     }
     result = set_region(c, bitmap, 0, yoffset, info.Memory, info.BytesPerRow > 0 ? (ULONG)info.BytesPerRow : 0);
-    if (result == W3D_SUCCESS) {
-        N(w3dn_scissor, native_of(c), scissor, 0);
-        if (scissor)
-            c->scissor = *scissor;
-        else
-            c->scissor.left = c->scissor.top = 0, c->scissor.width = c->width, c->scissor.height = c->height;
-    }
+done:
+    if (result == W3D_SUCCESS)
+        set_scissor(c, scissor);
     ReleaseSemaphore(&lock);
     return (ULONG)result;
 }
@@ -944,14 +960,18 @@ static ULONG W3D_SetDrawRegionWBM(W3D_Context *c R(a0), W3D_Bitmap *bitmap R(a1)
 {
     LONG result;
 
-    if (!c || !bitmap)
+    if (!c)
         return (ULONG)W3D_ILLEGALINPUT;
+    if (!bitmap && !c->w3dbitmap)
+        return W3D_SetDrawRegion(c, 0, c->yoffset, scissor);
+    if (!bitmap)
+        bitmap = (W3D_Bitmap *)c->drawregion;
     ObtainSemaphore(&lock);
     if (c->HWlocked)
         N(w3dn_flush, native_of(c), 1, 0);
     result = set_region(c, 0, bitmap, 0, 0, 0);
     if (result == W3D_SUCCESS)
-        N(w3dn_scissor, native_of(c), scissor, 0);
+        set_scissor(c, scissor);
     ReleaseSemaphore(&lock);
     return (ULONG)result;
 }
@@ -1106,10 +1126,10 @@ static ULONG W3D_SetScissor(W3D_Context *c R(a0), W3D_Scissor *scissor R(a1))
 {
     ULONG result;
 
+    if (!c)
+        return (ULONG)W3D_ILLEGALINPUT;
     ObtainSemaphore(&lock);
-    result = N(w3dn_scissor, native_of(c), scissor, 0);
-    if (c && scissor)
-        c->scissor = *scissor;
+    result = set_scissor(c, scissor);
     ReleaseSemaphore(&lock);
     return result;
 }
@@ -1453,7 +1473,7 @@ static const APTR functions[] = {
     (APTR)-1,
 };
 
-/* The names, in the same order, for tests/warp3d/check_fd.py */
+/* The names, in the same order, for reference */
 const char lvo_names[] =
     "W3D_CreateContext W3D_DestroyContext W3D_GetState W3D_SetState W3D_CheckDriver W3D_LockHardware "
     "W3D_UnLockHardware W3D_WaitIdle W3D_CheckIdle W3D_Query W3D_GetTexFmtInfo W3D_AllocTexObj W3D_FreeTexObj "

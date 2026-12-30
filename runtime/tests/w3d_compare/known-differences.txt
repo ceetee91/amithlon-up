@@ -1,0 +1,101 @@
+# Where our Warp3D.library differs from the original 4.2 with its Permedia2
+# driver, with our result (check.py). "On purpose" stays; "to do" are gaps:
+# take the lines out when they are closed.
+
+# On purpose: more than the Permedia2 could do. Every blend mode OpenGL has,
+# where that driver had two pairs (W3D_AvengerBE has most of them); the fog
+# modes, W3D_A8, the mipmap filters, sizes that are no power of two and
+# 24-bit bitmaps. A mode out of range, or with a source or destination that
+# Warp3D does not define, is answered with the mode's own error instead of
+# W3D_ILLEGALINPUT.
+create on format bit 9: 0
+create on format bit 10: 0
+SetAlphaMode 0..9: -14 0 0 0 0 0 0 0 0 -14
+SetZCompareMode 0..9: -13 0 0 0 0 0 0 0 0 -13
+SetBlendMode 0 with 0..16: -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15
+SetBlendMode 1 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 2 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 3 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 4 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 5 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 6 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 7 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 8 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 9 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 10 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 11 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 12 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 13 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 14 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 15 with 0..16: -15 0 0 0 0 0 0 0 0 0 0 -15 0 0 0 0 -15
+SetBlendMode 16 with 0..16: -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15 -15
+texture of 3x3: 0
+texture of 15x16: 0
+texture of 16x24: 0
+texture formats 0..12: -28 0 0 0 0 0 0 0 0 0 0 0 -28
+SetFilter min 0..7, mag NEAREST: -10 0 0 0 0 0 0 -10
+SetFilter min NEAREST, mag 0..3: -10 0 0 -10
+SetTexEnv 0..5: -11 0 0 0 -11 -11
+SetWrapMode 0..3 with REPEAT: -12 0 0 -12
+SetWrapMode REPEAT with 0..3: -12 0 0 -12
+
+# On purpose: tags that say nothing here (there is one driver) may be missing.
+create without a Y offset: 0
+create without a driver type: 0
+
+# Of this test: Picasso96 has no such pixel formats, so our library never
+# sees a bitmap in one.
+create on format bit 2: -18
+create on format bit 6: -18
+
+# On purpose, for what was made with this library: W3D_GOURAUD and
+# W3D_PERSPECTIVE are on in a new context, off in the original's.
+state PERSPECTIVE: at first 1, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state GOURAUD: at first 1, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+
+# On purpose: W3D_DISABLE of W3D_CHROMATEST ends the chroma test, as with
+# W3D_AvengerBE (by its registers); the Permedia2 driver ignores it. The
+# bit is not shown as set in a new context, though the test works as if.
+state CHROMATEST: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+chroma: CHROMATEST disabled: 0, drawn at row 0 clip 0,0 640x480 textured
+
+# The two above together.
+a context's state: 00001602
+
+# On purpose: the drawing area ends with the bitmap; the original lets it
+# run past the end by the Y offset.
+SetDrawRegion(NULL) with a Y offset: drawing: 0, drawn at row 100 clip 0,0 640x380
+
+# On purpose: W3D_ZBUFFER without a Z buffer draws without the test, as
+# W3D_AvengerBE does.
+Z: ZBUFFER enabled without a Z buffer: 0, drawn at row 0 clip 0,0 640x480
+
+# To do: fog parameters are not checked (start <= end, a negative density or
+# none at all are W3D_ILLEGALINPUT there). New Age sets -0.4 to 0.83, which
+# the original refuses.
+SetFogParams 1..0 density 1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams 0..1 density 1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams 0.5..0.5 density 1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams 1..0.1 density 0, modes 0..5: -16 0 0 0 0 -16
+SetFogParams 1..0.1 density -1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams -0.4..0.83 density 1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams 0.83..-0.4 density 1, modes 0..5: -16 0 0 0 0 -16
+SetFogParams without parameters: 0
+
+# To do: W3D_GetState of several bits asks for any of them there, for all of
+# them here.
+GetState of one on and one off: 2
+
+# To do: the logic operations; only W3D_LO_COPY is drawn.
+SetLogicOp 0..17: -20 -20 -20 -20 0 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20
+
+# To do: W3D_UpdateTexSubImage without an image takes the rectangle from the
+# texture's own; a mipmap level for a texture without mipmaps is
+# W3D_NOMIPMAPS.
+UpdateTexImage level 1 without mipmaps: 0
+UpdateTexSubImage without an image: -2
+
+# To do: fewer than three vertices are no error.
+DrawTriFan of 0 vertices: -2, nothing drawn
+DrawTriFan of 1 vertices: -2, nothing drawn
+DrawTriFan of 2 vertices: -2, nothing drawn

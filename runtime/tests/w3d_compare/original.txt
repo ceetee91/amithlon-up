@@ -1,0 +1,157 @@
+create without a bitmap: -2
+create without a Y offset: -2
+create without a driver type: -2
+create on format bit 0: 0
+create on format bit 1: 0
+create on format bit 2: 0
+create on format bit 3: 0
+create on format bit 4: 0
+create on format bit 5: 0
+create on format bit 6: 0
+create on format bit 7: 0
+create on format bit 8: 0
+create on format bit 9: -18
+create on format bit 10: -18
+create on format bit 11: 0
+create on format bit 12: 0
+create on format bit 13: 0
+create on format bit 14: 0
+a context's state: 04001002
+a context's region: 0, the first bitmap, 640x480 at 0, scissor 0,0 640x480
+a context's largest texture: 2048 2048
+a context's environments: mask 1e, mode 3
+lock again: 0
+state AUTOTEXMANAGEMENT: at first 1, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state SYNCHRON: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state FAST: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state TEXMAPPING: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state PERSPECTIVE: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state GOURAUD: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state ZBUFFER: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state ZBUFFERUPDATE: at first 1, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state BLENDING: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state FOGGING: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state DITHERING: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state ALPHATEST: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state SCISSOR: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state CHROMATEST: at first 1, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+state CULLFACE: at first 2, enable 0 gives 1, disable 0 gives 2, in the context 1/0
+GetState of one on and one off: 1
+GetState of two off: 2
+SetAlphaMode 0..9: -2 0 0 0 0 0 0 0 0 -2
+SetZCompareMode 0..9: -2 0 0 0 0 0 0 0 0 -2
+SetLogicOp 0..17: -2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2
+SetBlendMode 0 with 0..16: -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2
+SetBlendMode 1 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 2 with 0..16: -2 -15 0 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 3 with 0..16: -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2
+SetBlendMode 4 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 5 with 0..16: -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2
+SetBlendMode 6 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 7 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 0 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 8 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 9 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 10 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 11 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 12 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 13 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 14 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 15 with 0..16: -2 -15 -15 -15 -2 -15 -2 -15 -15 -15 -15 -2 -15 -15 -15 -15 -2
+SetBlendMode 16 with 0..16: -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2 -2
+SetFogParams 1..0 density 1, modes 0..5: -16 -16 -16 -16 0 -16
+SetFogParams 0..1 density 1, modes 0..5: -2 -2 -2 -2 -2 -2
+SetFogParams 0.5..0.5 density 1, modes 0..5: -2 -2 -2 -2 -2 -2
+SetFogParams 1..0.1 density 0, modes 0..5: -16 -16 -16 -16 0 -16
+SetFogParams 1..0.1 density -1, modes 0..5: -2 -2 -2 -2 -2 -2
+SetFogParams -0.4..0.83 density 1, modes 0..5: -2 -2 -2 -2 -2 -2
+SetFogParams 0.83..-0.4 density 1, modes 0..5: -16 -16 -16 -16 0 -16
+SetFogParams without parameters: -2
+texture of 1x1: 0
+texture of 2x2: 0
+texture of 3x3: -19
+texture of 15x16: -19
+texture of 16x24: -19
+texture of 256x8: 0
+texture of 8x256: 0
+texture of 2048x16: 0
+texture of 0x16: -19
+texture formats 0..12: -2 0 0 0 0 0 0 -28 0 0 0 0 -2
+texture CHUNKY without a palette: -24
+SetFilter min 0..7, mag NEAREST: -2 0 0 -10 -10 -10 -10 -2
+SetFilter min NEAREST, mag 0..3: -2 0 0 -2
+SetTexEnv 0..5: -2 0 0 0 -11 -2
+SetWrapMode 0..3 with REPEAT: -2 0 0 -2
+SetWrapMode REPEAT with 0..3: -2 0 0 -2
+UpdateTexImage: 0
+UpdateTexImage level 1 without mipmaps: -7
+UpdateTexImage level 1 with mipmaps: 0
+UpdateTexSubImage: 0
+UpdateTexSubImage without an image: 0
+triangle: 0, drawn at row 0 clip 0,0 640x480
+triangle with a texture, TEXMAPPING off: 0, drawn at row 0 clip 0,0 640x480
+triangle with a texture: 0, drawn at row 0 clip 0,0 640x480 textured
+triangle without a texture, TEXMAPPING on: -5, nothing drawn
+the triangle after it, TEXMAPPING off: 0
+DrawLine: 0, drawn at row 0 clip 0,0 640x480
+DrawLine without a texture, TEXMAPPING on: -5, nothing drawn
+DrawPoint: 0, drawn at row 0 clip 0,0 640x480
+DrawPoint without a texture, TEXMAPPING on: -5, nothing drawn
+DrawTriFan: 0, drawn at row 0 clip 0,0 640x480
+DrawTriFan without a texture, TEXMAPPING on: -5, nothing drawn
+DrawTriStrip: 0, drawn at row 0 clip 0,0 640x480
+DrawTriStrip without a texture, TEXMAPPING on: -5, nothing drawn
+DrawTriangleV: 0, drawn at row 0 clip 0,0 640x480
+DrawTriangleV without a texture, TEXMAPPING on: -5, nothing drawn
+DrawTriFanV: 0, drawn at row 0 clip 0,0 640x480
+DrawTriFanV without a texture, TEXMAPPING on: -5, nothing drawn
+DrawTriStripV: 0, drawn at row 0 clip 0,0 640x480
+DrawTriStripV without a texture, TEXMAPPING on: -5, nothing drawn
+DrawArray: 0, drawn at row 0 clip 0,0 640x480
+DrawArray with a texture: 0, drawn at row 0 clip 0,0 640x480 textured
+DrawArray without a texture, TEXMAPPING on: 0, nothing drawn
+DrawTriFan of 0 vertices: 0, nothing drawn
+DrawTriFan of 1 vertices: 0, nothing drawn
+DrawTriFan of 2 vertices: 0, nothing drawn
+Z: ZBUFFER enabled: 0, drawn at row 0 clip 0,0 640x480 Z-tested Z-written
+Z: ZBUFFERUPDATE disabled: 0, drawn at row 0 clip 0,0 640x480 Z-tested
+Z: ZBUFFERUPDATE enabled again: 0, drawn at row 0 clip 0,0 640x480 Z-tested Z-written
+Z: ZBUFFER never enabled: 0, drawn at row 0 clip 0,0 640x480
+Z: ZBUFFER enabled without a Z buffer: -23, nothing drawn
+chroma: bounds set: 0, drawn at row 0 clip 0,0 640x480 textured keyed
+chroma: CHROMATEST disabled: 0, drawn at row 0 clip 0,0 640x480 textured keyed
+chroma: CHROMATEST enabled again: 0, drawn at row 0 clip 0,0 640x480 textured keyed
+chroma: mode NONE: 0, drawn at row 0 clip 0,0 640x480 textured
+blending: 0, drawn at row 0 clip 0,0 640x480 blended
+fogging: 0, drawn at row 0 clip 0,0 640x480 fogged
+scissor: SetScissor: 0, the first bitmap, 640x480 at 0, scissor 20,30 40x50
+scissor: drawing, SCISSOR never enabled: 0, drawn at row 0 clip 20,30 40x50
+scissor: ClearDrawRegion: 0, 20,30 40x50 to 31/32/0
+scissor: ClearZBuffer: 0, 20,30 40x50 to 0.000
+scissor: SetScissor(NULL): 0, the first bitmap, 640x480 at 0, scissor 0,0 640x480
+scissor: drawing after it: 0, drawn at row 0 clip 0,0 640x480
+scissor: SCISSOR enabled, none set: 0, drawn at row 0 clip 0,0 640x480
+scissor: SCISSOR disabled after SetScissor: 0, drawn at row 0 clip 20,30 40x50
+scissor: ClearDrawRegion, SCISSOR disabled: 0, 20,30 40x50 to 31/32/0
+scissor: from SetDrawRegion: 0, drawn at row 0 clip 20,30 40x50
+SetDrawRegion to another bitmap: 0, another bitmap, 640x480 at 0, scissor 0,0 640x480
+SetDrawRegion to a smaller bitmap: 0, another bitmap, 320x200 at 0, scissor 0,0 320x200
+SetDrawRegion(NULL): 0, the first bitmap, 640x480 at 0, scissor 0,0 640x480
+SetDrawRegion(NULL): drawing: 0, drawn at row 0 clip 0,0 640x480
+SetDrawRegion(NULL) with a Y offset: 0, the first bitmap, 640x480 at 100, scissor 0,0 640x480
+SetDrawRegion(NULL) with a Y offset: drawing: 0, drawn at row 100 clip 0,0 640x480
+SetDrawRegion(NULL) with a scissor: 0, the first bitmap, 640x480 at 0, scissor 20,30 40x50
+SetDrawRegion(NULL) with a scissor: drawing: 0, drawn at row 0 clip 20,30 40x50
+SetDrawRegion(NULL) without one after it: 0, the first bitmap, 640x480 at 0, scissor 0,0 640x480
+SetDrawRegion(NULL) without one after it: drawing: 0, drawn at row 0 clip 0,0 640x480
+SetDrawRegion(NULL) after another bitmap: 0, another bitmap, 640x480 at 0, scissor 0,0 640x480
+SetDrawRegion(NULL) unlocked: 0, the first bitmap, 640x480 at 100, scissor 20,30 40x50
+SetDrawRegion(NULL) unlocked: locked: 0
+SetDrawRegion(NULL) unlocked: drawing: 0, drawn at row 100 clip 20,30 40x50
+SetDrawRegionWBM(NULL): 0
+Z buffer functions without one: free -23 clear -23 read -23
+AllocZBuffer: 0, again 0
+ClearZBuffer(1.0): 0, 0,0 640x480 to 1.000
+ClearZBuffer(0.25): 0, 0,0 640x480 to 0.250
+ClearZBuffer(NULL): 0, 0,0 640x480 to 0.000
+FreeZBuffer: 0, again -23
+ClearDrawRegion: 0, 0,0 640x480 to 31/32/0
