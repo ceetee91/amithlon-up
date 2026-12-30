@@ -1,0 +1,111 @@
+# Bug register
+
+Suspected bugs noticed during the optimisation assessment (branch `optimize`, 2026-12-31). **None was fixed.** This is
+for review.
+
+- File:line, the scenario and what was checked are in the area report named by the ID prefix: JIT =
+  [jit-translator.md](jit-translator.md), CPU/XC = [ppc-core-and-crossing.md](ppc-core-and-crossing.md), R3D =
+  [3d-host.md](3d-host.md), A3D = [3d-amiga-side.md](3d-amiga-side.md), M = [measurements.md](measurements.md).
+- Confidence: **run** = shown by running code; **read** = confirmed by reasoning over the code, not reproduced;
+  **probable**; **suspicion**.
+- Entries found by two reviewers independently are merged and carry both IDs.
+- I re-read the code myself only for BUG-R3D-1 and BUG-JIT-2. Everything else is as reported.
+
+## Wrong results in correct programs (review first)
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-R3D-1 | ES vertex/index buffers with several layouts or index offsets are byte-swapped twice: garbage geometry (`glstream.c:702-751`, `829-849`) | run, on extracted functions | high |
+| BUG-A3D-1, BUG-R3D-6 | `W3D_UpdateTexSubImage` reads the image after the call returned; the autodoc allows reuse at once: wrong or torn textures | read | high |
+| BUG-A3D-2 | `W3D_UpdateTexImage` and first images are also read late; freeing does not wait | read | medium-high |
+| BUG-A3D-11, BUG-R3D-7 | The `W3D_ATO_MIPMAP` mask is ignored: partial mipmap lists land in wrong levels or sample black | read | medium |
+| BUG-A3D-3 | The current GL context is global and agl calls carry none: two GL programs mix | read | medium-high with two programs |
+| BUG-A3D-4 | The swap has no context id: another program's picture may be shown | probable | medium |
+| BUG-A3D-5 | A flush is lost when another Warp3D context drew since | read | medium |
+| BUG-JIT-1, BUG-XC-8 | A native call or `sc` whose handler faults is skipped under the JIT; the interpreter retries it (`ppc_cpu.c:767`, `826`, `1319`) | run | medium |
+
+## PPC: crossing and daemon
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-XC-1 | State is visible before its Signal: a late Signal can hit a freed signal bit or an ended task | read | medium |
+| BUG-JIT-2, BUG-XC-3, BUG-M-2 | A finished PPC task's JIT memory is never freed (1 MiB table plus used code pages; `ppc_jit.c:55`, `ppc_daemon.c:1374`) | read | medium |
+| BUG-XC-4 | 48 mirrors need 12 MiB, the pool has 8 MiB: RunPPC fails after about 31 tasks (about 4 with 2 MiB stacks) | read | medium |
+| BUG-XC-5 | A task deleted during a server call leaves `server_busy` set: all independent tasks' 68k calls hang | read | medium |
+| BUG-XC-7 | PowerUp ports keep a pointer to an ended task (use after free); ports and timers survive a reset | read | medium |
+| BUG-XC-11 | A bad pointer on the daemon's main thread ends the daemon; the next send probably kills the emulator with SIGPIPE | probable | medium |
+| BUG-XC-12 | RawDoFmtPPC/PPCRawDoFmt never deliver the final 0; compare with the original libraries first | probable | medium |
+| BUG-JIT-8, BUG-XC-21 | JIT code space is not reclaimed at nested depth: a 68k main loop that keeps calling RunPPC ends up interpreted | read | medium, speed only |
+| BUG-XC-2 | PowerUp kernel call reads `mask` from the 68k's stack after `done = 1` | read | low-medium |
+| BUG-JIT-3, BUG-XC-9 | The host rounding mode of a nested PPC call leaks into the outer code | read / probable | low |
+| BUG-XC-6 | Task removal does not wake a task waiting on a semaphore or the server | read | low |
+| BUG-XC-10 | A repeating PowerUp timer with period 0 loops forever with the global lock held | read | low |
+| BUG-XC-13 | `c_format` cuts `%s` at 511 characters; `spec[32]` can overflow | read | low |
+| BUG-XC-14 | A mirror is found by task address only: a new task can inherit old state | read | low |
+| BUG-XC-15 | A double `FreeVecPPC` reaches the 68k's FreeVec | read | low |
+| BUG-XC-16 | Small leak in RunPPC when the call block cannot be allocated | read | low |
+| BUG-XC-17 | PPC system time is UTC, the 68k's is local time | probable | low |
+| BUG-XC-18 | `map_emulator` keeps old VRAM values for a new emulator | suspicion | low |
+| BUG-XC-19 | A full message queue or FIFO loses the message and the caller hangs | read | low |
+| BUG-XC-20 | The Makefile omits four headers from the daemon's prerequisites: stale builds | read | low |
+
+## PPC: interpreter, FPU, JIT
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-JIT-4, BUG-CPU-1 | FPSCR underflow (UX) follows x86, not PowerPC, at the edge of the denormals | read for `frsp`; probable for doubles | low |
+| BUG-CPU-2 | With FPSCR[VE] = 1 an invalid operation still writes frD | read | low |
+| BUG-JIT-5, BUG-CPU-3 | `sync`/`eieio` emit no host fence | suspicion | low |
+| BUG-CPU-4 | `lwarx`/`stwcx.` compare by value (A-B-A) and mix byte order in the swapping window | suspicion | low |
+| BUG-JIT-6 | A memory size that is not a multiple of 4 KiB gives a garbage stop code; the daemon cannot reach it | read | latent |
+| BUG-JIT-7 | The JIT fetches code in video memory without the byte swap; the interpreter swaps | read | negligible |
+| BUG-JIT-9, BUG-CPU-5 | FP code is built without `-frounding-math`: the compiler may reorder FP operations across fenv calls | suspicion | none today |
+| BUG-M-4 | The JIT's instruction count is not exact (`ppc_jit.c:795`, `ppc_cpu.c:1325`) | read | statistics only |
+
+## 3D: host renderer and GL stream
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-R3D-3 | Each buffer swap leaves `GL_INVALID_ENUM` in ES contexts | read | medium |
+| BUG-R3D-2 | `glFinish` inside glBegin/glEnd gives the program a false GL error (`render3d_serve.c:185`) | read | low-medium |
+| BUG-R3D-4 | A buffer swap with a pixel pack buffer bound shows uninitialised memory | read | low-medium |
+| BUG-R3D-5 | ReadZ returns old values when face culling is on | read | low-medium |
+| BUG-A3D-12, BUG-R3D-8 | Updating level 0 overwrites or loses the program's own mip levels | read | low |
+| BUG-A3D-9, BUG-R3D-9 | `glPopClientAttrib` does not restore the client's state; stale array enables can crash `amithlon-gl` | read / probable | low-medium |
+| BUG-R3D-10 | Vertices beyond 2^31 pixels empty the drawn box: the drawing is not copied out | partly run | low |
+| BUG-R3D-11 | Scissor sums can overflow | suspicion | low |
+| BUG-R3D-12 | Sync objects are never released with their context (table of 256) | read | low |
+| BUG-R3D-13 | Shared ES contexts keep separate buffer shadows | probable | low |
+| BUG-R3D-14 | A GL window resize clears with the program's scissor and masks active | read | low |
+| BUG-R3D-15 | Constant-colour blending always uses 0 but is reported as supported | read | low |
+| BUG-R3D-16 | The texture part check can wrap (hardening) | read | low |
+| BUG-R3D-17 | The GL decoder does not check the length of scalar arguments | suspicion | low |
+| BUG-R3D-18 | A dead size check; clients time out after the 3D thread ends | read | low |
+| BUG-R3D-19 | Mip filters 4 and 5 may be exchanged; header and autodoc contradict each other. Do not change without evidence | suspicion | unknown |
+
+## 3D: Amiga-side libraries
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-A3D-7 | The GL present step does not check `p96LockBitMap`: a failed lock writes to a random address | probable, unlikely to occur | high |
+| BUG-A3D-6 | The clear colour on 8-bit targets is taken as ARGB, not a pen | read | medium-low |
+| BUG-A3D-8 | `minigl.library`'s converted textures ignore unpack alignment and row length | read | medium-low |
+| BUG-A3D-15 | agl offers `GL_EXT_paletted_texture`, which Mesa probably no longer has (not checked) | probable | medium-low |
+| BUG-A3D-19 | `glGetUniform*` always writes four values: overruns small variables, cuts matrices | read | low-medium |
+| BUG-A3D-10 | GL calls over 128 KiB in the ring are dropped silently | read | low now |
+| BUG-A3D-13 | The draw region goes to wrong memory after `SetDrawRegionWBM` while locked | read | low |
+| BUG-A3D-14 | The context is changed before `set_target` can fail; the `DOUBLEHEIGHT` offset can pass the bitmap's end | suspicion | low |
+| BUG-A3D-16 | The scale of `MGLSetZOffset` may make it have no effect | suspicion | low |
+| BUG-A3D-17 | Leaving GLUT's game mode leaves no current context | read | low |
+| BUG-A3D-18 | ES mappings belong to the target, not the buffer | read | low |
+| BUG-A3D-20 | `mglResizeContext` leaves the Z buffer and scissor old | suspicion | low |
+| BUG-A3D-21 | A renderer silent for 16 s turns 3D off, and the Amiga stands still meanwhile | read | low |
+| BUG-A3D-22 | One failed GL start is remembered until the library is expunged | read | low |
+| BUG-A3D-23 | The PPC trace assumes 72-byte vertices; they are 64 | read | traces only |
+
+## Tests and build
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-M-1 | `tests/ppc_host/build.sh` no longer builds on macOS: `include/amithlon_fb_abi.h:21` includes `<linux/types.h>`, reached from `ppc_daemon.c:38` since commit 995abd6 | run | host tests on the Mac |
+| BUG-M-3 | On an arm64 host, 2 of 3000 random FP cases differ from qemu (`frsp.` flags, sign of zero from `fnmsub`); the x86-64 build had none | run | Mac test harness only |
