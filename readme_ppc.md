@@ -393,6 +393,7 @@ faster and never gets stuck:
 | tests/ppc_host | real 68k PPC programs on Musashi with exec/dos in C and the real libraries; jobs in parallel | `sh tests/ppc_host/build.sh && tests/ppc_host/run_jobs.py --out build/host-jobs tests/ppc_host/jobs_aminet.txt` |
 | tests/gl_stream | GL commands through the encoders into glstream.c on llvmpipe | `sh tests/gl_stream/run.sh` |
 | tests/w3d_host | Warp3D's renderer on llvmpipe | `sh tests/w3d_host/run.sh` |
+| tests/w3d_compare | our Warp3D.library against the original 4.2 with its Permedia2 driver: the same calls, results and drawing compared; intended differences and open gaps are in `known-differences.txt`; needs `amiga/warp3d/build.sh` first | `sh tests/w3d_compare/run.sh` |
 
 In Amithlon under QEMU:
 
@@ -425,7 +426,8 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 64/64 |
-| w3d_host | 75/75 |
+| w3d_host | 82/82 |
+| w3d_compare | 157 cases, 56 known differences, 0 failures |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
 | w3d_test (in Amithlon) | 29/29 |
