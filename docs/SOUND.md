@@ -854,13 +854,40 @@ fragments); AHI's HiFi mode and its clipping switch.
 - Only card 1 (`amithlon.audio`); `amithlon2.audio` to `amithlon4.audio`
   are not installed and `/dev/dsp1`… do not exist.
 - **Not tried:** the AHI prefs "test" function, any real player
-  (AmigaAMP and MP3 files are on the CD), system beeps, and "Puh", which
-  redirects Paula chip audio to AHI (`AMIthlon/Extras/puhderbaer` on the
-  CD; `baer 0x1c0001 48000` according to `README.sound`). Mixing rates
+  (AmigaAMP and MP3 files are on the CD), and system beeps. Mixing rates
   other than 44100 Hz in the AHI preferences. Sounds longer than 30 s.
 - QEMU prints "audio: Can not open `ac97.pi'" lines with the WAV backend
   ("Can not open `adc'" with HD Audio), because that backend cannot
   record. They are harmless.
+
+## Programs that play through Paula
+
+Amithlon has no Paula, so a program that plays through `audio.device` or
+the chip's registers is silent; it is told that its sounds were played
+(*ran it*: `tests/warp3d/paula_tone.c`). The CD has a replacement by
+Bernd Meyer, `AMIthlon/Extras/puhderbaer`: `baer` takes over the
+registers and plays through AHI. In its own drawer (it loads `puh.elf`
+from the current one):
+
+    Stack 100000
+    Run >NIL: baer 0x1c0001 44100
+
+It ends with Ctrl-C (`Break`). *Ran it, 2026-12-30, in QEMU, from the
+recording: the tone, Quake III Arena and BlitzQuake play through it.*
+
+It plays all four channels on the right side, a mistake of its own;
+`runtime/baer_fix.py IN OUT` puts 0 and 3 on the left, as on an Amiga
+(*ran it: each channel alone*). Nothing installs it or the fix yet. A program
+that can use AHI itself does not need it: BlitzQuake plays with `-ahi`.
+
+**Open: the left side of Quake III is sometimes missing.** `audio.device`
+starts a channel at volume 0 and sets the real volume in the channel's first
+interrupt. Paula raises that at once; `baer` only when AHI begins to play
+the sound. Quake III puts its own interrupt in the place of channel 0's
+directly after the start, and when it is first, the volume stays 0. *Ran it:
+the same steps in a small program lost the left side in 6 of 12 starts; the
+AHI calls, logged, show the order.* A fix would have `puh.elf` raise the
+interrupt when the DMA is switched on; not done.
 
 ## What to listen for
 
