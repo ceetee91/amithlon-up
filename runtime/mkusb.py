@@ -1000,12 +1000,15 @@ def grub_entries(a):
         # The CD: the installer first, and nothing can be saved on it. The
         # disk that is installed from it gets this same file.
         return ([('install', 'Install Amithlon on a disk of this PC', normal + ' amithlon.install=disk', True, from_cd),
+                 ('update', 'Update the Amithlon on a disk of this PC', normal + ' amithlon.install=update', True, from_cd),
                  ('amithlon', 'Try Amithlon without installing it (nothing is kept)', normal, True, from_cd),
                  result[0][:4] + (from_disk,),
                  ('live', LIVE_TITLE, normal + ' amithlon.live', True, from_disk)] + result[1:] +
                 [('settings', 'Settings of this system ...', normal + ' amithlon.install=settings', True,
                   from_disk)]), disks
     result.append(('install', 'Install Amithlon on a disk of this PC ...', normal + ' amithlon.install=disk',
+                   True, from_cd))
+    result.append(('update', 'Update the Amithlon on a disk of this PC ...', normal + ' amithlon.install=update',
                    True, from_cd))
     result.append(('settings', 'Settings of this system ...', normal + ' amithlon.install=settings', True, None))
     result.insert(1, ('live', LIVE_TITLE, normal + ' amithlon.live', True, from_disk))
@@ -1242,7 +1245,7 @@ def medium_files(a, scratch):
     menu = profiles(a)
     # The default entry is the first anyway, also where loader.conf cannot
     # be read (one_file()); "default" is there for --entry.
-    chosen = [ident for ident, _, _ in menu] + ([] if systemd else ['install', 'settings'])
+    chosen = [ident for ident, _, _ in menu] + ([] if systemd else ['install', 'update', 'settings'])
     if a.entry not in chosen:
         sys.exit('--entry: one of %s, not %s' % (', '.join(chosen), a.entry))
     default = MENU_ID + ('' if a.entry == chosen[0] else '@' + a.entry)

@@ -13,6 +13,7 @@ and for PCs with UEFI.
 [Step 1: make the CD or stick](#step-1-make-the-cd-or-stick) ·
 [Step 2: install on the PC](#step-2-install-on-the-pc) ·
 [Step 3: install AmigaOS](#step-3-install-amigaos) ·
+[Updating](#updating) ·
 [Changing settings](#changing-settings) ·
 [If something goes wrong](#if-something-goes-wrong) ·
 [How it works](#how-it-works)
@@ -150,6 +151,38 @@ These steps are for a **prepared** disk. For an empty one, follow
    execute CD0:AmithlonSetup/install
    ```
 
+## Updating
+
+A newer CD or stick of Amithlon brings an installed disk up to date. The Amiga's
+partitions are not touched, and AmigaOS does not have to be installed again.
+
+1. Make the new CD or stick, or write the new
+   [prebuilt stick](docs/PREBUILT.md). The prebuilt one does not need your CD's
+   files on it for this: the disk has them.
+2. Start the PC from it and choose **Update the Amithlon on a disk of this PC**.
+3. Choose the disk. Below the list you see which version it has. The list has every
+   disk with Amithlon's files on one of its partitions. It does not matter who
+   divided the disk, or how many partitions the Amiga has.
+4. Read what will be replaced and what is kept, and press Enter.
+5. When it says **Finished**, take the CD or stick out and press Enter.
+6. The sound, network, Warp3D and PowerPC files *inside* AmigaOS are still the old
+   ones, because they are in the Amiga's partitions. To renew them, open a Shell in
+   AmigaOS, type the line that the updater showed you, and restart:
+
+   ```
+   execute PC0:AmithlonSetup/install        (from a prebuilt stick)
+   execute CD0:AmithlonSetup/install        (from an install CD)
+   ```
+
+| Replaced | Kept |
+| --- | --- |
+| Linux and its drivers, the programs around the emulator, firmware, the boot menu, GRUB | All of the Amiga's partitions, `PC0:` with your files, `boot.cfg`, `options.txt`, `wifi.txt`, pictures, logs, the CD's small Workbench, the copy of your CD (an install CD replaces that one) |
+
+After an update from a prebuilt stick, the next start makes the drawer
+`PC0:AmithlonSetup` again. Do not keep files of your own in that drawer.
+
+If the power fails during an update, do the update again.
+
 ## Changing settings
 
 You do not have to change anything. The boot menu waits three seconds and then
@@ -175,6 +208,7 @@ starts AmigaOS.
 | Your disk is grey in the list | The reason is beside it: too small, for example |
 | The PC does not start from the disk after installing | Choose the disk in the PC's own start menu or setup |
 | The power failed while installing | Start from the CD or stick and install again |
+| The power failed while updating | Start from the CD or stick and update again; the Amiga's partitions are safe |
 | The picture is wrong or black | Try the menu entries for the screen or without the graphics driver |
 | It stopped starting after you changed a setting | Choose the entry **careful**, which ignores your settings files; then correct the setting |
 | The installed AmigaOS does not start | Choose the entry for the CD's own small Workbench, and repair it from there |

@@ -43,7 +43,8 @@ CD_TOP = '/PCBOOT'          # on the CD, all of that is in here: the AmigaOS XL 
 GRUB_DIRS = ['/usr/lib/grub', '/usr/share/grub', '/usr/lib/grub2']
 MODULES = ['part_gpt', 'part_msdos', 'fat', 'iso9660', 'normal', 'configfile', 'search', 'search_fs_file',
            'linux', 'video', 'gfxterm', 'test', 'true', 'echo', 'ls', 'cat', 'sleep', 'reboot', 'halt', 'minicmd',
-           'all_video', 'chain', 'help', 'regexp', 'read', 'keystatus']
+           'all_video', 'chain', 'help', 'regexp', 'read', 'keystatus',
+           'eval']
 BIOS_MODULES = ['biosdisk', 'vbe', 'vga', 'video_bochs', 'video_cirrus']
 EFI_MODULES = ['efi_gop', 'efi_uga', 'efifwsetup']
 

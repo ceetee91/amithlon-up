@@ -34,7 +34,8 @@
  *      checked against their digests.
  *
  * Nothing that is there already is written again, and nothing of the user
- * is ever overwritten: a boot disk that exists stays, a partition table is
+ * is ever overwritten, but for the drawer AmithlonSetup after an update of
+ * the disk (installer.c, amithlon/setup/renew): a boot disk that exists stays, a partition table is
  * written only where the blocks are zeros. Without the CD it says what to
  * do and switches the PC off: without the emulator there is nothing to
  * start. Without the update everything but the setup is made.
@@ -56,6 +57,7 @@
 #define CD_IMAGE MEDIUM "/amithlon/cd.iso"
 #define UPDATE MEDIUM "/amithlon/update.lha"
 #define SETUP MEDIUM "/amithlon/setup"
+#define RENEW SETUP "/renew"    /* the installer updated the setup's files: make the drawer again */
 #define EXCHANGE "/exchange"
 #define DRAWER EXCHANGE "/AmithlonSetup"
 #define DRAWER_NEW EXCHANGE "/AmithlonSetup.new"
@@ -1332,7 +1334,7 @@ static void make_setup(void)
 
     if (length <= 0)
         return;
-    if (setup_complete(list))
+    if (file_size(RENEW) < 0 && setup_complete(list))
         return;
     if (!find_update()) {
         print("originals: no Amithlon 1.31 update on the stick (AmithlonUpdate131.lha): PC0:AmithlonSetup, with "
@@ -1409,9 +1411,11 @@ static void make_setup(void)
     (void)sys(__NR_rmdir, DRAWER);
     if (sys(__NR_rename, DRAWER_NEW, DRAWER))
         complain("could not name the drawer", DRAWER);
-    else
+    else {
+        (void)sys(__NR_unlink, RENEW);
         print("originals: PC0:AmithlonSetup is ready (%u files from the CD and the update); in an Amiga Shell: "
               "execute PC0:AmithlonSetup/install\n", made);
+    }
 }
 
 /* --- the jobs ------------------------------------------------------------------ */
@@ -1444,8 +1448,12 @@ int main(void)
         return 1;
     }
     if (!place_payload(0)) {
-        if (!find_cd())
+        if (!find_cd()) {
+            /* The updater starts no Amiga, and the disk has these files. */
+            if (boot_option("amithlon.install=update"))
+                return 0;
             no_cd();
+        }
         if (!extract_payload() || !place_payload(1)) {
             print("originals: the emulator's files could not be made: see above. Amithlon cannot start\n");
             sleep_ms(30000);

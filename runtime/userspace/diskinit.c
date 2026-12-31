@@ -1396,7 +1396,7 @@ int main(void)
     {
         char status[144];        /* struct stat */
 
-        if (sys(__NR_stat, "/linuxrc", status) != 0)
+        if (sys(__NR_stat, "/linuxrc", status) != 0 && !boot_option("amithlon.install=update"))
             print("init: THE START IMAGE ARRIVED INCOMPLETE: the emulator, /linuxrc, is missing, and so is "
                   "everything after the place where the kernel stopped unpacking it (its line "
                   "\"Initramfs unpacking failed\" is above). The image on the stick is the same for "

@@ -450,24 +450,26 @@ def wired(a, say):
 
 def version():
     """The line /init prints at the head of the log: the commit the image
-    was built from, and a short hash of what differed from it in runtime/.
+    was built from, the release (VERSION), and a short hash of what differed from it in runtime/.
     No time of building, so that two builds of the same tree are the same
     (mkkit.py --check compares them file by file)."""
     def git(*arguments):
         return subprocess.run(['git', '-C', HERE] + list(arguments), capture_output=True,
                               check=True).stdout
+    with open(os.path.join(HERE, 'VERSION')) as f:
+        release = 'AmithlonUp ' + f.read().strip()
     try:
         commit = git('log', '-1', '--format=%h of %cd', '--date=format:%Y-%m-%d').decode().strip()
         changes = git('diff', 'HEAD', '--', '.')
         untracked = git('ls-files', '--others', '--exclude-standard', '--', '.').split()
     except (OSError, subprocess.CalledProcessError):
-        return 'built outside a git tree, version unknown\n'
+        return 'built outside a git tree (%s)\n' % release
     if not changes and not untracked:
-        return 'built from commit %s\n' % commit
+        return 'built from commit %s (%s)\n' % (commit, release)
     digest = hashlib.sha256(changes)
     for name in sorted(untracked):
         digest.update(name + b'\0' + read(os.path.join(HERE, name.decode())))
-    return 'built from commit %s, with changes not committed (%s)\n' % (commit, digest.hexdigest()[:8])
+    return 'built from commit %s, with changes not committed (%s, %s)\n' % (commit, digest.hexdigest()[:8], release)
 
 
 def check_one_kernel(entries):
