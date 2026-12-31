@@ -22,7 +22,7 @@ marked **FIXED** with what was done.
 | BUG-A3D-3 | The current GL context is global and agl calls carry none: two GL programs mix | read | medium-high with two programs |
 | BUG-A3D-4 | The swap has no context id: another program's picture may be shown | probable | medium |
 | BUG-A3D-5 | A flush is lost when another Warp3D context drew since | read | medium |
-| BUG-JIT-1, BUG-XC-8 | A native call or `sc` whose handler faults is skipped under the JIT; the interpreter retries it (`ppc_cpu.c:767`, `826`, `1319`) | run | medium |
+| BUG-JIT-1, BUG-XC-8 | **FIXED.** A native call or `sc` whose handler faulted was skipped under the JIT; the interpreter retried it. `ppc_run` now puts pc back at the call in both (`in_call`, `call_pc` in `struct ppc_cpu`). `jit_test`: handlers that fault (4 differences before, 0 now) | run | was medium |
 
 ## PPC: crossing and daemon
 

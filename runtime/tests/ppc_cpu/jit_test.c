@@ -323,6 +323,19 @@ static void hole(int there)
         exit(2);
 }
 
+/* a handler that touches the hole: ppc_run stops with a fault, pc at the call */
+static int hole_handler(struct ppc_cpu *cpu, uint32_t number)
+{
+    (void)number;
+    cpu->gpr[3] += ppc_read32(cpu, HOLE + 16);
+    return 0;
+}
+
+static int hole_syscall(struct ppc_cpu *cpu)
+{
+    return hole_handler(cpu, 0);
+}
+
 static void holes(void)
 {
     struct sigaction sa = {.sa_handler = segv, .sa_flags = SA_NODEFER};
@@ -354,9 +367,37 @@ static void holes(void)
         random_state();
         run_both(HOLE + 0x100, "code there again", k, 0);
     }
+    /* a native call and an sc whose handlers fault: both stop at the call,
+     * and run it when the memory is there */
+    both(CODE + 0x500, FORM_D(14, 3, 3, 1));
+    both(CODE + 0x504, PPC_NATIVE_CALL(9));
+    both(CODE + 0x508, FORM_D(14, 3, 3, 2));
+    both(CODE + 0x50c, SC);
+    both(CODE + 0x510, FORM_D(14, 3, 3, 4));
+    both(CODE + 0x514, SC);
+    ppc_jit_flush();
+    for (int k = 0; k < 4; ++k) {
+        int (*keep)(struct ppc_cpu *);
+
+        hole(k & 1 ? 0 : 1);
+        random_state();
+        ic.native = hole_handler;
+        run_both(CODE + 0x500, "a native call whose handler faults", (uint32_t)k, 0);
+        if (!(k & 1) && ic.pc != CODE + 0x504u && ++failures <= 20)
+            printf("DIFFERENT a native call whose handler faults: stopped at %08x\n", ic.pc);
+        ic.native = 0;
+        keep = ic.syscall;
+        ic.syscall = hole_syscall;
+        random_state();
+        run_both(CODE + 0x508, "an sc whose handler faults", (uint32_t)k, 0);
+        if (!(k & 1) && ic.pc != CODE + 0x50cu && ++failures <= 20)
+            printf("DIFFERENT an sc whose handler faults: stopped at %08x\n", ic.pc);
+        ic.syscall = keep;
+    }
+    hole(0);
     signal(SIGSEGV, SIG_DFL);
     signal(SIGBUS, SIG_DFL);
-    printf("jit_test: accesses and code at a hole in the memory\n");
+    printf("jit_test: accesses and code at a hole in the memory, handlers that fault\n");
 }
 
 /* ---- sequences ---- */

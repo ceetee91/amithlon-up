@@ -989,8 +989,11 @@ static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint3
     case 1:     /* the native call */
         cpu->pc = next;
         if (cpu->native) {
-            int r = cpu->native(cpu, i & 0x03ffffffu);
+            int r;
 
+            cpu->call_pc = pc, cpu->in_call = 1;
+            r = cpu->native(cpu, i & 0x03ffffffu);
+            cpu->in_call = 0;
             if (r) {
                 cpu->stop_value = r;
                 return PPC_NATIVE;
@@ -1048,8 +1051,11 @@ static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint3
     case 17:    /* sc */
         cpu->pc = next;
         if (cpu->syscall) {
-            int r = cpu->syscall(cpu);
+            int r;
 
+            cpu->call_pc = pc, cpu->in_call = 1;
+            r = cpu->syscall(cpu);
+            cpu->in_call = 0;
             if (r) {
                 cpu->stop_value = r;
                 return PPC_SYSCALL;
@@ -1530,16 +1536,25 @@ enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
     uint64_t done = 0;
     volatile uint32_t current = cpu->pc;
     enum ppc_stop why = PPC_LIMIT;
-    int outer_in_jit = in_jit;
+    int outer_in_jit = in_jit, outer_in_call = cpu->in_call;
 #ifdef PPC_JIT
     int depth = cpu->jit ? ppc_jit_depth(cpu, -1) : 0;
 #endif
 
     in_jit = 0;
+    cpu->in_call = 0;       /* a handler that runs PPC code: this run's faults are its own */
     fault_exit = &here;
     if (setjmp(here)) {
-        /* the JIT keeps pc at the instruction; the interpreter has it in current */
-        cpu->pc = in_jit || cpu->jit ? cpu->pc : current;
+        /* The JIT keeps pc at the instruction; the interpreter has it in
+         * current. A native call or sc has set pc behind itself before its
+         * handler ran: a fault in the handler puts it back at the call, with
+         * the JIT as without. (With the JIT it stayed behind, and the daemon,
+         * which maps the emulator's memory again and goes on, left the call out.) */
+        if (cpu->in_call)
+            cpu->pc = cpu->call_pc;
+        else
+            cpu->pc = in_jit || cpu->jit ? cpu->pc : current;
+        cpu->in_call = outer_in_call;
         in_jit = outer_in_jit;
 #ifdef PPC_JIT
         if (cpu->jit)
@@ -1577,6 +1592,7 @@ enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
     /* a stop at an instruction counts it if it was a call that ran */
     cpu->instructions += done;
     in_jit = outer_in_jit;
+    cpu->in_call = outer_in_call;
     fault_exit = outer;
     return why;
 }
