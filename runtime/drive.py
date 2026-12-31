@@ -246,6 +246,21 @@ def amiga_view(machine, width, height):
             shown_width / columns, shown_height / rows)
 
 
+def at_rest(machine, seconds=6):
+    """The picture once it no longer changes: on a busy host the pointer
+    takes longer to get somewhere. A blinking cursor ends the wait too."""
+    deadline = time.time() + seconds
+    time.sleep(0.3)
+    last = machine.picture()
+    while time.time() < deadline:
+        time.sleep(0.5)
+        now = machine.picture()
+        if now == last:
+            break
+        last = now
+    return last
+
+
 def point_at(machine, user, x, y, touch=False, resting=0):
     """Puts the pointer at a position on the Amiga's screen and checks that
     it got there.
@@ -262,14 +277,12 @@ def point_at(machine, user, x, y, touch=False, resting=0):
     for _ in range(1 if touch else 3):
         columns, rows = amiga_mode(machine)
         user.move(-columns - 200, -rows - 200)
-        time.sleep(0.3)
-        before = machine.picture()
+        before = at_rest(machine)
         if touch:
             user.glide(x, y, resting=resting)
         else:
             user.move(x, y)
-        time.sleep(0.3)
-        after = machine.picture()
+        after = at_rest(machine)
         width, height = (int(n) for n in before.split(b'\n', 3)[1].split())
         if y < 16 or len(before) != len(after):
             return                      # in the title bar, or the screen mode changed: no check

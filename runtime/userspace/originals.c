@@ -962,6 +962,10 @@ static void job_rdb(char **field, int head)
     static unsigned char now[64 * 1024];
 
     (void)format(path, sizeof(path), MEDIUM "/%s", field[1]);
+    if (head && (!is_directory(MEDIUM "/amithlon/install") || file_size(path) >= 0)) {
+        release(table, TABLE_ROOM * BLOCK);
+        return;                         /* an installed disk has no installer, nor what this is made from */
+    }
     mib = parse_number(&digits);
     if (!text_equal(field[5], "none")) {
         const char *p = field[5];
@@ -986,8 +990,7 @@ static void job_rdb(char **field, int head)
         length = (length + 4095) / 4096 * 4096;
         if (length > TABLE_ROOM * BLOCK)
             length = TABLE_ROOM * BLOCK;
-        if (is_directory(MEDIUM "/amithlon/install") && file_size(path) < 0 && checked("the partition table", field[1], table, length, field[6]) &&
-            store(path, table, length, 0644))
+        if (checked("the partition table", field[1], table, length, field[6]) && store(path, table, length, 0644))
             print("originals: made %s\n", field[1]);
     } else if ((fd = sys(__NR_open, path, O_RDWR)) >= 0) {
         if (read_at(fd, now, sizeof(now), 0) == (long)sizeof(now) && all_zeros(now, sizeof(now))) {
