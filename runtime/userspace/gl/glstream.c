@@ -712,20 +712,41 @@ static unsigned int es_type_bytes(GLenum type)
     }
 }
 
+/* Every value of the buffer is turned round once, however many ways of
+ * reading it cover it: positions and then normals in one buffer, or two
+ * ranges of indices, used to be swapped by each way from its offset to the
+ * buffer's end, and so twice where two of them met. Where two ways disagree
+ * about a byte, the later one (the draw at hand) has it. */
 static void es_swap_all(struct es_buffer *b, uint8_t *data)
 {
-    for (int i = 0; i < b->n_swaps; ++i) {
+    uint8_t *taken = b->n_swaps > 1 ? calloc(1, b->size) : 0;
+
+    for (int i = b->n_swaps - 1; i >= 0; --i) {
         const struct es_swap *w = &b->swaps[i];
         size_t run = w->count ? (size_t)w->count * w->unit : (b->size > w->offset ? b->size - w->offset : 0);
+        size_t stride = w->stride && w->count ? w->stride : 0;
 
-        if (!w->stride || !w->count) {
-            if (w->offset + run <= b->size)
-                swap_values(data + w->offset, (uint32_t)run, w->unit);
-            continue;
+        for (size_t at = w->offset; at + run <= b->size && run; at += stride) {
+            if (!taken)
+                swap_values(data + at, (uint32_t)run, w->unit);
+            else
+                for (size_t p = at; p + w->unit <= at + run; p += w->unit) {
+                    uint32_t k;
+
+                    for (k = 0; k < w->unit && !taken[p + k]; ++k)
+                        ;
+                    if (k < w->unit)
+                        continue;
+                    memset(taken + p, 1, w->unit);
+                    swap_values(data + p, w->unit, w->unit);
+                }
+            if (!stride)
+                break;
         }
-        for (size_t at = w->offset; at + run <= b->size; at += w->stride)
-            swap_values(data + at, (uint32_t)run, w->unit);
+        if (b->n_swaps > 1 && !taken)
+            break;      /* no memory: the latest way alone */
     }
+    free(taken);
 }
 
 /* What the GPU wrote, back into the shadow (big-endian again) */
@@ -753,9 +774,23 @@ static void es_need(struct es_buffer *b, uint32_t offset, uint32_t stride, uint3
 
     if (!b || unit < 2)
         return;
-    for (int i = 0; i < b->n_swaps; ++i)
-        if (!memcmp(&b->swaps[i], &w, sizeof(w)))
+    for (int i = 0; i < b->n_swaps; ++i) {
+        struct es_swap *e = &b->swaps[i];
+
+        if (!memcmp(e, &w, sizeof(w)))
             return;
+        /* the same layout from another place in step with it (a second mesh,
+         * another range of indices): one way that begins at the lower of the two */
+        if (e->unit == w.unit && e->stride == w.stride && e->count == w.count && w.stride &&
+            e->offset % w.stride == w.offset % w.stride) {
+            if (w.offset < e->offset) {
+                es_refresh(b);
+                e->offset = w.offset;
+                b->dirty = 1;
+            }
+            return;
+        }
+    }
     es_refresh(b);
     if (b->n_swaps == ES_SWAPS)
         memmove(b->swaps, b->swaps + 1, sizeof(w) * (ES_SWAPS - 1)), b->n_swaps--;

@@ -493,6 +493,40 @@ static void es2_tests(void)
         es("glReadPixels", "uuuuuuu", 16u, 16u, 1u, 1u, 0x1908u, 0x1401u, px);
         CHECK("ES: glReadPixels", host_amiga[px] == 0 && host_amiga[px + 1] == 255 && host_amiga[px + 2] == 0);
     }
+    /* One buffer with the positions and then the colours (floats), and two
+     * ranges of an element buffer: each value turned round once. The bottom
+     * left quarter in magenta, a triangle from each range. */
+    {
+        static const float q[4][2] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+        static const uint16_t order[6] = {0, 1, 2, 2, 1, 3};
+        uint32_t data = amiga_alloc(96), idx = amiga_alloc(12), two = amiga_alloc(8);
+
+        for (int i = 0; i < 4; ++i) {
+            putf(data + 8 * (uint32_t)i, q[i][0]);
+            putf(data + 8 * (uint32_t)i + 4, q[i][1]);
+            putf(data + 32 + 16 * (uint32_t)i, 1), putf(data + 32 + 16 * (uint32_t)i + 4, 0);
+            putf(data + 32 + 16 * (uint32_t)i + 8, 1), putf(data + 32 + 16 * (uint32_t)i + 12, 1);
+        }
+        for (int i = 0; i < 6; ++i)
+            put16(idx + 2 * (uint32_t)i, order[i]);
+        es("glGetError", "");   /* the swap above leaves GL_INVALID_ENUM in an ES context (BUG-R3D-3) */
+        es("glGenBuffers", "uu", 2u, two);
+        es("glBindBuffer", "uu", 0x8892u, get32(two));
+        es("glBufferData", "uuuu", 0x8892u, 96u, data, 0x88E4u);
+        es("glVertexAttribPointer", "uuuuuu", 0u, 2u, 0x1406u, 0u, 0u, 0u);
+        es("glVertexAttribPointer", "uuuuuu", 1u, 4u, 0x1406u, 0u, 0u, 32u);
+        es("glBindBuffer", "uu", 0x8893u, get32(two + 4));
+        es("glBufferData", "uuuu", 0x8893u, 12u, idx, 0x88E4u);
+        es("glClear", "u", 0x4100u);
+        es("glDrawElements", "uuuu", 4u, 3u, 0x1403u, 0u);
+        es("glDrawElements", "uuuu", 4u, 3u, 0x1403u, 6u);
+        CHECK("ES: glGetError after the two ranges", es("glGetError", "") == 0);
+        swap();
+        printf("gl_stream: ES planar picture: %06x %06x %06x\n", pixel(8, 56), pixel(24, 40), pixel(48, 16));
+        CHECK("ES: positions then colours in one buffer (magenta)", near(pixel(8, 56), 0xff00ff));
+        CHECK("ES: a second range of an element buffer (magenta)", near(pixel(24, 40), 0xff00ff));
+        CHECK("ES: nothing elsewhere", near(pixel(48, 16), 0x000000));
+    }
     control(2, 1, id);
 }
 

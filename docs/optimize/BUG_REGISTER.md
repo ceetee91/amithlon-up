@@ -15,7 +15,7 @@ marked **FIXED** with what was done.
 
 | ID | What | Confidence | Severity |
 |---|---|---|---|
-| BUG-R3D-1 | ES vertex/index buffers with several layouts or index offsets are byte-swapped twice: garbage geometry (`glstream.c:702-751`, `829-849`) | run, on extracted functions | high |
+| BUG-R3D-1 | **FIXED.** ES vertex/index buffers with several layouts or index offsets were byte-swapped twice: garbage geometry. Each value is now swapped once (`es_swap_all`), and the same layout at another offset in step is one way of reading, not a new one. `tests/gl_stream`: positions then colours in one buffer, two index ranges (3 checks failed before, 68 of 68 now) | run | was high |
 | BUG-A3D-1, BUG-R3D-6 | `W3D_UpdateTexSubImage` reads the image after the call returned; the autodoc allows reuse at once: wrong or torn textures | read | high |
 | BUG-A3D-2 | `W3D_UpdateTexImage` and first images are also read late; freeing does not wait | read | medium-high |
 | BUG-A3D-11, BUG-R3D-7 | The `W3D_ATO_MIPMAP` mask is ignored: partial mipmap lists land in wrong levels or sample black | read | medium |
