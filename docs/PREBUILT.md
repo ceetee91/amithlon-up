@@ -53,6 +53,11 @@ An installed hard disk gets `payload/`, `setup/`, `originals.list` and
 `update.lha` with the rest of `amithlon/`. Its first start makes
 `AmithlonSetup` on its own exchange partition.
 
+An installed disk is updated by a newer prebuilt stick, as it was downloaded:
+**Update the Amithlon on a disk of this PC** in its menu. The CD and the update
+need not be on the stick, since the disk has them
+([readme-inst.md](../readme-inst.md#updating)).
+
 ## Building it
 
 In the build VM, with the payload extracted and the CD and the update at hand

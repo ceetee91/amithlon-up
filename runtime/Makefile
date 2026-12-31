@@ -120,6 +120,9 @@ wifi:
 $(O)/kernel: FORCE | $(O)
 	@test -f $(KBUILD)/Module.symvers || { echo 'No kernel build tree at $(KBUILD):' \
 	    'run "make kernel" first, or use KERNEL=host.' >&2; exit 1; }
+	@test '$(KERNEL)' = host || ! grep '^CONFIG_' kernel-build/amithlon.config | grep -vxFf $(KBUILD)/.config >&2 || \
+	    { echo 'The kernel at $(KBUILD) was built without these lines of kernel-build/amithlon.config:' \
+	    'run "make kernel" again.' >&2; exit 1; }
 	@echo '$(KIMAGE)' | cmp -s - $@ || { echo '$(KIMAGE)' > $@.tmp && mv $@.tmp $@; }
 
 $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* /installer: puts Amithlon on a hard disk, and changes the settings of a
- * system that is there already.
+/* /installer: puts Amithlon on a hard disk, brings one that is there up to
+ * date, and changes its settings.
  *
  * /init (diskinit.c) starts it instead of the Amiga when the kernel command
- * line has amithlon.install=disk or amithlon.install=settings, which two
- * entries of the boot menu have. The medium the PC was started from, a CD
+ * line has amithlon.install=disk, =update or =settings, which three entries
+ * of the boot menu have. The medium the PC was started from, a CD
  * or a stick, is mounted on /medium.
  *
  * What it makes of a disk, all of which it takes and erases:
@@ -29,6 +29,12 @@
  * BIOS and the program UEFI starts are written last, after everything that
  * was copied has been read back.
  *
+ * An update (update_all()) finds the partition by our files in it, however
+ * the disk is divided. It changes those files, and GRUB's code for a BIOS if
+ * that is ours, and nothing else: all other partitions are not even mounted
+ * for writing. New files are written beside the old ones and read back before any
+ * of them takes the old one's place.
+ *
  * A disk is opened with O_EXCL, which the kernel refuses for one that is
  * mounted or has a partition that is.
  *
@@ -39,6 +45,7 @@
 #include <linux/kd.h>
 #include <linux/keyboard.h>
 #include <linux/mount.h>
+#include <asm/statfs.h>
 #include "blocks.h"
 #include "tui.h"
 
@@ -156,17 +163,20 @@ struct file {
     unsigned long size;
     unsigned int crc;
     int directory;
+    int staged;                 /* an update: it differs from the disk's */
 };
 static struct file files[3000];
 static unsigned int file_count;
 static unsigned long copy_bytes, copied;
+
+static int with_install;        /* the disk updated has the installer's files too, as a stick has */
 
 static int left_out(const char *name)
 {
     static const char *const names[] = {"amithlon/install", "amithlon/cd.iso", "amithlon/work.hdf",
                                         "amithlon/grub/medium.cfg", "amithlon/log.txt"};
 
-    for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+    for (unsigned int i = with_install ? 1 : 0; i < sizeof(names) / sizeof(names[0]); ++i)
         if (same_letters(name, names[i]))
             return 1;
     return text_starts(name, "amithlon/media-") || text_starts(name, "amithlon/log-") ||
@@ -246,7 +256,7 @@ static int find_files(const char *top)
     return 1;
 }
 
-static const char *const progress_title = "Installing Amithlon";
+static const char *progress_title = "Installing Amithlon";
 
 /* Copies "size" bytes of a file or device into a new file. */
 static int copy(const char *from, const char *to, unsigned long size, unsigned int *crc)
@@ -1194,6 +1204,35 @@ static int mount_target(unsigned long flags)
     return !result || failed("the new file system cannot be mounted", "", result);
 }
 
+/* For reading back from the disk itself, not from memory: mounted anew. */
+static int mount_again(void)
+{
+    long fd;
+
+    if (sys(__NR_umount2, TARGET, 0))
+        return failed("the disk's file system cannot be closed", "", -EBUSY);
+    sys(__NR_sync);
+    fd = sys(__NR_open, "/target-partition", O_RDONLY);
+    if (fd >= 0) {
+        (void)sys(__NR_ioctl, fd, BLKFLSBUF, 0);
+        (void)sys(__NR_close, fd);
+    }
+    return mount_target(MS_RDONLY);
+}
+
+/* What is on the disk now, for the next update's list: /version is the line
+ * mkinitramfs.py wrote into the system that runs, the medium's. */
+static int write_version(void)
+{
+    char version[160];
+
+    if (read_text("/version", version, sizeof(version)) <= 0)
+        return 1;
+    fresh_used = 0;
+    add_text("%s\r\n", version);
+    return write_file(TARGET "/amithlon/version.txt");
+}
+
 static int write_medium_cfg(void)
 {
     char system_ident[40], exchange_ident[40], amiga_ident[40];
@@ -1237,17 +1276,7 @@ static int copy_all(void)
     (void)sys(__NR_mkdir, TARGET "/amithlon/shared", 0755);
     if (cd_size && !copy(cd_source, TARGET "/amithlon/cd.iso", cd_size, &cd_crc))
         return 0;
-    /* Read back from the disk itself, not from memory: mounted anew. */
-    if (sys(__NR_umount2, TARGET, 0))
-        return failed("the new file system cannot be closed", "", -EBUSY);
-    sys(__NR_sync);
-    {
-        long fd = sys(__NR_open, "/target-partition", O_RDONLY);
-
-        (void)sys(__NR_ioctl, fd, BLKFLSBUF, 0);
-        (void)sys(__NR_close, fd);
-    }
-    if (!mount_target(MS_RDONLY))
+    if (!mount_again())
         return 0;
     copied = 0;
     for (unsigned int i = 0; i < file_count; ++i) {
@@ -1259,7 +1288,7 @@ static int copy_all(void)
         return 0;
     if (sys(__NR_umount2, TARGET, 0) || !mount_target(0))
         return failed("the new file system cannot be mounted again", "", -EBUSY);
-    if (!settings_write(TARGET) || !write_medium_cfg())
+    if (!settings_write(TARGET) || !write_medium_cfg() || !write_version())
         return 0;
     /* Last: with this one a PC with UEFI starts the disk. */
     (void)sys(__NR_mkdir, TARGET "/EFI", 0755);
@@ -1529,6 +1558,580 @@ static void installation(void)
     leave(1);
 }
 
+/* --- updating a disk that has Amithlon -------------------------------------------- */
+
+#define STAGE "amithlon/update.new"     /* on the disk's first partition: files on their way in */
+#define RENEW TARGET "/amithlon/setup/renew"    /* tells /originals to make PC0:AmithlonSetup again */
+#define KERNEL "amithlon/vmlinuz"
+#define ONE_FILE "EFI/Linux/AMITHLON.EFI"        /* on a stick: the other way to start it (mkusb.py) */
+#define START_IMAGE "amithlon/initramfs.cpio.gz"
+
+static struct block system_part;        /* the partition with our files */
+static char disk_version[160];
+static int switching;           /* old files are being replaced: a failure now leaves a mixture */
+static int installed;           /* its medium.cfg says so; without one it is a stick's copy */
+static int loader_left;         /* the disk starts by another boot loader, which was left alone */
+
+static int target_node(void)
+{
+    (void)sys(__NR_mkdir, TARGET, 0700);
+    (void)sys(__NR_unlink, "/target-partition");
+    return !sys(__NR_mknod, "/target-partition", S_IFBLK | 0600, system_part.device);
+}
+
+/* What the mounted disk has: from version.txt, or, installed before that
+ * was written, from the log of its last start. */
+static void read_version(void)
+{
+    static const char said[] = "init: this system was ";
+    long fd, length;
+
+    disk_version[0] = 0;
+    if (read_text(TARGET "/amithlon/version.txt", disk_version, sizeof(disk_version)) > 0) {
+        for (char *at = disk_version; *at; ++at)        /* its first line */
+            if (*at == '\r' || *at == '\n') {
+                *at = 0;
+                break;
+            }
+        tidy(disk_version);
+        return;
+    }
+    disk_version[0] = 0;
+    fd = sys(__NR_open, TARGET "/amithlon/log.txt", O_RDONLY);
+    if (fd < 0)
+        return;
+    length = read_full(fd, buffer, sizeof(buffer), 0);
+    (void)sys(__NR_close, fd);
+    for (long at = 0; at + (long)sizeof(said) < length; ++at)
+        if (same_bytes(buffer + at, said, sizeof(said) - 1)) {
+            unsigned int used = 0;
+
+            for (at += (long)sizeof(said) - 1; at < length && buffer[at] >= ' ' && used + 1 < sizeof(disk_version); ++at)
+                disk_version[used++] = (char)buffer[at];
+            disk_version[used] = 0;
+            tidy(disk_version);
+            return;
+        }
+}
+
+/* Whether a partition has Amithlon on it: known by its files alone, since
+ * its owner may have made the partitions, and given them any names. What
+ * else is on the disk does not matter. */
+static int has_amithlon(const struct block *block)
+{
+    unsigned int bytes = 0;
+    int found;
+
+    if (!block->partition || !block->sectors || mounted(block) || probe_read(block->device, &bytes, 0) < 0 || !fat())
+        return 0;
+    system_part = *block;
+    if (!target_node() || sys(__NR_mount, "/target-partition", TARGET, "vfat", MS_RDONLY | MS_NODEV | MS_NOSUID |
+                              MS_NOEXEC, "umask=077,utf8=1"))
+        return 0;
+    found = file_size(TARGET "/" KERNEL) && file_size(TARGET "/" START_IMAGE) &&
+            (file_size(TARGET "/amithlon/grub/grub.cfg") || file_size(TARGET "/amithlon/options.txt"));
+    if (found)
+        read_version();
+    (void)sys(__NR_umount2, TARGET, 0);
+    return found;
+}
+
+static void update_item(const struct block *block, struct tui_item *item)
+{
+    char name[100], size[24], number[3][64];
+    unsigned long sectors = 0;
+
+    memset(item, 0, sizeof(*item));
+    number[0][0] = 0;
+    for (unsigned int i = 0; i < block_count; ++i)
+        if (!blocks[i].partition && text_equal(blocks[i].name, block->disk))
+            sectors = blocks[i].sectors;
+    model(block->disk, name, sizeof(name));
+    size_text(sectors, size, sizeof(size));
+    (void)serials(block->disk, number);
+    (void)format(item->text, sizeof(item->text), "%s, %s%s%s (%s)", name, size, number[0][0] ? ", serial " : "",
+                 number[0], block->name);
+    item->off = attribute_number(block->disk, "ro") != 0;
+    (void)format(item->note, sizeof(item->note), item->off ? "Not possible: it is write-protected.%s" :
+                 "Amithlon on it: %s.", item->off ? "" : disk_version[0] ? disk_version : "version not known");
+}
+
+static int update_disk_screen(void)
+{
+    static struct tui_item items[32];
+    static struct block found[32];
+    int count, at;
+
+    for (;;) {
+        count = 0;
+        scan_blocks();
+        for (unsigned int i = 0; i < block_count && count < 32; ++i)
+            if (has_amithlon(&blocks[i])) {
+                found[count] = blocks[i];
+                update_item(&blocks[i], &items[count++]);
+            }
+        if (!count) {
+            memset(&items[0], 0, sizeof(items[0]));
+            (void)format(items[0].text, 100, "Look again");
+        }
+        at = tui_list("disk", "Disk", count ? "The disk whose Amithlon is to be updated. The Amiga's partitions, "
+                      "however many there are, and PC0: are left as they are." :
+                      "NO PARTITION WITH AMITHLON'S FILES WAS FOUND on the disks of this PC.", items, count ? count : 1,
+                      0);
+        if (at < 0)
+            return 0;
+        if (!count)
+            continue;
+        if (!has_amithlon(&found[at]))          /* for the version, and whether it is still there */
+            continue;
+        for (unsigned int i = 0; i < block_count; ++i)
+            if (!blocks[i].partition && text_equal(blocks[i].name, system_part.disk)) {
+                disk = blocks[i];
+                return 1;
+            }
+    }
+}
+
+static int update_summary(void)
+{
+    char what[1200], medium[160], name[100], size[24];
+
+    if (read_text("/version", medium, sizeof(medium)) <= 0)
+        (void)format(medium, sizeof(medium), "version not known");
+    model(disk.name, name, sizeof(name));
+    size_text(disk.sectors, size, sizeof(size));
+    (void)format(what, sizeof(what), "%s, %s, partition %s\n\n  has now:  %s\n  will get: %s\n\n"
+                 "Replaced: Linux, the programs around the emulator, firmware, the boot menu and the boot loader.\n\n"
+                 "Kept: all other partitions, the Amiga's among them; your settings, the copy of the CD and the log.\n\n"
+                 "Enter updates, Esc goes back.", name, size, system_part.name,
+                 disk_version[0] ? disk_version : "version not known", medium);
+    return tui_message("confirm", "Update this disk?", what, 0);
+}
+
+/* The user's, or made from the user's CD: copied only if the disk has none. */
+static int users_own(const char *name)
+{
+    static const char *const names[] = {"amithlon/options.txt", "amithlon/boot.cfg", "amithlon/wifi.txt",
+                                        "amithlon/boot.hdf", "amithlon/update.lha", "amithlon/version.txt"};
+
+    for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+        if (same_letters(name, names[i]))
+            return 1;
+    return 0;
+}
+
+static void source_of(const struct file *file, char *path, unsigned int size)
+{
+    if (text_equal(file->name, "amithlon/cd.iso"))
+        (void)format(path, size, "%s", cd_source);
+    else if (text_equal(file->name, LOADER))
+        (void)format(path, size, MAKE "bootx64.efi");
+    else
+        (void)format(path, size, "/medium/%s", file->name);
+}
+
+/* Whether two files of the same length have the same bytes. */
+static int same_file(const char *a, const char *b, unsigned long size)
+{
+    static unsigned char other[COPY_SIZE] __attribute__((aligned(4096)));
+    long one = sys(__NR_open, a, O_RDONLY), two = sys(__NR_open, b, O_RDONLY);
+    int same = one >= 0 && two >= 0;
+
+    for (unsigned long done = 0; same && done < size;) {
+        unsigned long piece = size - done < COPY_SIZE ? size - done : COPY_SIZE;
+
+        same = read_full(one, buffer, piece, done) == (long)piece && read_full(two, other, piece, done) == (long)piece &&
+               same_bytes(buffer, other, piece);
+        done += piece;
+        copied += piece;
+        tui_progress(progress_title, "Comparing with what is there", copied, copy_bytes);
+    }
+    if (one >= 0)
+        (void)sys(__NR_close, one);
+    if (two >= 0)
+        (void)sys(__NR_close, two);
+    return same;
+}
+
+/* Removes a directory with all that is in it. */
+static void remove_tree(const char *path)
+{
+    char entries[2048], inner[300];
+    long fd, size;
+
+    for (int again = 1; again;) {
+        again = 0;
+        fd = sys(__NR_open, path, O_RDONLY | O_DIRECTORY);
+        if (fd < 0)
+            return;
+        size = sys(__NR_getdents64, fd, entries, sizeof(entries));
+        (void)sys(__NR_close, fd);
+        for (long position = 0; position < size;) {
+            const struct entry *entry = (const void *)(entries + position);
+
+            position += entry->length;
+            if (entry->name[0] == '.' && (!entry->name[1] || (entry->name[1] == '.' && !entry->name[2])))
+                continue;
+            (void)format(inner, sizeof(inner), "%s/%s", path, entry->name);
+            if (is_directory(inner, entry->type))
+                remove_tree(inner);
+            else if (sys(__NR_unlink, inner))
+                return;
+            again = 1;
+        }
+    }
+    (void)sys(__NR_rmdir, path);
+}
+
+/* Makes "top" and below it the directories of a file's name. */
+static int make_parents(const char *top, const char *name)
+{
+    char path[300];
+    unsigned int at = format(path, sizeof(path), "%s/", top);
+
+    (void)sys(__NR_mkdir, top, 0755);
+    for (; *name && at + 1 < sizeof(path); ++name) {
+        if (*name == '/') {
+            long result;
+
+            path[at] = 0;
+            result = sys(__NR_mkdir, path, 0755);
+            if (result && result != -EEXIST)
+                return failed("cannot make the directory", path, result);
+        }
+        path[at++] = *name;
+    }
+    return 1;
+}
+
+/* Finds what differs from the disk's and writes it into STAGE; then reads
+ * that back. Nothing the disk starts from is touched. */
+static int stage_all(void)
+{
+    static char from[256], to[256];
+    unsigned long needed = 0, all = 0;
+    struct statfs room;
+    long result;
+
+    for (unsigned int i = 0; i < file_count; ++i)
+        all += files[i].size;
+    copy_bytes = 2 * all;               /* no more than this is read for comparing */
+    copied = 0;
+    for (unsigned int i = 0; i < file_count; ++i) {
+        unsigned long there;
+
+        files[i].staged = 0;
+        if (files[i].directory || text_starts(files[i].name, "amithlon/pictures/"))
+            continue;
+        source_of(&files[i], from, sizeof(from));
+        (void)format(to, sizeof(to), TARGET "/%s", files[i].name);
+        there = file_size(to);
+        if (there && users_own(files[i].name))
+            continue;
+        if (there == files[i].size && !sys(__NR_access, to, 0) && same_file(from, to, there))
+            continue;
+        files[i].staged = 1;
+        needed += files[i].size;
+    }
+    remove_tree(TARGET "/" STAGE);      /* of an update that was cut off */
+    memset(&room, 0, sizeof(room));
+    result = sys(__NR_statfs, TARGET, &room);
+    if (result || (unsigned long)room.f_bavail * (unsigned long)room.f_bsize < needed + (16UL << 20)) {
+        (void)format(to, sizeof(to), "%lu MiB", (needed >> 20) + 16);
+        return failed("the disk's first partition has too little room; free", to, result ? result : -ENOSPC);
+    }
+    copied = 0;
+    copy_bytes = needed;
+    for (unsigned int i = 0; i < file_count; ++i) {
+        if (!files[i].staged)
+            continue;
+        source_of(&files[i], from, sizeof(from));
+        (void)format(to, sizeof(to), TARGET "/" STAGE "/%s", files[i].name);
+        if (!make_parents(TARGET "/" STAGE, files[i].name) || !make_parents(TARGET, files[i].name) ||
+            !copy(from, to, files[i].size, &files[i].crc))
+            return 0;
+    }
+    if (!mount_again())
+        return 0;
+    copied = 0;
+    for (unsigned int i = 0; i < file_count; ++i) {
+        (void)format(to, sizeof(to), TARGET "/" STAGE "/%s", files[i].name);
+        if (files[i].staged && !check_copy(to, files[i].size, files[i].crc))
+            return 0;
+    }
+    if (sys(__NR_umount2, TARGET, 0) || !mount_target(0))
+        return failed("the disk's file system cannot be mounted again", "", -EBUSY);
+    return 1;
+}
+
+/* Linux and its start image belong together, and the loader starts them:
+ * they come last, one right behind the other. */
+static int rank(const char *name)
+{
+    return text_equal(name, START_IMAGE) ? 1 : text_equal(name, KERNEL) ? 2 : text_equal(name, LOADER) ? 3 : 0;
+}
+
+static int put_in_place(void)
+{
+    static char from[256], to[256];
+
+    sys(__NR_sync);
+    switching = 1;
+    for (int now = 0; now < 4; ++now)
+        for (unsigned int i = 0; i < file_count; ++i) {
+            long result;
+
+            if (!files[i].staged || rank(files[i].name) != now)
+                continue;
+            (void)format(from, sizeof(from), TARGET "/" STAGE "/%s", files[i].name);
+            (void)format(to, sizeof(to), TARGET "/%s", files[i].name);
+            result = sys(__NR_rename, from, to);
+            if (result)
+                return failed("cannot replace", to, result);
+        }
+    sys(__NR_sync);
+    return 1;
+}
+
+/* Whether a file of the disk (of up to 1 MiB) has this text in it. */
+static int file_has(const char *path, const char *what)
+{
+    long fd = sys(__NR_open, path, O_RDONLY), length;
+    unsigned int size = text_length(what);
+    int found = 0;
+
+    if (fd < 0)
+        return 0;
+    length = read_full(fd, buffer, sizeof(buffer), 0);
+    (void)sys(__NR_close, fd);
+    for (long at = 0; at + (long)size <= length && !found; ++at)
+        found = buffer[at] == (unsigned char)what[0] && same_bytes(buffer + at, what, size);
+    return found;
+}
+
+/* What is taken from the medium depends on what the disk is: one the
+ * installer made (or its owner, with a medium.cfg like that), or a copy of
+ * a stick. Its UEFI program is replaced only if it is ours, and only on the
+ * first partition, where ours looks for its menu. */
+static int choose_files(void)
+{
+    int cd = file_size("/medium/amithlon/grub/medium.cfg") > 0;
+
+    installed = file_has(TARGET "/amithlon/grub/medium.cfg", "set installed=yes");
+    with_install = file_size(TARGET "/amithlon/install/layout") > 0;
+    file_count = 0;
+    copy_bytes = 0;
+    if (!find_files("amithlon"))
+        return 0;
+    /* A CD's menu begins with the installer where nothing is installed. */
+    for (unsigned int i = 0; i < file_count && cd && !installed; ++i)
+        if (text_equal(files[i].name, "amithlon/grub/grub.cfg"))
+            files[i].directory = 1;
+    loader_left = system_part.partition != 1 || !file_has(TARGET "/" LOADER, "/amithlon/grub");
+    if (!loader_left && !add_file(LOADER, file_size(MAKE "bootx64.efi"), 0))
+        return 0;
+    return !file_size(TARGET "/" ONE_FILE) || !file_size("/medium/" ONE_FILE) ||
+           add_file(ONE_FILE, file_size("/medium/" ONE_FILE), 0);
+}
+
+/* The menu's defaults of a disk stand in its medium.cfg. One made by
+ * mkusb.py --harddisk had none there: grub.cfg had them, which is now the
+ * medium's. */
+static int complete_medium_cfg(void)
+{
+    static const char path[] = TARGET "/amithlon/grub/medium.cfg";
+
+    if (!installed || read_text(path, text, sizeof(text)) <= 0)
+        return 1;
+    for (const char *at = text; *at; ++at)
+        if (text_starts(at, "set menu_entry="))
+            return 1;
+    fresh_used = 0;
+    add_text("%s\nset menu_entry=amithlon\nset menu_timeout=3\n", text);
+    return write_file(path);
+}
+
+/* GRUB for the BIOS: block 0's code, not the table behind it, and its own
+ * partition. Written only if they differ and are ours: ours load the second
+ * from CORE_BLOCK, and look for the menu on partition 1. */
+static int update_boot_code(void)
+{
+    static unsigned char block[512], code[512];
+    const struct block *core = 0;
+    unsigned long size = file_size(MAKE "core.img");
+    long fd = sys(__NR_open, MAKE "boot.img", O_RDONLY), in, result;
+    int good = 1, same = 1, ours = 0;
+
+    result = fd < 0 ? fd : read_full(fd, code, 440, 0);
+    if (fd >= 0)
+        (void)sys(__NR_close, fd);
+    if (result != 440 || !size)
+        return failed("the install medium lacks a good", MAKE "boot.img", -EIO);
+    for (unsigned int i = 0; i < block_count; ++i)
+        if (blocks[i].partition && text_equal(blocks[i].disk, disk.name) && text_equal(blocks[i].label, "BIOSBOOT") &&
+            attribute_number(blocks[i].name, "start") == CORE_BLOCK && blocks[i].sectors * 512 >= size)
+            core = &blocks[i];
+    (void)sys(__NR_unlink, "/target-disk");
+    (void)sys(__NR_mknod, "/target-disk", S_IFBLK | 0600, disk.device);
+    fd = sys(__NR_open, "/target-disk", O_RDONLY);
+    if (fd < 0 || read_full(fd, block, 512, 0) != 512) {
+        if (fd >= 0)
+            (void)sys(__NR_close, fd);
+        return failed("the first block cannot be read", "", fd < 0 ? fd : -EIO);
+    }
+    for (unsigned int at = 0; at + 5 < 440; ++at)
+        ours |= same_bytes(block + at, "GRUB ", 5);
+    ours = ours && core && system_part.partition == 1 && get(block + 0x5c, 8) == CORE_BLOCK;
+    if (!ours)
+        print("installer: the boot loader for a BIOS on %s is not ours, or there is none: left as it is\n", disk.name);
+    in = sys(__NR_open, MAKE "core.img", O_RDONLY);
+    for (unsigned long done = 0; ours && done < size && same; done += 512) {
+        static unsigned char there[512], wanted[512];
+        long got = read_full(in, wanted, 512, done);
+
+        same = got > 0 && read_full(fd, there, 512, CORE_BLOCK * 512 + done) == 512 &&
+               same_bytes(wanted, there, (unsigned long)got);
+    }
+    if (in >= 0)
+        (void)sys(__NR_close, in);
+    (void)sys(__NR_close, fd);
+    if (!ours || (same && same_bytes(block, code, 440))) {
+        loader_left = loader_left && !ours;
+        return 1;
+    }
+    loader_left = 0;
+    fd = sys(__NR_open, "/target-disk", O_RDWR | 0200 /* O_EXCL */);
+    if (fd < 0)
+        return failed("the disk is in use or cannot be written", "", fd);
+    if (!same)
+        good = write_image(fd, MAKE "core.img", CORE_BLOCK, core->sectors) && !sys(__NR_fsync, fd);
+    if (good && !same_bytes(block, code, 440)) {
+        memcpy(block, code, 440);
+        good = write_at(fd, block, 512, 0) && !sys(__NR_fsync, fd);
+    }
+    (void)sys(__NR_ioctl, fd, BLKFLSBUF, 0);
+    (void)sys(__NR_close, fd);
+    if (!good && !failure[0])
+        (void)failed("the boot loader could not be written", "", -EIO);
+    return good;
+}
+
+/* Is the partition still the one that was chosen? */
+static int same_part(void)
+{
+    struct block was = system_part;
+
+    if (!same_disk())
+        return 0;
+    for (unsigned int i = 0; i < block_count; ++i)
+        if (text_equal(blocks[i].name, was.name) && blocks[i].device == was.device && blocks[i].sectors == was.sectors)
+            return 1;
+    return 0;
+}
+
+/* Whether the disk has a PC0:, by the names /originals looks for. */
+static int exchange_there(void)
+{
+    for (unsigned int i = 0; i < block_count; ++i)
+        if (blocks[i].partition && text_equal(blocks[i].disk, disk.name) &&
+            (text_equal(blocks[i].label, "AMIEXCHHD") || text_equal(blocks[i].label, "AMIGAXCHG")))
+            return 1;
+    return 0;
+}
+
+/* On a prebuilt stick the start image has no emulator: it has to come from
+ * files made from the CD, which the disk has already or gets now. */
+static int emulator_there(void)
+{
+    return !file_size("/medium/amithlon/originals.list") || file_size("/medium/amithlon/payload/linuxrc") ||
+           file_size(TARGET "/amithlon/payload/linuxrc") || file_size(TARGET "/amithlon/cd.iso") || cd_size;
+}
+
+static int update_all(void)
+{
+    int good, setup = 0;
+
+    failure[0] = 0;
+    switching = 0;
+    if (!same_part())
+        return failed("the disk is not there any more, or is another one", "", -ENODEV);
+    if (!target_node() || !mount_target(0))
+        return failed("the disk's first partition cannot be mounted", "", -EIO);
+    if (!emulator_there()) {
+        (void)sys(__NR_umount2, TARGET, 0);
+        return failed("neither this stick nor the disk has the AmigaOS XL CD's image, which the emulator is taken "
+                      "from: copy it onto the stick", "", -ENOENT);
+    }
+    /* The CD: kept, but an install CD (mkiso.py) has a newer AmithlonSetup. */
+    good = choose_files();
+    if (good && cd_size && (text_equal(cd_source, "/medium-device") || !file_size(TARGET "/amithlon/cd.iso")))
+        good = add_file("amithlon/cd.iso", cd_size, 0);
+    good = good && stage_all();
+    for (unsigned int i = 0; i < file_count && good; ++i)
+        setup |= files[i].staged && text_starts(files[i].name, "amithlon/setup/");
+    if (good && setup) {
+        /* First, so that it cannot be missing: too early it does no harm. */
+        fresh_used = 0;
+        add_text("PC0:AmithlonSetup is made again at the next start, which removes this file.\r\n");
+        good = make_parents(TARGET, "amithlon/setup/renew") && write_file(RENEW);
+    }
+    good = good && put_in_place() && complete_medium_cfg() && write_version();
+    if (good || !switching)
+        remove_tree(TARGET "/" STAGE);
+    if (sys(__NR_umount2, TARGET, 0) && good)
+        good = failed("the disk's file system cannot be closed", "", -EBUSY);
+    sys(__NR_sync);
+    if (good) {
+        tui_progress(progress_title, "Checking the boot loader", 0, 100);
+        good = update_boot_code();
+    }
+    return good;
+}
+
+static void update(void)
+{
+    char what[900];
+    int step = 0, prebuilt;
+
+    progress_title = "Updating Amithlon";
+    if (!read_layout()) {
+        (void)tui_message("error", "This medium cannot update", "Its directory amithlon/install is missing or damaged.",
+                          1);
+        leave(1);
+    }
+    find_cd();
+    while (step < 2) {
+        if (step ? update_summary() : update_disk_screen())
+            ++step;
+        else if (step)
+            --step;
+        else if (tui_message("leave", "Leave the updater?", "Nothing was written. Enter restarts the PC, Esc stays "
+                             "here.", 0))
+            leave(1);
+    }
+    if (!update_all()) {
+        (void)format(what, sizeof(what), "%s.\n\n%s Enter restarts the PC.", failure, switching ?
+                     "Some files are new and some are old: do the update again. The Amiga's partitions were not "
+                     "touched." : "The disk is as it was, and starts as before.");
+        while (!tui_message("failed", "The update failed", what, 1)) {}
+        leave(1);
+    }
+    prebuilt = file_size("/medium/amithlon/setup/setup.list") > 0;
+    release_medium();
+    print("installer: updated %s\n", disk.name);
+    (void)format(what, sizeof(what), "Amithlon on the disk is up to date.%s\n\nTake the CD or the stick out, then "
+                 "press Enter to restart.\n\nThe Amiga's own drivers and libraries (sound, network, Warp3D, PowerPC) "
+                 "are in its partitions and were not changed. To renew them too, start AmigaOS, %s, and restart.",
+                 loader_left ? " Its boot loader is not this installer's and was left as it was." : "",
+                 prebuilt && exchange_there() ?
+                 "type this in a Shell:\n\n  execute PC0:AmithlonSetup/install\n\nLet it finish" :
+                 !prebuilt && text_equal(cd_source, "/medium-device") ?
+                 "type this in a Shell:\n\n  execute CD0:AmithlonSetup/install\n\nLet it finish" :
+                 "run the script \"install\" of a setup CD of this version (mksetupcd.py makes one)");
+    while (!tui_message("done", "Finished", what, 0)) {}
+    leave(1);
+}
+
 static void settings_only(void)
 {
     settings_read("/medium");
@@ -1552,7 +2155,8 @@ int main(void)
     (void)boot_option_value("amithlon.install", kind, sizeof(kind));
     serial = text_equal(name, "ttyS0");
     if (!tui_begin(serial ? "/installer-tty" : "/dev/console", serial ? device_number(4, 64) : 0,
-                   text_equal(kind, "settings") ? "Amithlon: settings" : "Amithlon: installation on a hard disk")) {
+                   text_equal(kind, "settings") ? "Amithlon: settings" : text_equal(kind, "update") ?
+                   "Amithlon: update of a hard disk" : "Amithlon: installation on a hard disk")) {
         print("installer: no screen to show itself on\n");
         sleep_ms(10000);
         machine_off(1);
@@ -1560,6 +2164,8 @@ int main(void)
     sleep_ms(1000);                     /* disks and keyboards on USB */
     if (text_equal(kind, "settings"))
         settings_only();
+    if (text_equal(kind, "update"))
+        update();
     installation();
     for (;;)
         sleep_ms(1000);

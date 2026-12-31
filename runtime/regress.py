@@ -244,6 +244,14 @@ build/regress/<test>/ for a human to look at.
              by the Amiga.
     pcfiles  the same with PCGet, PCPut and PCDir after the setup CD's
              install, through the directory amithlon/shared of the stick.
+    update1, update2, updatebyhand, updateabort (hw): the installer's update of a disk
+             with an older system, from the stick and the CD; the Amiga's
+             partition, PC0:, the partition table and the settings must stay
+             byte for byte as they were, and a power cut while it copies
+             must leave the old system whole.
+    prebuiltupdate (hw): installs from a prebuilt stick (--old-stick: of an
+             older release) and updates with build/amithlon-prebuilt.img,
+             without the CD on it.
     os39     the same setup CD on an installed AmigaOS 3.9, through
              mkos39.py: the installed system then starts with the nine
              patches loaded, pings the gateway (of a network that is not
@@ -282,6 +290,7 @@ import zlib
 import zoneinfo
 
 import boot
+import mkgrub
 import mkos39
 import mksetupcd
 import mkusb
@@ -2744,7 +2753,8 @@ def test_menu(a):
         check('::/' + name in listing, 'the stick has no %s' % name)
     order = re.findall(r'^menuentry .* --id (\w+) ', config, re.M)
     check([name for name in order if name != 'other'] ==
-          ['amithlon', 'live', 'verbose', 'nogpu', 'keyboard2', 'keyboard1', 'careful', 'install', 'settings'],
+          ['amithlon', 'live', 'verbose', 'nogpu', 'keyboard2', 'keyboard1', 'careful', 'install', 'update',
+           'settings'],
           'the menu entries are in the wrong order: %s' % order)
     if 'other' in order:                # the host had systemd's stub
         uki = os.path.join(first, 'AMITHLON.EFI')
@@ -3358,13 +3368,13 @@ def target_disk(run, name='target.img', mib=8192):
     return path
 
 
-def install_medium(a, run, medium):
+def install_medium(a, run, medium, entry='install'):
     """The options for a machine that starts from this medium's installer."""
     common = ['--append', 'amithlon.install_tty=ttyS0', '--memory', a.memory or '2048', '--cpus', '2']
     if medium == 'stick':
-        return common + ['--entry', 'install', '--cd', 'image', '--iso', a.iso,
+        return common + ['--entry', entry, '--cd', 'image', '--iso', a.iso,
                          '--disk', fresh_boot_disk(run)]
-    return common + ['--cd', 'none', '--boot-iso', '%s:%s' % (medium.replace('iso-', ''), install_iso(a))]
+    return common + ['--cd', 'none', '--boot-iso', '%s:%s' % (medium.replace('iso-', ''), install_iso(a, entry))]
 
 
 def install_iso(a, entry='install'):
@@ -3712,6 +3722,292 @@ def test_installabort(a):
         machine.proc.wait(30)
     check_installed(run, target, 'pfs3', True)
     return 'power cut while copying: no boot code on the disk; the second installation is in order'
+
+
+def partitions(image):
+    """The partitions of a disk image: name -> (first byte, bytes)."""
+    table = json.loads(subprocess.run(['sfdisk', '--json', image], check=True, capture_output=True,
+                                      text=True).stdout)['partitiontable']
+    return {part['name']: (part['start'] * 512, part['size'] * 512) for part in table['partitions']}
+
+
+def region(image, start, size):
+    """The digest of a piece of an image."""
+    digest = hashlib.sha256()
+    with open(image, 'rb') as f:
+        f.seek(start)
+        while size:
+            piece = f.read(min(size, 1 << 20))
+            check(piece, 'the image is too short')
+            digest.update(piece)
+            size -= len(piece)
+    return digest.hexdigest()
+
+
+class SystemPartition:
+    """The files of a FAT partition of a disk image, the first by default,
+    by mtools."""
+
+    def __init__(self, image, start=1 << 20):
+        self.fat = '%s@@%d' % (image, start)
+        self.environment = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+
+    def put(self, name, data):
+        subprocess.run(['mcopy', '-o', '-i', self.fat, '-', '::' + name], input=data, check=True, env=self.environment,
+                       capture_output=True)
+
+    def get(self, name):
+        """The file's bytes, or None."""
+        said = subprocess.run(['mcopy', '-i', self.fat, '::' + name, '-'], capture_output=True, env=self.environment)
+        return None if said.returncode else said.stdout
+
+    def names(self):
+        return subprocess.run(['mdir', '-i', self.fat, '-/', '-b', '::'], check=True, capture_output=True, text=True,
+                              env=self.environment).stdout.splitlines()
+
+
+OWN_FILES = {                   # an update leaves these as they are
+    'amithlon/options.txt': b'# mine\r\namithlon.pool=96\r\n',
+    'amithlon/boot.cfg': b'# mine\nmenu_timeout=0\nkernel_options="test.mine=1"\n',
+    'amithlon/wifi.txt': b'ssid="my network"\r\npassword="my password"\r\ncountry=ES\r\n',
+    'amithlon/shared/letter.txt': b'from the Amiga\n',
+    'amithlon/pictures/one.png': b'a picture',
+}
+
+
+def old_disk(a, run):
+    """A disk as the installer makes it, with an older Amithlon on it, made
+    up: other files where an update has to replace them, and marks where
+    it must not write. Returns its path and what the disk has to have after
+    the update: digests by (start, size), and the first partition's files."""
+    disk = os.path.join(run, 'disk.img')
+    tool(['mkusb.py', '--harddisk', '4096', '-o', disk, '--iso', a.iso, '--firmware-dir', 'none', '--timeout', '0',
+          '--screen-mode', 'firmware', '--timezone', 'utc'])
+    parts = partitions(disk)
+    files = SystemPartition(disk)
+    new = {name: files.get(name) for name in ('amithlon/vmlinuz', 'amithlon/initramfs.cpio.gz', 'amithlon/README.txt',
+                                              'EFI/BOOT/BOOTX64.EFI')}
+    core = parts['BIOSBOOT']
+    good = {(0, 512): region(disk, 0, 512), core: region(disk, *core)}
+    for name, data in new.items():
+        # An older one of our boot program is still known as ours by the path in it.
+        files.put(name, data[:-8] + b'old code' if name.endswith('.EFI') else b'old ' + data[:len(data) // 2])
+    files.put('amithlon/version.txt', b'built from the test\'s old commit\r\n')
+    subprocess.run(['mmd', '-i', files.fat, '::amithlon/pictures'], capture_output=True, env=files.environment)
+    for name, data in OWN_FILES.items():
+        files.put(name, data)
+    subprocess.run(['mcopy', '-o', '-i', '%s@@%d' % (disk, parts['AMIEXCHHD'][0]), '-', '::mine.txt'], input=b'on PC0:',
+                   check=True, env=files.environment, capture_output=True)
+    start, size = parts['AMIGAHD']
+    with open(disk, 'r+b') as f:
+        f.seek(100)                     # in GRUB's code
+        f.write(b'old code')
+        f.seek(core[0] + 5000)
+        f.write(b'old code')
+        for at in (2 << 20, 700 << 20, size - (1 << 20)):
+            f.seek(start + at)
+            f.write(random.randbytes(1 << 20))
+    good[(512, core[0] - 512)] = region(disk, 512, core[0] - 512)       # the partition table
+    good[parts['AMIEXCHHD']] = region(disk, *parts['AMIEXCHHD'])
+    good[(start, os.path.getsize(disk) - start)] = region(disk, start, os.path.getsize(disk) - start)
+    return disk, good, new
+
+
+def run_updater(dialogs, target='AMITARGET0'):
+    """From the first dialog to the end of the update."""
+    dialogs.choose('disk', target, 90)
+    dialogs.expect('confirm')
+    asked = '\n'.join(dialogs.lines)
+    dialogs.press('enter')
+    dialogs.expect('done', 400)
+    return asked
+
+
+def check_updated(disk, good, new, system=1 << 20):
+    for (start, size), digest in good.items():
+        check(region(disk, start, size) == digest, 'after the update the %d bytes from %d on are not what they '
+              'should be' % (size, start))
+    files = SystemPartition(disk, system)
+    for name, data in list(new.items()) + list(OWN_FILES.items()):
+        check(files.get(name) == data, 'after the update %s is not as it should be' % name)
+    check(not any('update.new' in name for name in files.names()), 'the update left its working files')
+    version = files.get('amithlon/version.txt')
+    check(version and b'old commit' not in version, 'version.txt after the update: %r' % version)
+
+
+def start_updated(a, run, disk, kind, system=1 << 20):
+    out = os.path.join(run, 'start-' + kind)
+    with hw_machine(out, ['--boot-from', 'disk', '--firmware', kind, '--memory', a.memory or '2048', '--cd', 'image',
+                          '--target-disk', 'sata:' + disk]) as machine:
+        wait_log(machine, out, 'supervisor: screen mode 640x480', 150)
+        time.sleep(3)                   # the log file
+    log = SystemPartition(disk, system).get('amithlon/log.txt') or b''
+    check(b'test.mine=1' in log and b'a pool of 96 MiB' in log, 'the updated disk did not start with its own settings')
+
+
+def updating(a, name, medium, firmware, other):
+    """Updates a disk with an older system, beside a disk that is not
+    Amithlon's, and starts it."""
+    check(a.machine == 'hw', 'this test runs with --machine hw')
+    run = directory_for(name)
+    disk, good, new = old_disk(a, run)
+    beside = os.path.join(run, 'other.img')
+    with open(beside, 'wb') as f:
+        f.write(random.randbytes(4 << 20))
+        f.truncate(6 << 30)
+    before = sha256(beside)
+    out = os.path.join(run, 'update')
+    started = time.time()
+    with hw_machine(out, install_medium(a, run, medium, 'update') + [
+            '--firmware', firmware, '--target-disk', 'sata:' + disk, '--target-disk', 'nvme:' + beside],
+            True) as machine:
+        dialogs = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        dialogs.expect('disk', 90)
+        dialogs.press('esc')
+        dialogs.expect('leave')
+        dialogs.press('esc')
+        asked = run_updater(dialogs)
+        finished = '\n'.join(dialogs.lines)
+        dialogs.press('enter')
+        machine.proc.wait(30)
+    took = time.time() - started
+    check("the test's old commit" in asked and 'commit?' not in asked, 'the updater does not name the old version:\n' + asked)
+    check(('setup CD' if medium == 'stick' else 'execute CD0:AmithlonSetup/install') in finished, finished)
+    check(sha256(beside) == before, 'a disk that was not chosen was written to')
+    check_updated(disk, good, new)
+    for kind in (firmware, other):
+        start_updated(a, run, disk, kind)
+    return ('%s, %s: updated in %d s; the Amiga\'s part, PC0:, the partition table, the settings and the other disk are '
+            'unchanged; it starts on both kinds of firmware with its settings' % (medium, firmware, took))
+
+
+def test_update1(a):
+    return updating(a, 'update1', 'stick', 'bios', 'uefi')
+
+
+def test_update2(a):
+    return updating(a, 'update2', 'iso-cd', 'uefi', 'bios')
+
+
+def by_hand(a, run):
+    """A disk that somebody divided by hand: our files are on the third of
+    seven partitions, none has a name of ours, the Amiga's system and
+    programs share one and another two are its as well, and the disk starts
+    by a boot loader of its owner. Returns path, digests, files, and where
+    our partition begins."""
+    source, _, new = old_disk(a, run)
+    table = json.loads(subprocess.run(['sfdisk', '--json', source], check=True, capture_output=True,
+                                      text=True).stdout)['partitiontable']['partitions']
+    old = {part['name']: part for part in table}
+    disk = os.path.join(run, 'by-hand.img')
+    fat, amiga, linux = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7', old['AMIGAHD']['type'], \
+        '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
+    wanted = [('start', 64, 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B', None), ('photos', 100, linux, None),
+              ('stuff', old['AMITHLONHD']['size'] >> 11, fat, 'AMITHLONHD'),
+              ('all in one', old['AMIGAHD']['size'] >> 11, amiga, 'AMIGAHD'), ('games', 80, amiga, None),
+              ('swap space', 60, linux, None), ('demos', 90, amiga, None)]
+    lines, at = ['label: gpt'], 2048
+    for name, size, kind, copied in wanted:
+        lines.append('start=%d, size=%d, type=%s, name="%s"%s' % (
+            at, size << 11, kind, name, ', uuid=' + old[copied]['uuid'] if copied else ''))
+        at += size << 11
+    with open(disk, 'wb') as f:
+        f.truncate((at << 9) + (4 << 20))
+    subprocess.run(['sfdisk', '-q', disk], input='\n'.join(lines) + '\n', text=True, check=True)
+    parts = partitions(disk)
+    with open(source, 'rb') as origin, open(disk, 'r+b') as f:
+        f.seek(0)
+        f.write(random.randbytes(440))      # the owner's code for a BIOS
+        for name, _, _, copied in wanted:
+            start, size = parts[name]
+            if not copied:
+                f.seek(start)
+                f.write(random.randbytes(8 << 20))
+                continue
+            origin.seek(old[copied]['start'] * 512)
+            for done in range(0, size, 1 << 20):
+                piece = origin.read(1 << 20)
+                if piece.count(0) != len(piece):
+                    f.seek(start + done)
+                    f.write(piece)
+    # The owner's boot loader: another GRUB, which looks for our menu.
+    loader = os.path.join(run, 'loader.efi')
+    config = os.path.join(run, 'loader.cfg')
+    with open(config, 'w') as f:
+        f.write('search --no-floppy --set=root --file /amithlon/grub/grub.cfg\n'
+                'set prefix=($root)/amithlon/grub\nconfigfile $prefix/grub.cfg\n')
+    mkgrub.mkimage(mkgrub.find_grub(os.environ.get('GRUB_DIR')), 'x86_64-efi', loader, mkgrub.EFI_MODULES,
+                   '/nowhere', config)
+    first = '%s@@%d' % (disk, parts['start'][0])
+    environment = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+    subprocess.run(['mformat', '-i', first, '-F', '-T', str(64 << 11), '::'], check=True, env=environment)
+    subprocess.run(['mmd', '-i', first, '::EFI', '::EFI/BOOT'], check=True, env=environment)
+    subprocess.run(['mcopy', '-i', first, loader, '::EFI/BOOT/BOOTX64.EFI'], check=True, env=environment)
+    os.unlink(source)
+    system, size = parts['stuff']
+    good = {(0, system): region(disk, 0, system),
+            (system + size, os.path.getsize(disk) - system - size):
+            region(disk, system + size, os.path.getsize(disk) - system - size)}
+    del new['EFI/BOOT/BOOTX64.EFI']         # on this partition nothing starts it
+    return disk, good, new, system
+
+
+def test_updatebyhand(a):
+    """A disk that its owner divided: Amithlon is found by its files, and
+    everything outside its partition stays, the boot loader too."""
+    check(a.machine == 'hw', 'this test runs with --machine hw')
+    run = directory_for('updatebyhand')
+    disk, good, new, system = by_hand(a, run)
+    out = os.path.join(run, 'update')
+    with hw_machine(out, install_medium(a, run, 'stick', 'update') + [
+            '--firmware', 'uefi', '--target-disk', 'sata:' + disk], True) as machine:
+        dialogs = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        asked = run_updater(dialogs)
+        finished = ' '.join(' '.join(dialogs.lines).split())
+        dialogs.press('enter')
+        machine.proc.wait(30)
+    check('sda3' in asked, 'the updater does not name the partition:\n' + asked)
+    check('Its boot loader is not' in finished, 'the updater does not say that the boot loader is another: ' + finished)
+    check_updated(disk, good, new, system)
+    start_updated(a, run, disk, 'uefi', system)
+    return ('Amithlon on the third of seven partitions, one of them for the Amiga\'s system and programs, was found by '
+            'its files and updated; all else is unchanged, and it starts by its owner\'s boot loader')
+
+
+def test_updateabort(a):
+    """The power fails while the new files are written: the disk has all of
+    its old ones, and the update can be done again."""
+    check(a.machine == 'hw', 'this test runs with --machine hw')
+    run = directory_for('updateabort')
+    disk, good, new = old_disk(a, run)
+    files = SystemPartition(disk)
+    old = {name: files.get(name) for name in new}
+    options = install_medium(a, run, 'iso-usb', 'update') + ['--firmware', 'uefi', '--target-disk', 'sata:' + disk]
+    out = os.path.join(run, 'cut')
+    with hw_machine(out, options, True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        d.choose('disk', 'AMITARGET0', 90)
+        d.expect('confirm')
+        d.press('enter')
+        deadline = time.time() + 120
+        while b'Copying the files' not in d.data:
+            check(time.time() < deadline, 'the copying did not begin')
+            d.read(0.05)
+        time.sleep(0.5)
+        machine.proc.kill()
+        machine.proc.wait()
+    files = SystemPartition(disk)
+    for name, data in old.items():
+        check(files.get(name) == data, 'the interrupted update changed ' + name)
+    out = os.path.join(run, 'again')
+    with hw_machine(out, options, True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        run_updater(d)
+        d.press('enter')
+        machine.proc.wait(30)
+    check_updated(disk, good, new)
+    start_updated(a, run, disk, 'uefi')
+    return 'power cut while copying: all old files still in place; the second update is in order and starts'
 
 
 def test_bootcfg(a):
@@ -4146,12 +4442,97 @@ def test_prebuilt(a, firmware='uefi'):
            'nothing made again' % (logs[0][1], found, logs[1][1])
 
 
+def test_prebuiltupdate(a):
+    """Someone installed Amithlon on a disk from a prebuilt stick (of an older
+    release: --old-stick) and updates it with the new prebuilt stick as it was
+    downloaded, without the CD on it."""
+    check(a.machine == 'hw', 'prebuiltupdate runs with --machine hw')
+    run = directory_for('prebuiltupdate')
+    given = os.path.join(HERE, 'build', 'amithlon-prebuilt.img')
+    target = target_disk(run)
+    environment = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+    lines = {}
+
+    def stick(name, source, entry, extra=()):
+        """A copy of a prebuilt stick whose menu starts this entry, with its
+        dialogs on the serial line."""
+        path = os.path.join(run, name + '.img')
+        subprocess.run(['cp', '--sparse=always', source, path], check=True)
+        medium = '%s@@%d' % (path, fat_offset(path, 1))
+        subprocess.run(['mcopy', '-o', '-i', medium, '-', '::amithlon/boot.cfg'], check=True, env=environment, input=(
+            'menu_entry=%s\nmenu_timeout=0\nkernel_options="amithlon.install_tty=ttyS0"\n' % entry).encode())
+        for file, to in extra:
+            subprocess.run(['mcopy', '-i', medium, file, '::' + to], check=True, env=environment)
+        return ['--stick', path, '--cd', 'none', '--memory', a.memory or '2048', '--firmware', 'uefi', '--target-disk',
+                'sata:' + target]
+
+    def start(name):
+        out = os.path.join(run, name)
+        with hw_machine(out, ['--boot-from', 'disk', '--firmware', 'uefi', '--memory', a.memory or '2048', '--cd',
+                              'image', '--target-disk', 'sata:' + target]) as machine:
+            log = wait_log(machine, out, 'supervisor: screen mode', 600)
+            time.sleep(150)
+            machine.settle(6, 120)
+            machine.screenshot('workbench')
+        lines[name] = [line for line in log.splitlines() if line.startswith(('originals:', 'init: this system'))]
+        return '\n'.join(lines[name])
+
+    out = os.path.join(run, 'install')
+    with hw_machine(out, stick('old', a.old_stick or given, 'install', (
+            (a.iso, 'AmigaOS XL.iso'), (a.update, 'AmithlonUpdate131.lha'))), True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        d.choose('keyboard', 'American', 600)
+        d.choose('disk', 'AMITARGET0')
+        d.choose('amiga', 'FFS')
+        d.choose('size', '2048 MiB')
+        d.choose('settings', 'Continue')
+        d.expect('confirm')
+        d.press('DELETE', 'enter')
+        d.expect('done', 400)
+        d.press('enter')
+        machine.proc.wait(30)
+    check('AmithlonSetup is ready' in start('before'), 'the installed disk made no AmithlonSetup:\n%s' % lines)
+    parts = partitions(target)
+    marks = {name: region(target, *parts[name]) for name in ('AMIGAHD', 'AMIEXCHHD')}
+    settings = SystemPartition(target).get('amithlon/boot.cfg')
+    out = os.path.join(run, 'update')
+    with hw_machine(out, stick('new', given, 'update'), True) as machine:
+        d = Dialogs(machine.line, os.path.join(out, 'serial.log'))
+        asked = run_updater(d)
+        finished = '\n'.join(d.lines)
+        d.press('enter')
+        machine.proc.wait(30)
+    check('built from commit' in asked, 'the updater does not name the versions:\n' + asked)
+    check('execute PC0:AmithlonSetup/install' in finished, finished)
+    check({name: region(target, *parts[name]) for name in marks} == marks,
+          'the update wrote to the Amiga\'s partition or to PC0:')
+    files, fresh = SystemPartition(target), SystemPartition(given)
+    check(files.get('amithlon/boot.cfg') == settings, 'the update changed boot.cfg')
+    for name in ('amithlon/vmlinuz', 'amithlon/initramfs.cpio.gz', 'amithlon/setup/setup.list'):
+        check(files.get(name) == fresh.get(name), name + ' is not the new stick\'s')
+    renew = files.get('amithlon/setup/renew') is not None
+    said = start('after')
+    check('problem' not in said, said)
+    if a.old_stick:
+        check(renew, 'the update did not ask for a new AmithlonSetup')
+    if renew:
+        check('AmithlonSetup is ready' in said, 'AmithlonSetup was not made again:\n' + said)
+        check(files.get('amithlon/setup/renew') is None, 'the mark for a new AmithlonSetup is still there')
+    drawer = '%s@@%d' % (target, parts['AMIEXCHHD'][0])
+    for name in ('Libs/Warp3D.library', 'Libs/powerpc.library'):
+        there = subprocess.run(['mcopy', '-i', drawer, '::AmithlonSetup/' + name, '-'], capture_output=True,
+                               env=environment).stdout
+        check(there and there == fresh.get('amithlon/setup/files/' + name), 'PC0:AmithlonSetup/%s is not the new one' % name)
+    return 'from %s to %s, by a stick without the CD; the Amiga\'s partition and PC0: unchanged by it; %s' % (
+        lines['before'][0].split('was ')[-1], lines['after'][0].split('was ')[-1],
+        'AmithlonSetup made again at the next start' if renew else 'the same AmithlonSetup')
+
 
 def test_prebuiltbios(a):
     """test_prebuilt on a PC with a BIOS: GRUB from the stick's block 0."""
     return test_prebuilt(a, 'bios')
 
-TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('prebuiltbios', test_prebuiltbios), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
+TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('prebuiltbios', test_prebuiltbios), ('prebuiltupdate', test_prebuiltupdate), ('boot', test_boot), ('macsmc', test_macsmc), ('cd', test_cd), ('cdcmd', test_cdcmd), ('cdusb', test_cdusb),
          ('cdplug', test_cdplug), ('cdmulti', test_cdmulti), ('cdstrict', test_cdstrict), ('typing', test_typing), ('usb', test_usb), ('laptop', test_laptop),
          ('disks', test_disks), ('display', test_display), ('native', test_native), ('scale', test_scale),
          ('sound', test_sound), ('hda', test_hda), ('usbsound', test_usbsound),
@@ -4163,7 +4544,8 @@ TESTS = [('safety', test_safety), ('prebuilt', test_prebuilt), ('prebuiltbios', 
          ('longline', test_longline), ('install1', test_install1), ('install2', test_install2),
          ('install3', test_install3), ('install4', test_install4), ('install5', test_install5),
          ('install6', test_install6), ('iso', test_iso), ('harddisk', test_harddisk), ('tui', test_tui),
-         ('installabort', test_installabort), ('bootcfg', test_bootcfg),
+         ('installabort', test_installabort), ('update1', test_update1), ('update2', test_update2),
+         ('updatebyhand', test_updatebyhand), ('updateabort', test_updateabort), ('bootcfg', test_bootcfg),
          ('hdtoolbox', test_hdtoolbox), ('os39ffs', test_os39ffs), ('os39pfs', test_os39pfs),
          ('exchange', test_exchange),
          ('pcfiles', test_pcfiles),
@@ -4194,6 +4576,8 @@ def main():
                    help='how long the "soak" test keeps the Amiga busy (default 60)')
     p.add_argument('--log-lines', type=int, default=1000,
                    help='the "log" test fails if a boot prints more lines than this')
+    p.add_argument('--old-stick', metavar='IMAGE', help='prebuiltupdate: the prebuilt stick of an older release, to '
+                   'install from before the update')
     p.add_argument('--update', help='the Amithlon update archive (default: Update/'
                    'AmithlonUpdate131.lha next to the CD image)')
     a = p.parse_args()

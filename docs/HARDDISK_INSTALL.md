@@ -152,6 +152,42 @@ The PC starts by itself: the menu waits three seconds and asks nothing.
 - **The CD's own small Workbench** starts that in place of the installed
   AmigaOS, to repair it.
 
+## 6a. Updating
+
+**Update the Amithlon on a disk of this PC** in the menu of a newer CD or stick
+([readme-inst.md](../readme-inst.md#updating) has the steps). `update_all()` in
+`runtime/userspace/installer.c`:
+
+1. It looks into every FAT partition of every disk and offers those with our
+   files on them (`amithlon/vmlinuz`, `amithlon/initramfs.cpio.gz`, and
+   `grub/grub.cfg` or `options.txt`). Names, order and number of the partitions
+   do not matter, so a disk that its owner divided is found too. It shows
+   the version from `amithlon/version.txt`, or from `log.txt` on disks made before
+   0.1.2.
+2. It compares the medium's files with the disk's and copies those that differ to
+   `amithlon/update.new/`, mounts the partition anew and reads them back. Up to
+   here a failure or a power cut leaves the disk as it was.
+3. It renames them into place: first everything else, then the start image, the
+   kernel and the UEFI program. A power cut in this moment can leave a kernel
+   without its modules; the update can be done again.
+4. It compares GRUB's code for the BIOS (440 bytes of block 0, and the partition
+   `BIOSBOOT`) and writes it if it differs. Another boot loader is left alone:
+   block 0 has to be ours and our files on partition 1, where our GRUB looks for
+   them. The same goes for `EFI/BOOT/BOOTX64.EFI`. The last screen says so.
+
+To find our files it reads the first blocks of all partitions, and mounts FAT
+ones read-only. It writes only to the partition chosen and, in step 4, to GRUB's
+code. It never writes the partition table.
+
+Never replaced if they exist: `options.txt`, `boot.cfg`, `wifi.txt`, `boot.hdf`,
+`update.lha`, `grub/medium.cfg`. `cd.iso` is replaced only by an install CD of
+`mkiso.py`, which has a newer `AmithlonSetup` in it. If a prebuilt stick brings
+new files for the setup, the file `amithlon/setup/renew` tells `/originals` to
+make `PC0:AmithlonSetup` again at the next start.
+
+An older Warp3D.library or powerpc.library on the Amiga works with the new
+programs, as far as tested, until `AmithlonSetup/install` renews it.
+
 ## 7. Without the installer: a disk image
 
 ```sh
@@ -175,6 +211,10 @@ All in QEMU, by `runtime/regress.py --machine hw`:
 | `hdtoolbox` | HDToolBox partitions the empty disk with its default setup; after a restart a partition is formatted and used; nothing outside the Amiga's part changes |
 | `tui` | Every dialog, Esc from each, wrong words in place of `DELETE`: nothing is written |
 | `installabort` | The power is cut while files are copied; installing again works |
+| `update1`, `update2` | Updating from the stick and the disc, on BIOS and UEFI, a disk with other, made-up old files: the Amiga's part, `PC0:`, the partition table, the settings and another disk are byte for byte the same; the disk starts under both kinds of firmware |
+| `updatebyhand` | Updating a disk divided by hand: seven partitions without our names, ours the third, the Amiga's system and programs on one, another boot loader; all outside our partition is byte for byte the same, and it starts |
+| `updateabort` | The power is cut while the update copies: the old files are all in place; updating again works |
+| `prebuiltupdate` | Installed from an older prebuilt stick (`--old-stick`), updated by the new one without the CD on it |
 | `bootcfg` | Options from `boot.cfg` and from the settings screen; a broken file does not stop the start |
 | `harddisk` | The image of section 7 |
 | `bigffs`, `bigpfs` | Files more than 4 GiB from the start of an FFS partition, and on a PFS3 partition beyond 4 GiB |
