@@ -182,7 +182,7 @@ static void *serve(void *argument)
             render3d_execute(renderer, &memory, buffer, chunk);
             position += chunk;
         }
-        glFinish();
+        render3d_batch_done(renderer);
         if (ioctl(s->doorbell, AMITHLON_3D_COMPLETE, &position))
             break;
     }

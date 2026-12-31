@@ -25,5 +25,7 @@ int glstream_execute(struct glstream *gs, const struct r3d_memory *memory, uint1
                      size_t bytes);
 /* Makes "home" current again if a GL context is. */
 void glstream_leave(struct glstream *gs);
+/* Whether one is, instead of "home". */
+int glstream_away(const struct glstream *gs);
 
 #endif

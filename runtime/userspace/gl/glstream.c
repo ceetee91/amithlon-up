@@ -106,6 +106,11 @@ void glstream_leave(struct glstream *gs)
     gs->away = 0;
 }
 
+int glstream_away(const struct glstream *gs)
+{
+    return gs && gs->away;
+}
+
 void glstream_reset(struct glstream *gs)
 {
     if (!gs)
@@ -386,11 +391,16 @@ static int swap_command(struct glstream *gs, const struct r3d_memory *memory, co
                                          GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES};
     uint8_t *rgba, *row;
     unsigned int bpp;
+    uint32_t rows;
     GLint read_framebuffer;
 
     if (!c || !c->framebuffer || !k->width || !k->height)
         return -1;
-    rgba = arena_take(gs, (size_t)k->width * k->height * 4 + (size_t)k->width * 4);
+    bpp = render3d_pack_rgba(k->format, 0, 0, 0);
+    /* in one piece if the rows follow each other without a gap (see
+     * render3d.c, piece_rows) */
+    rows = bpp && (size_t)k->width * bpp == k->bytes_per_row ? k->height : 1;
+    rgba = arena_take(gs, (size_t)k->width * k->height * 4 + (size_t)k->width * 4 * rows);
     if (!rgba)
         return -1;
     row = rgba + (size_t)k->width * k->height * 4;
@@ -405,23 +415,26 @@ static int swap_command(struct glstream *gs, const struct r3d_memory *memory, co
         gl.glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
     gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, c->framebuffer);
     gl.glReadPixels(k->source_x, k->source_y, (GLsizei)k->width, (GLsizei)k->height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    render3d_counts.readbacks++;
+    render3d_counts.readback_bytes += (unsigned long)k->width * k->height * 4;
     gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_framebuffer);
     for (int i = 0; i < 5; ++i)
         if (i < 4 || c->api == R3D_GL_API_COMPAT)
             gl.glPixelStorei(pack_names[i], pack[i]);
-    bpp = render3d_pack_rgba(k->format, 0, 0, 0);
     if (!bpp) {
         render3d_log("GL: no pixel format 0x%x to show the picture in\n", k->format);
         return -1;
     }
-    for (uint32_t y = 0; y < k->height; ++y) {
-        const uint8_t *from = rgba + (size_t)(k->height - 1 - y) * k->width * 4;
-
-        render3d_pack_rgba(k->format, from, row, k->width);
+    for (uint32_t y = 0; y < k->height; y += rows) {
+        for (uint32_t i = 0; i < rows; ++i)
+            render3d_pack_rgba(k->format, rgba + (size_t)(k->height - 1 - y - i) * k->width * 4,
+                               row + (size_t)k->width * bpp * i, k->width);
+        render3d_counts.writes++;
         if (memory->write(memory->self, k->address + (uint32_t)(k->y + (int32_t)y) * k->bytes_per_row +
-                                            (uint32_t)k->x * bpp, row, (size_t)k->width * bpp))
+                                            (uint32_t)k->x * bpp, row, (size_t)k->width * bpp * rows))
             return -1;
     }
+    render3d_counts.frames++;
     return 0;
 }
 
@@ -1418,6 +1431,7 @@ static int call_command(struct glstream *gs, const struct r3d_memory *memory, co
     s.reply = k.reply;
     s.end = body + bytes;
     gs->calls++;
+    render3d_counts.gl_calls++;
     if (k.function < GLF_COUNT) {
         /* each function the first time (images the first 12 times), with its first arguments as
          * words: what programs use */
