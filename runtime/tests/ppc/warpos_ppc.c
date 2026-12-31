@@ -21,7 +21,7 @@ static inline void *lvo(u32 base, int offset)
 enum {
     Run68K = 300, SPrintF = 312, AllocVecPPC = 324, FreeVecPPC = 330, CreateTaskPPC = 336, FindTaskPPC = 348,
     InitSemaphorePPC = 354, ObtainSemaphorePPC = 378, AttemptSemaphorePPC = 384, ReleaseSemaphorePPC = 390,
-    AddTailPPC = 414, RemHeadPPC = 426, AllocSignalPPC = 468, SignalPPC = 486, WaitPPC = 492,
+    AddTailPPC = 414, RemHeadPPC = 426, AllocSignalPPC = 468, SignalPPC = 486, WaitPPC = 492, WaitTime = 552,
     GetInfo = 594, CopyMemPPC = 660, GetSysTimePPC = 684, NewListPPC = 774,
 };
 
@@ -175,6 +175,61 @@ u32 tasks(u32 base, u32 child_code, u32 name)
     if (!CALL1(base, CreateTaskPPC, tags))
         return 0xbad;
     return CALL1(base, WaitPPC, 1u << signal) == 1u << signal ? 1 : 0;
+}
+
+/* A second task waits, with exec's WaitPort through Run68K, at a port that
+ * the 68k program made: the port signals the program's 68k task, and the
+ * second task's 68k calls run elsewhere. Wipeout 2097's sound task does
+ * this with audio.device's replies. */
+struct port_block {
+    u32 parent, mask, base, sysbase, port, got, put;
+};
+
+void port_child(u32 block)
+{
+    volatile struct port_block *b = (volatile struct port_block *)block;
+    struct ppcargs a;
+    volatile u32 *p = (volatile u32 *)&a;
+
+    for (unsigned int i = 0; i < sizeof(a) / 4; ++i)
+        p[i] = 0;
+    a.code = b->sysbase;
+    a.offset = (u32)-384;       /* WaitPort(a0) */
+    a.regs[8] = b->port;
+    a.regs[14] = b->sysbase;
+    CALL1(b->base, Run68K, &a);
+    b->got = a.regs[0];
+    CALL2(b->base, SignalPPC, b->parent, b->mask);
+}
+
+/* Starts port_child, has the 68k put a message to the port a little later
+ * (b->put), and waits up to 5 seconds for the child: what its WaitPort
+ * returned, 0 if it did not return */
+u32 ports(u32 base, u32 child_code, u32 name, u32 block)
+{
+    volatile struct port_block *b = (volatile struct port_block *)block;
+    u32 tags[8];
+    int signal = (int)CALL1(base, AllocSignalPPC, -1);
+
+    if (signal < 0)
+        return 0xdead;
+    b->parent = CALL1(base, FindTaskPPC, 0);
+    b->mask = 1u << signal;
+    b->base = base;
+    b->got = 0;
+    tags[0] = 0x80100000;       /* TASKATTR_CODE */
+    tags[1] = child_code;
+    tags[2] = 0x80100002;       /* TASKATTR_NAME */
+    tags[3] = name;
+    tags[4] = 0x80100006;       /* TASKATTR_R3 */
+    tags[5] = block;
+    tags[6] = 0;
+    if (!CALL1(base, CreateTaskPPC, tags))
+        return 0xbad;
+    call_68k(base, b->put, 0, 0);
+    if (!(CALL2(base, WaitTime, 1u << signal, 5000000) & 1u << signal))
+        return 0;
+    return b->got;
 }
 
 /* A semaphore in "space": init, obtain, attempt (nested), release twice */

@@ -121,6 +121,7 @@ that fails without the fix. What was done is in the register, entry by entry.
 | BUG-A3D-11 mipmap mask | `w3d_host`: mask 1 and a list of one | 2 checks fail | pass |
 | BUG-A3D-5 lost flush | `w3d_host`: A draws, B draws, A is flushed | 1 check fails | pass |
 | BUG-A3D-3, -4 one current GL context for all | `gl_stream`: two contexts in turn, swap and agl call | 2 checks fail with the context ignored | pass |
+| BUG-REG-13 wipEout's menu stays black | `warpos_test`: a second PPC task waits at a port of the 68k program; wipEout starts | FAIL; 4 of 11 starts black (with the renderer's trace on) | PASS; 0 of 12 |
 
 Afterwards, outside Amithlon: `w3d_host` 0 of 106 failed, `gl_stream` 72 of 72, `w3d_compare` 157 cases with 55 known
 differences (one less) and 0 failures, the 252 pictures identical, `ppc_cpu` passes on arm64 and x86-64 with and
@@ -129,8 +130,8 @@ out of the old code; the flush fix then writes pictures the old code lost. `ring
 
 In Amithlon with all fixes: w3d_test 29/29, agl_test 19/19, es_test 24/24, mgl_test 13/13, clut_test 14/14. ReBirth
 and GLSokoban draw byte-identical screenshots to the build before; gears, Cow3D and wipEout 2097 (setup, title, loading,
-race) look the same. wipEout now and then stays black after its title, on the build before the Warp3D fixes too
-(BUG-REG-13).
+race) look the same. wipEout now and then stayed black after its title, on the build before the Warp3D fixes too
+(BUG-REG-13, fixed after them).
 
 The texture images cost more ring space (the texels travel in it) and no round trip, except for images over 128 KiB,
 which the renderer reads as before while the call waits.

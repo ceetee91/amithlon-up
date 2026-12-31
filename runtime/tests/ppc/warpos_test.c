@@ -67,6 +67,18 @@ static ULONG times_1000(ULONG a __asm("d0"), ULONG b __asm("d1"))
     return a * 1000 + b;
 }
 
+/* Run68K's target for the port check: a message to the port, half a
+ * second later */
+static struct MsgPort *late_port;
+static struct Message late_message;
+
+static ULONG put_later(ULONG a __asm("d0"), ULONG b __asm("d1"))
+{
+    Delay(25);
+    PutMsg(late_port, &late_message);
+    return 0;
+}
+
 /* Run68K's target that makes a RunPPC of its own: add(d0, d1) */
 static ULONG nested(ULONG a __asm("d0"), ULONG b __asm("d1"))
 {
@@ -334,6 +346,26 @@ int main(int argc, char **argv)
 
         check(m && ((ULONG)m & 31) == 0, "AllocVec32 is 32-byte aligned");
         FreeVec32(m);
+    }
+
+    {
+        /* a second PPC task waits at a port of this 68k task */
+        static ULONG block[7];
+
+        late_port = CreateMsgPort();
+        block[3] = (ULONG)SysBase;
+        block[4] = (ULONG)late_port;
+        block[6] = (ULONG)put_later;
+        args_for(&a, PPC_ports);
+        a.PP_Regs[0] = (ULONG)PowerPCBase;
+        a.PP_Regs[1] = code(PPC_port_child);
+        a.PP_Regs[8] = (ULONG)"warpos_test port child";
+        a.PP_Regs[9] = (ULONG)block;
+        status = late_port ? RunPPC(&a) : -1;
+        check(status == 0 && a.PP_Regs[0] == (ULONG)&late_message,
+              "WaitPort from a second PPC task at a port of the 68k program");
+        if (status == 0 && a.PP_Regs[0] != (ULONG)&late_message)
+            printf("warpos_test:      it returned 0x%08x\n", a.PP_Regs[0]);
     }
 
     /* the speed: a loop of 3 instructions a round, near enough */
