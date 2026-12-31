@@ -16,12 +16,12 @@ marked **FIXED** with what was done.
 | ID | What | Confidence | Severity |
 |---|---|---|---|
 | BUG-R3D-1 | **FIXED.** ES vertex/index buffers with several layouts or index offsets were byte-swapped twice: garbage geometry. Each value is now swapped once (`es_swap_all`), and the same layout at another offset in step is one way of reading, not a new one. `tests/gl_stream`: positions then colours in one buffer, two index ranges (3 checks failed before, 68 of 68 now) | run | was high |
-| BUG-A3D-1, BUG-R3D-6 | `W3D_UpdateTexSubImage` reads the image after the call returned; the autodoc allows reuse at once: wrong or torn textures | read | high |
-| BUG-A3D-2 | `W3D_UpdateTexImage` and first images are also read late; freeing does not wait | read | medium-high |
-| BUG-A3D-11, BUG-R3D-7 | The `W3D_ATO_MIPMAP` mask is ignored: partial mipmap lists land in wrong levels or sample black | read | medium |
-| BUG-A3D-3 | The current GL context is global and agl calls carry none: two GL programs mix | read | medium-high with two programs |
-| BUG-A3D-4 | The swap has no context id: another program's picture may be shown | probable | medium |
-| BUG-A3D-5 | A flush is lost when another Warp3D context drew since | read | medium |
+| BUG-A3D-1, BUG-R3D-6 | **FIXED.** `W3D_UpdateTexSubImage` read the image after the call returned. The texels now go into the ring with the command (`r3d_texture.inline_data`); what does not fit a command is read by the renderer and waited for. `tests/w3d_host`: two parts through one buffer | run | was high |
+| BUG-A3D-2 | **FIXED** with the same change: a whole image is copied at the drawing that first uses it (as before, so that programs may fill it after `W3D_AllocTexObj`), `W3D_UpdateTexImage` takes effect at the next drawing as the autodoc says, and nothing in the ring points at the program's memory once a call has returned, so freeing needs no wait. Found on the way and fixed: a part update before the first drawing made the whole first image come from the part's buffer; `W3D_UpdateTexSubImage` without an image now takes the rectangle from the texture's own image, as the original does (one known difference less in `w3d_compare`) | run | was medium-high |
+| BUG-A3D-11, BUG-R3D-7 | **FIXED.** The `W3D_ATO_MIPMAP` mask is honoured: the list has the levels the mask does not name, the rest are made from the first image, and the program's levels go on top again after the first image is sent anew (which also covers BUG-R3D-8 for whole images). `tests/w3d_host`: mask 1 with one image in the list | run | was medium |
+| BUG-A3D-3 | **FIXED** for agl: the current context is each task's own (a table in `agl_library.c`), and every agl call carries its task's context to the native side, which makes it current if another is. MiniGL and ogles calls already named their context. `tests/gl_stream`: two contexts in turn | run (outside Amithlon) | was medium-high with two programs |
+| BUG-A3D-4 | **FIXED.** The swaps (and the finish) name their context: `gln_control`'s third argument. `tests/gl_stream`: a swap after another context was made current | run (outside Amithlon) | was medium |
+| BUG-A3D-5 | **FIXED.** A context's flush is sent when it has drawn since its last one, whichever context the last command was for. `tests/w3d_host`: A draws, B draws, A is flushed | run | was medium |
 | BUG-JIT-1, BUG-XC-8 | **FIXED.** A native call or `sc` whose handler faulted was skipped under the JIT; the interpreter retried it. `ppc_run` now puts pc back at the call in both (`in_call`, `call_pc` in `struct ppc_cpu`). `jit_test`: handlers that fault (4 differences before, 0 now) | run | was medium |
 
 ## PPC: crossing and daemon
@@ -129,3 +129,5 @@ None was fixed. Details are in [RESULTS.md](RESULTS.md) where named.
 | BUG-REG-11 | `readme_ppc.md` lists warpos_test as 20/20; it prints 19 checks and the PASS line | read | docs |
 | BUG-REG-12 | With blocks kept over a flush, a thread that keeps loading changed code can touch the whole 16 MiB code buffer before it starts over; with BUG-JIT-2 more is then leaked per ended task | read | low |
 | BUG-R3D-3 (update) | Now seen running: Mesa reports `GL_INVALID_ENUM in glGetIntegerv(pname=GL_PACK_SWAP_BYTES)` in the ES swap | run | medium |
+| BUG-REG-13 | wipEout 2097 (WarpOS): after the title it sometimes stays black instead of showing the loading screen, with about 10 draws a second going on. Before and after the Warp3D fixes alike (1 of 5 starts each); the test's key presses may play a part. Also seen on the old build: stuck at the copyright screen with no 3D drawing (2 of 4) | run | medium, open |
+| BUG-REG-14 | A part update (`W3D_UpdateTexSubImage`) before a texture's first drawing made the whole first image come from the part's buffer. **FIXED** with BUG-A3D-2 | run | was medium |

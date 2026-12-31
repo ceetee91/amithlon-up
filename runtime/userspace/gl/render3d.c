@@ -1110,7 +1110,9 @@ static void texels(uint32_t format, const uint8_t *from, const uint8_t *palette,
     }
 }
 
-static int texture_image(struct render3d *r, const struct r3d_memory *memory, const struct r3d_texture *t)
+/* body: what follows the structure in its command, for inline_data */
+static int texture_image(struct render3d *r, const struct r3d_memory *memory, const struct r3d_texture *t,
+                         const uint8_t *body, size_t body_bytes)
 {
     struct texture *texture = texture_find(r, t->id);
     uint32_t x = t->x, y = t->y, width = t->part_width ? t->part_width : t->width,
@@ -1125,7 +1127,15 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
         return -1;
     bytes = texel_bytes[t->format];
     row = t->bytes_per_row ? t->bytes_per_row : t->width * bytes;
-    if (t->format == W3D_CHUNKY && (!t->palette || memory->read(memory->self, t->palette, palette, 1024)))
+    if (t->inline_data) {
+        size_t before = t->format == W3D_CHUNKY ? 1024 : 0;
+
+        if (body_bytes < before + (size_t)width * height * bytes)
+            return -1;
+        if (before)
+            memcpy(palette, body, 1024);
+        body += before;
+    } else if (t->format == W3D_CHUNKY && (!t->palette || memory->read(memory->self, t->palette, palette, 1024)))
         return -1;
     if (!texture) {
         if (t->level)
@@ -1146,6 +1156,8 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
     if (!t->level && (texture->width != t->width || texture->height != t->height || !t->part_width)) {
         if (texture->width != t->width || texture->height != t->height) {
             /* a texture of a new size: all of it */
+            if (t->inline_data && (width != t->width || height != t->height))
+                return -1;
             x = y = 0;
             width = t->width;
             height = t->height;
@@ -1163,6 +1175,10 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
         return -1;
     source = pixels + (size_t)width * height * 4;
     for (uint32_t i = 0; i < height; ++i) {
+        if (t->inline_data) {
+            texels(t->format, body + (size_t)i * width * bytes, palette, pixels + (size_t)i * width * 4, width);
+            continue;
+        }
         if (i % rows == 0) {
             render3d_counts.reads++;
             if (memory->read(memory->self, t->address + (y + i) * row + x * bytes, source,
@@ -1773,7 +1789,8 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
         }
         case R3D_TEXTURE:
             NEEDS(r3d_texture);
-            if (texture_image(r, memory, BODY(r3d_texture)))
+            if (texture_image(r, memory, BODY(r3d_texture), (const uint8_t *)(BODY(r3d_texture) + 1),
+                              header->bytes - sizeof(*header) - sizeof(struct r3d_texture)))
                 render3d_log("3D: texture %u: image not taken\n", BODY(r3d_texture)->id);
             break;
         case R3D_TEXTURE_PARAMS:

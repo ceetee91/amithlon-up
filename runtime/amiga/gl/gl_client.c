@@ -1677,15 +1677,10 @@ static uint32_t es_private(uint32_t number, uint32_t args)
     return 0;
 }
 
-/* The context of an ogles2/ogles3 call (its first longword is the number
- * gln_control gave it), made current if another one is; 0 if there is none */
-int es_context(uint32_t context)
+/* The context with this number, made current if another one is; 0 if there
+ * is none */
+static int use_context(uint32_t id)
 {
-    uint32_t id;
-
-    if (!context)
-        return 0;
-    id = gl_be32(context);
     if (id < 1 || id > CONTEXTS || !contexts[id].used)
         return 0;
     if (id != current_id) {
@@ -1702,6 +1697,13 @@ int es_context(uint32_t context)
     return 1;
 }
 
+/* The context of an ogles2/ogles3 call (its first longword is the number
+ * gln_control gave it) */
+int es_context(uint32_t context)
+{
+    return context ? use_context(gl_be32(context)) : 0;
+}
+
 /* gln_control's operations; args: the address of longwords (big-endian) */
 #define GLN_NEW 1       /* api, R3D_GL_* flags, share -> id, 0 if none is left */
 #define GLN_FREE 2      /* id */
@@ -1716,8 +1718,14 @@ static uint32_t arg(uint32_t args, unsigned int i)
     return gl_be32(args + 4 * i);
 }
 
-ELFFUN uint32_t gln_control(uint32_t op, uint32_t args)
+/* id: for the swaps and the finish, the context they are for, made current
+ * first (0: the current one). There is one current context for all programs,
+ * and a library that has made its own current may have been put aside by
+ * another program's before its swap comes. */
+ELFFUN uint32_t gln_control(uint32_t op, uint32_t args, uint32_t id)
 {
+    if (id && (op == GLN_SWAP || op == GLN_SWAP_PENS || op == GLN_FINISH) && !use_context(id))
+        return 0;
     switch (op) {
     case GLN_NEW: {
         struct r3d_gl_context k = {0};
@@ -1868,7 +1876,12 @@ ELFFUN uint32_t gln_es(uint32_t number, uint32_t args)
 }
 
 /* agl.library's GL entries: (number of the entry, address of the frame) */
-ELFFUN uint32_t gln_agl(uint32_t number, uint32_t frame)
+/* id: the context that the calling task made current with
+ * AmigaMesaMakeCurrent (0: it has none); agl calls name no context, and two
+ * programs' calls used to go to whichever context was made current last. */
+ELFFUN uint32_t gln_agl(uint32_t number, uint32_t frame, uint32_t id)
 {
+    if (id && !use_context(id))
+        return 0;
     return agl_dispatch(number, frame);
 }

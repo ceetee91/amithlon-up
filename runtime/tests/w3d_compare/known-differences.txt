@@ -89,11 +89,8 @@ GetState of one on and one off: 2
 # To do: the logic operations; only W3D_LO_COPY is drawn.
 SetLogicOp 0..17: -20 -20 -20 -20 0 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20 -20
 
-# To do: W3D_UpdateTexSubImage without an image takes the rectangle from the
-# texture's own; a mipmap level for a texture without mipmaps is
-# W3D_NOMIPMAPS.
+# To do: a mipmap level for a texture without mipmaps is W3D_NOMIPMAPS.
 UpdateTexImage level 1 without mipmaps: 0
-UpdateTexSubImage without an image: -2
 
 # To do: fewer than three vertices are no error.
 DrawTriFan of 0 vertices: -2, nothing drawn

@@ -101,6 +101,18 @@ __asm__(
     "\tfmove.d\t%fp0,-(%sp)\n"
     "\tmove.l\t%sp,%d1\n"
     "\tand.l\t#0xffff,%d0\n"
+    /* d2: the calling task's context (agl_owner: the entry of the task that
+     * called last; another task's is looked up) */
+    "\tmove.l\t_agl_owner,%a0\n"
+    "\tmove.l\t_SysBase,%a1\n"
+    "\tmove.l\t276(%a1),%a1\n"            /* ThisTask */
+    "\tcmp.l\t(%a0),%a1\n"
+    "\tbeq.s\t1f\n"
+    "\tmovem.l\t%d0-%d1,-(%sp)\n"
+    "\tjsr\t_agl_lookup\n"
+    "\tmove.l\t%d0,%a0\n"
+    "\tmovem.l\t(%sp)+,%d0-%d1\n"
+    "1:\tmove.l\t4(%a0),%d2\n"
     "\tmove.l\t_agl_native,%a0\n"
     "\tjsr\t(%a0)\n"
     "\tlea\t48(%sp),%sp\n"
@@ -193,7 +205,83 @@ struct amigamesa_context {
 #define FLAG_FORBID3DHW 0x04
 #define FLAG_FULLSCREEN 0x08
 
-static struct amigamesa_context *current;
+/* The current context is each task's own, as in StormMESA: AmigaMesaMakeCurrent
+ * sets it for the task that calls it, and the GL entries, which name no
+ * context, are for it. (It was one for all: a second agl program's calls went
+ * into the first one's context, or the other way round.) */
+#define AGL_TASKS 16
+struct agl_task {
+    struct Task *task;
+    ULONG id;                       /* the context's number on the PC, for the stubs */
+    struct amigamesa_context *context;
+};
+static struct agl_task agl_tasks[AGL_TASKS + 1];    /* the last one: no task, no context */
+struct agl_task *agl_owner = &agl_tasks[AGL_TASKS];
+
+static struct agl_task *my_entry(void)
+{
+    struct Task *me = FindTask(0);
+
+    for (int i = 0; i < AGL_TASKS; ++i)
+        if (agl_tasks[i].task == me)
+            return &agl_tasks[i];
+    return 0;
+}
+
+/* for the stubs: the calling task's entry, which also becomes agl_owner */
+struct agl_task *agl_lookup(void)
+{
+    struct agl_task *e = my_entry();
+
+    if (!e)
+        return &agl_tasks[AGL_TASKS];
+    agl_owner = e;
+    return e;
+}
+
+static struct amigamesa_context *current_of_me(void)
+{
+    struct agl_task *e = my_entry();
+
+    return e ? e->context : 0;
+}
+
+static void set_current(struct amigamesa_context *c)
+{
+    struct agl_task *e;
+
+    Forbid();
+    e = my_entry();
+    if (!e && c)
+        for (int i = 0; i < AGL_TASKS && !e; ++i)
+            if (!agl_tasks[i].task)
+                e = &agl_tasks[i];
+    if (e) {
+        if (c) {
+            e->context = c;
+            e->id = c->s.id;
+            e->task = FindTask(0);
+        } else {
+            if (agl_owner == e)
+                agl_owner = &agl_tasks[AGL_TASKS];
+            e->task = 0, e->id = 0, e->context = 0;
+        }
+    }
+    Permit();
+}
+
+/* a context that goes away is nobody's current one */
+static void forget_context(struct amigamesa_context *c)
+{
+    Forbid();
+    for (int i = 0; i < AGL_TASKS; ++i)
+        if (agl_tasks[i].context == c) {
+            if (agl_owner == &agl_tasks[i])
+                agl_owner = &agl_tasks[AGL_TASKS];
+            agl_tasks[i].task = 0, agl_tasks[i].id = 0, agl_tasks[i].context = 0;
+        }
+    Permit();
+}
 
 #include "gl_surface.c"
 
@@ -236,12 +324,12 @@ static void AmigaMesaDestroyContext(struct amigamesa_context *c R(a0))
 
     if (!c)
         return;
-    if (current == c) {
+    if (current_of_me() == c) {
         ULONG none[3] = {0, 0, 0};
 
         control(GLN_CURRENT, none);
-        current = 0;
     }
+    forget_context(c);
     if (c->s.id) {
         args[0] = c->s.id;
         control(GLN_FREE, args);
@@ -342,7 +430,7 @@ fail:
 static void AmigaMesaMakeCurrent(struct amigamesa_context *c R(a0), struct amigamesa_buffer *b R(a1))
 {
     (void)b;
-    current = c;
+    set_current(c);
     if (c) {
         make_current_size(&c->s);
     } else {
@@ -356,7 +444,7 @@ static void AmigaMesaSwapBuffers(struct amigamesa_context *c R(a0))
 {
     if (!c)
         return;
-    if (c != current)
+    if (c != current_of_me())
         AmigaMesaMakeCurrent(c, c->buffer);
     present(&c->s);
 }
@@ -378,7 +466,7 @@ static void AmigaMesaSetRast(struct amigamesa_context *c R(a0), struct TagItem *
         return;
     if (c->window)
         window_area(&c->s);
-    if (make_bitmap(&c->s) && current == c)
+    if (make_bitmap(&c->s) && current_of_me() == c)
         make_current_size(&c->s);
 }
 
@@ -428,9 +516,11 @@ static ULONG empty_frame[(48 + 60) / 4];
 
 static void agl_glFinish(void)
 {
-    agl_native(AGL_NUMBER_glFinish, (ULONG)empty_frame, 0);
-    if (current && !current->visual->db_flag)
-        present(&current->s);
+    struct amigamesa_context *c = current_of_me();
+
+    agl_native(AGL_NUMBER_glFinish, (ULONG)empty_frame, c ? c->s.id : 0);
+    if (c && !c->visual->db_flag)
+        present(&c->s);
     else {
         ULONG none[1] = {0};
 
@@ -440,9 +530,11 @@ static void agl_glFinish(void)
 
 static void agl_glFlush(void)
 {
-    agl_native(AGL_NUMBER_glFlush, (ULONG)empty_frame, 0);
-    if (current && !current->visual->db_flag)
-        present(&current->s);
+    struct amigamesa_context *c = current_of_me();
+
+    agl_native(AGL_NUMBER_glFlush, (ULONG)empty_frame, c ? c->s.id : 0);
+    if (c && !c->visual->db_flag)
+        present(&c->s);
 }
 
 /* ---- the library ---- */

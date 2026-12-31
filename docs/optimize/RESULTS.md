@@ -106,3 +106,31 @@ Scripts are in `/Volumes/Data/amithlon/build/optimize-scratch/reg/` (copies of w
 `reg.sh SET old|new` (sets wos, bench, bench1, pup, pupb, pup2, w3d), `ab_opt.sh JOBS` (demo pictures, old above
 new, into `build/ab-opt`), `stall.sh A B ROUNDS` (short wipEout starts). They expect the old build in
 `runtime/build/old` (initramfs, `ppc`, `warp3d`).
+
+## Bugs fixed afterwards
+
+At the user's word: BUG-REG-1 and the register's first section, "wrong results in correct programs". Each has a test
+that fails without the fix. What was done is in the register, entry by entry.
+
+| Bug | Test added | Before | After |
+|---|---|---|---|
+| BUG-REG-1 second open of `powerpc.library` during the first | `tests/ppc/open2.c` (in Amithlon); wipEout starts | FAIL; 13 of 35 starts failed | PASS; 12 of 12 |
+| BUG-R3D-1 ES buffers swapped twice | `gl_stream`: a planar buffer, two index ranges | 2 checks fail | pass |
+| BUG-JIT-1 faulting native call skipped under the JIT | `jit_test`: handlers that touch a hole | 4 differences | 0 |
+| BUG-A3D-1, -2 texture images read late | `w3d_host`: image changed after the drawing; parts through one buffer; update before the drawing | 6 checks fail | pass |
+| BUG-A3D-11 mipmap mask | `w3d_host`: mask 1 and a list of one | 2 checks fail | pass |
+| BUG-A3D-5 lost flush | `w3d_host`: A draws, B draws, A is flushed | 1 check fails | pass |
+| BUG-A3D-3, -4 one current GL context for all | `gl_stream`: two contexts in turn, swap and agl call | 2 checks fail with the context ignored | pass |
+
+Afterwards, outside Amithlon: `w3d_host` 0 of 106 failed, `gl_stream` 72 of 72, `w3d_compare` 157 cases with 55 known
+differences (one less) and 0 failures, the 252 pictures identical, `ppc_cpu` passes on arm64 and x86-64 with and
+without the JIT. The scripted Warp3D run (`ring_run.sh`) draws the same pictures as before once BUG-REG-14 is taken
+out of the old code; the flush fix then writes pictures the old code lost. `ring-expected.txt` was recorded again.
+
+In Amithlon with all fixes: w3d_test 29/29, agl_test 19/19, es_test 24/24, mgl_test 13/13, clut_test 14/14. ReBirth
+and GLSokoban draw byte-identical screenshots to the build before; gears, Cow3D and wipEout 2097 (setup, title, loading,
+race) look the same. wipEout now and then stays black after its title, on the build before the Warp3D fixes too
+(BUG-REG-13).
+
+The texture images cost more ring space (the texels travel in it) and no round trip, except for images over 128 KiB,
+which the renderer reads as before while the call waits.

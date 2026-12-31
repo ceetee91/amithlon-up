@@ -236,7 +236,7 @@ static void present(struct gl_surface *c)
         args[3] = (ULONG)c->pens;
         args[4] = (ULONG)c->width;
         args[5] = (ULONG)c->height;
-        if (control(GLN_SWAP_PENS, args))
+        if (native_control(GLN_SWAP_PENS, (ULONG)args, c->id))
             WriteChunkyPixels(c->rp, (ULONG)c->left, (ULONG)top, (ULONG)(c->left + c->width - 1),
                               (ULONG)(top + c->height - 1), c->chunky, (LONG)c->chunky_row);
         return;
@@ -253,7 +253,7 @@ static void present(struct gl_surface *c)
     args[6] = (ULONG)c->height;
     args[7] = 0;
     args[8] = 0;
-    control(GLN_SWAP, args);
+    native_control(GLN_SWAP, (ULONG)args, c->id);
     p96UnlockBitMap(c->bitmap, lock);
     BltBitMapRastPort(c->bitmap, 0, 0, c->rp, c->left, top, c->width, c->height, 0xc0);
 }

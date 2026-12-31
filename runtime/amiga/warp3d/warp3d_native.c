@@ -367,6 +367,7 @@ struct native_context {
     struct r3d_state sent;      /* the last R3D_STATE, good while client.stated is this context */
     struct r3d_target target;
     int state_dirty, target_dirty, buffers_dirty;
+    int unflushed;              /* commands since its last R3D_FLUSH */
     int depth, stencil;
     uint32_t env;               /* the global texture environment */
     float env_color[4];
@@ -379,6 +380,8 @@ struct native_context {
 };
 _Static_assert(sizeof(struct native_context) <= W3DN_CONTEXT_BYTES, "W3DN_CONTEXT_BYTES is too small");
 
+#define TEXTURE_LEVELS 12   /* 2048 texels down to 1 */
+
 struct native_texture {
     uint32_t magic;
     uint32_t id;
@@ -388,10 +391,13 @@ struct native_texture {
     uint32_t chroma_mode, chroma_low, chroma_high;
     struct r3d_texture_params params;
     int params_dirty, mipmaps;
-    /* W3D_AllocTexObj's image (and the program's mipmap list) not sent
-     * yet: it goes with the first drawing that uses the texture */
-    int image_pending;
-    uint32_t mipmap_list;
+    /* The program's images, level 0 first, and the levels not sent since
+     * they were given (a bit each): as Warp3D's drivers do, an image goes to
+     * the renderer when a drawing next uses the texture, and until then the
+     * program may still fill it. The list of W3D_AllocTexObj is read then too. */
+    uint32_t images[TEXTURE_LEVELS];
+    uint32_t pending;
+    uint32_t mipmap_list, mipmap_mask;
 };
 _Static_assert(sizeof(struct native_texture) <= W3DN_TEXTURE_BYTES, "W3DN_TEXTURE_BYTES is too small");
 
@@ -455,7 +461,7 @@ ELFFUN uint32_t w3dn_context_new(uint32_t native, uint32_t flags)
 }
 
 /* The ring's commands from here on are for this context. */
-static int select_context(struct native_context *c)
+static int make_current(struct native_context *c)
 {
     if (client.current != c->id) {
         struct r3d_context k = {c->id, 0};
@@ -466,6 +472,15 @@ static int select_context(struct native_context *c)
         client.stated = 0;
         c->state_dirty = c->target_dirty = c->buffers_dirty = 1;
     }
+    return 0;
+}
+
+/* And they draw into, or read, its target and buffers. */
+static int select_context(struct native_context *c)
+{
+    if (make_current(c))
+        return -1;
+    c->unflushed = 1;
     if (c->target_dirty) {
         if (!c->target.address || send(R3D_TARGET, &c->target, sizeof(c->target)))
             return -1;
@@ -743,23 +758,58 @@ ELFFUN uint32_t w3dn_tex_env(uint32_t native, uint32_t texture_native, uint32_t 
 
 static const unsigned int texel_bytes[W3D_TEXFORMATS] = {0, 1, 2, 2, 3, 2, 4, 1, 1, 2, 1, 4};
 
-static int send_image(struct native_texture *t, uint32_t image, uint32_t level, uint32_t x, uint32_t y,
-                      uint32_t width, uint32_t height, uint32_t bytes_per_row)
+/* An image, or the part of "width" by "height" texels at (x, y) of one (width
+ * 0: all of it), from "data" in rows of "row" bytes. The texels go into the
+ * ring with the command, so the program's memory is read here and now: its
+ * pointer to a part "is only temporary, it may be reused immediatly"
+ * (W3D_UpdateTexSubImage), and a whole image may be changed or freed after
+ * the drawing that used it. The renderer used to read the address when it
+ * came to the command, some time after the call had returned. What does not
+ * fit a command is left to the renderer to read, and waited for. */
+static int send_image(struct native_texture *t, uint32_t data, uint32_t level, uint32_t x, uint32_t y,
+                      uint32_t width, uint32_t height, uint32_t row)
 {
     struct r3d_texture k = {0};
-    uint32_t w = t->width >> level, h = t->height >> level;
+    uint32_t w = t->width >> level, h = t->height >> level, bytes = texel_bytes[t->format];
+    uint32_t part_width, part_height, palette = t->format == W3D_CHUNKY ? 1024 : 0;
+    struct r3d_header *header;
 
     k.id = t->id;
     k.format = t->format;
     k.width = w ? w : 1;
     k.height = h ? h : 1;
     k.level = level;
-    k.address = image;
-    k.bytes_per_row = bytes_per_row;
-    k.palette = t->palette;
     k.x = x, k.y = y, k.part_width = width, k.part_height = height;
     k.mipmaps = !level && t->mipmaps;
-    return send(R3D_TEXTURE, &k, sizeof(k));
+    part_width = width ? width : k.width;
+    part_height = width ? height : k.height;
+    if (!row)
+        row = part_width * bytes;
+    header = reserve(R3D_TEXTURE, (uint32_t)(sizeof(*header) + sizeof(k)) + palette + part_width * part_height * bytes);
+    if (header) {
+        uint8_t *to = (uint8_t *)(header + 1) + sizeof(k);
+
+        k.inline_data = 1;
+        memcpy(header + 1, &k, sizeof(k));
+        if (palette) {
+            memcpy(to, AMIGA(t->palette), 1024);
+            to += 1024;
+        }
+        for (uint32_t i = 0; i < part_height; ++i)
+            memcpy(to + i * part_width * bytes, AMIGA(data + i * row), part_width * bytes);
+        commit(header);
+        return 0;
+    }
+    if (!client.ok)
+        return -1;
+    /* the renderer reads the part at (x, y) of an image: its start is put
+     * back by (x, y) so that the rectangle lands on the data */
+    k.address = data - y * row - x * bytes;
+    k.bytes_per_row = row;
+    k.palette = t->palette;
+    if (send(R3D_TEXTURE, &k, sizeof(k)))
+        return -1;
+    return wait_for(client.position);
 }
 
 ELFFUN uint32_t w3dn_texture_new(uint32_t texture_native, uint32_t args)
@@ -790,36 +840,78 @@ ELFFUN uint32_t w3dn_texture_new(uint32_t texture_native, uint32_t args)
     t->params.min_filter = t->params.mag_filter = W3D_NEAREST;
     t->params.wrap_s = t->params.wrap_t = W3D_REPEAT;
     t->params_dirty = 1;
-    /* user mipmaps, or levels made from the first (mask bits: levels the
-     * program does not give) */
-    t->mipmaps = !mipmaps;
-    (void)mipmap_mask;
     /* Warp3D's drivers take the image into video memory when a drawing
      * first needs the texture, and the image must stay valid until then:
      * programs may fill it after W3D_AllocTexObj. ReBirth makes its
      * textures that way; taken at once they were single colours. */
+    t->images[0] = image;
+    t->pending = 1;
     t->mipmap_list = mipmaps;
-    t->image_pending = 1;
+    t->mipmap_mask = mipmap_mask;
+    t->mipmaps = 1;
     return W3D_SUCCESS;
 }
 
-/* The image of W3D_AllocTexObj, if not sent yet. */
+static uint32_t texture_levels(const struct native_texture *t)
+{
+    uint32_t n = 1;
+
+    while (n < TEXTURE_LEVELS && ((t->width >> n) || (t->height >> n)))
+        ++n;
+    return n;
+}
+
+/* The list of W3D_ATO_MIPMAPPTRS: it has the levels that W3D_ATO_MIPMAP's
+ * mask does not name (bit 0: level 1), in their order, and ends with 0; the
+ * levels the mask names, and any the list does not reach, are made from the
+ * first image. (Entry n used to be taken for level n + 1 whatever the mask
+ * said, and with a list no level was made.) */
+static void take_mipmap_list(struct native_texture *t)
+{
+    uint32_t levels = texture_levels(t), list = t->mipmap_list, made = 0;
+
+    t->mipmap_list = 0;
+    for (uint32_t level = 1; level < levels; ++level) {
+        uint32_t image = 0;
+
+        if (list && !(t->mipmap_mask >> (level - 1) & 1)) {
+            image = be32(list);
+            if (image)
+                list += 4;
+            else
+                list = 0;
+        }
+        if (image)
+            t->images[level] = image, t->pending |= 1u << level;
+        else
+            made = 1;
+    }
+    t->mipmaps = made;
+}
+
+/* The images not sent yet, for a drawing with the texture. After the first
+ * image the renderer makes the smaller levels again, if any are made or a
+ * filter needs them: the program's own levels then go on top once more. */
 static int send_pending_image(struct native_texture *t)
 {
-    if (!t || !t->image_pending)
-        return 0;
-    t->image_pending = 0;
-    if (send_image(t, t->image, 0, 0, 0, 0, 0, 0))
-        return -1;
-    if (t->mipmap_list) {
-        for (uint32_t level = 1; level < 16 && ((t->width >> level) || (t->height >> level)); ++level) {
-            uint32_t m = be32(t->mipmap_list + 4 * (level - 1));
+    uint32_t levels;
 
-            if (!m)
-                break;
-            send_image(t, m, level, 0, 0, 0, 0, 0);
+    if (!t || !t->pending)
+        return 0;
+    if (t->mipmap_list)
+        take_mipmap_list(t);
+    levels = texture_levels(t);
+    if (t->pending & 1)
+        for (uint32_t level = 1; level < levels; ++level)
+            if (t->images[level])
+                t->pending |= 1u << level;
+    for (uint32_t level = 0; level < levels; ++level)
+        if (t->pending >> level & 1) {
+            t->pending &= ~(1u << level);
+            if (send_image(t, t->images[level], level, 0, 0, 0, 0, 0))
+                return -1;
         }
-    }
+    t->pending = 0;
     return 0;
 }
 
@@ -842,37 +934,42 @@ ELFFUN uint32_t w3dn_texture_image(uint32_t texture_native, uint32_t args)
     struct native_texture *t = texture_of(texture_native);
     uint32_t image = be32(args), level = be32(args + 4), palette = be32(args + 8), scissor = be32(args + 12),
              source_bpr = be32(args + 16);
+    uint32_t x, y, w, h, level_width, level_height;
 
-    if (!t || !image || level > 15)
+    if (!t || level >= TEXTURE_LEVELS || (!image && !scissor))
         return (uint32_t)W3D_ILLEGALINPUT;
     if (palette)
         t->palette = palette;
     if (t->format == W3D_CHUNKY && !t->palette)
         return (uint32_t)W3D_NOPALETTE;
-    if (!level)
-        t->image = image;
-    if (scissor || level) {
-        /* a part or another level: on top of the whole first image */
-        if (send_pending_image(t))
-            return (uint32_t)W3D_QUEUEFAILED;
-    } else {
-        t->image_pending = 0;   /* the new image replaces it */
+    if (!scissor) {
+        /* W3D_UpdateTexImage: "the copy there will be replaced by the new
+         * image as soon as the texture is used again for rendering" */
+        if (t->mipmap_list)
+            take_mipmap_list(t);
+        t->images[level] = image;
+        t->pending |= 1u << level;
+        return W3D_SUCCESS;
     }
-    if (scissor) {
-        /* W3D_UpdateTexSubImage: the image holds the rectangle only, rows
-         * of source_bpr bytes (0: the rectangle's width) */
-        uint32_t x = be32(scissor), y = be32(scissor + 4), w = be32(scissor + 8), h = be32(scissor + 12);
-        uint32_t bpr = source_bpr ? source_bpr : w * texel_bytes[t->format];
-
-        if (!w || !h || x + w > (t->width >> level ? t->width >> level : 1) ||
-            y + h > (t->height >> level ? t->height >> level : 1))
+    /* W3D_UpdateTexSubImage: a part, on top of the images given so far. The
+     * image holds the rectangle only, rows of source_bpr bytes (0: the
+     * rectangle's width), and is the program's again when this returns.
+     * Without an image the rectangle is what the program changed in the
+     * level's own image. */
+    if (send_pending_image(t))
+        return (uint32_t)W3D_QUEUEFAILED;
+    x = be32(scissor), y = be32(scissor + 4), w = be32(scissor + 8), h = be32(scissor + 12);
+    level_width = t->width >> level ? t->width >> level : 1;
+    level_height = t->height >> level ? t->height >> level : 1;
+    if (!w || !h || x + w > level_width || y + h > level_height)
+        return (uint32_t)W3D_ILLEGALINPUT;
+    if (!image) {
+        if (!t->images[level])
             return (uint32_t)W3D_ILLEGALINPUT;
-        /* the renderer reads the part at (x, y) of an image: point its
-         * start back by (x, y) so that the rectangle lands on the data */
-        return send_image(t, image - y * bpr - x * texel_bytes[t->format], level, x, y, w, h, bpr)
-                   ? (uint32_t)W3D_QUEUEFAILED : W3D_SUCCESS;
+        source_bpr = level_width * texel_bytes[t->format];
+        image = t->images[level] + y * source_bpr + x * texel_bytes[t->format];
     }
-    return send_image(t, image, level, 0, 0, 0, 0, 0) ? (uint32_t)W3D_QUEUEFAILED : W3D_SUCCESS;
+    return send_image(t, image, level, x, y, w, h, source_bpr) ? (uint32_t)W3D_QUEUEFAILED : W3D_SUCCESS;
 }
 
 ELFFUN uint32_t w3dn_texture_filter(uint32_t texture_native, uint32_t min, uint32_t mag)
@@ -1495,12 +1592,17 @@ ELFFUN uint32_t w3dn_flush(uint32_t native, uint32_t wait)
      * the bitmap will be loaded again anyway. W3D_UnLockHardware followed by
      * W3D_WaitIdle is that. It is not sent, and with it goes the wait, if the
      * first one was waited for. */
-    if (c && client.current == c->id && client.ok && client.flushed != c->id) {
+    /* Another context may have drawn since this one did: its flush is for
+     * its own drawing all the same, which the renderer keeps for each context.
+     * (It used to be sent only if the last command was this context's: A
+     * draws, B draws, A unlocks, and A's picture was not written.) */
+    if (c && client.ok && (client.current == c->id ? client.flushed != c->id : c->unflushed) && !make_current(c)) {
         struct r3d_header *h = reserve(R3D_FLUSH, sizeof(*h));
 
         if (h) {
             commit(h);
             client.flushed = c->id;
+            c->unflushed = 0;
         }
         client.stated = 0;
     }
