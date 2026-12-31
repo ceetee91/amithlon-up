@@ -508,6 +508,88 @@ int main(void)
         w3dn_texture_free(tnative);
     }
 
+    /* When a texture's image is read. A whole image: at the drawing that
+     * uses it, so the program may change it (or free it) straight after.
+     * W3D_UpdateTexSubImage: before it returns, its pointer "is only
+     * temporary". W3D_UpdateTexImage: at the next drawing. */
+    {
+        uint32_t image = amiga_alloc(16), scratch = amiga_alloc(4), image2 = amiga_alloc(16), texture, tnative;
+        struct v a = {0, 0, 0.5, 1, 0, 0, 1, 1, 1, 1}, b = {64, 0, 0.5, 1, 2, 0, 1, 1, 1, 1};
+        struct v c = {0, 64, 0.5, 1, 0, 2, 1, 1, 1, 1}, d = {64, 64, 0.5, 1, 2, 2, 1, 1, 1, 1};
+
+        for (int i = 0; i < 4; ++i)
+            put32(image + 4 * (uint32_t)i, 0xffff0000u);            /* red */
+        texture = texture_new(W3D_A8R8G8B8, 2, 2, image, 0);
+        tnative = (texture + W3D_TEXTURE_SIZE + 7) & ~7u;
+        w3dn_texture_filter(tnative, W3D_NEAREST, W3D_NEAREST);
+        w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_REPLACE, 0u));
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_ENABLE);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&b, &d, &c, texture));
+        for (int i = 0; i < 4; ++i)
+            put32(image + 4 * (uint32_t)i, 0xff00ff00u);            /* green, after the drawing */
+        w3dn_flush(native, 1);
+        CHECK("an image changed after the drawing: drawn as it was (red)", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+
+        /* two parts through one buffer, which then holds something else */
+        put32(scratch, 0xff0000ffu);                                /* blue */
+        CHECK("part 1", w3dn_texture_image(tnative, args(5, scratch, 0u, 0u, args(4, 0u, 0u, 1u, 1u), 0u)) == W3D_SUCCESS);
+        put32(scratch, 0xffffff00u);                                /* yellow */
+        CHECK("part 2", w3dn_texture_image(tnative, args(5, scratch, 0u, 0u, args(4, 1u, 0u, 1u, 1u), 0u)) == W3D_SUCCESS);
+        put32(scratch, 0);
+        /* and a part of the texture's own image, changed in place */
+        put32(image + 8, 0xffffffffu);
+        CHECK("part 3", w3dn_texture_image(tnative, args(5, 0u, 0u, 0u, args(4, 0u, 1u, 1u, 1u), 0u)) == W3D_SUCCESS);
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&b, &d, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("a part from a buffer used again: blue", pixel16(bitmap, bpr, 10, 10) == 0x001f);
+        CHECK("the second part from the same buffer: yellow", pixel16(bitmap, bpr, 50, 10) == 0xffe0);
+        CHECK("a part without an image: the texture's own, white", pixel16(bitmap, bpr, 10, 50) == 0xffff);
+        CHECK("the rest as it was: red", pixel16(bitmap, bpr, 50, 50) == 0xf800);
+
+        /* a new image, filled after W3D_UpdateTexImage and before the drawing */
+        memset(host_amiga + image2, 0, 16);
+        CHECK("new image", w3dn_texture_image(tnative, args(5, image2, 0u, 0u, 0u, 0u)) == W3D_SUCCESS);
+        for (int i = 0; i < 4; ++i)
+            put32(image2 + 4 * (uint32_t)i, 0xff00ffffu);           /* cyan */
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        memset(host_amiga + image2, 0, 16);
+        w3dn_flush(native, 1);
+        CHECK("W3D_UpdateTexImage: the image as it is at the next drawing (cyan)", pixel16(bitmap, bpr, 10, 10) == 0x07ff);
+        w3dn_texture_free(tnative);
+    }
+
+    /* W3D_ATO_MIPMAP names the levels to make, W3D_ATO_MIPMAPPTRS lists the
+     * others: a 4x4 red texture, level 1 made (red), level 2 given (green) */
+    {
+        uint32_t image = amiga_alloc(64), level2 = amiga_alloc(4), list = amiga_alloc(8);
+        uint32_t texture = amiga_alloc(W3D_TEXTURE_SIZE + 2 + W3DN_TEXTURE_BYTES);
+        uint32_t tnative = texture + ((W3D_TEXTURE_SIZE + 7) & ~7u);
+        struct v a = {0, 0, 0.5, 1, 0, 0, 1, 1, 1, 1}, b = {64, 0, 0.5, 1, 128, 0, 1, 1, 1, 1};
+        struct v c = {0, 64, 0.5, 1, 0, 128, 1, 1, 1, 1};
+
+        for (int i = 0; i < 16; ++i)
+            put32(image + 4 * (uint32_t)i, 0xffff0000u);
+        put32(level2, 0xff00ff00u);
+        put32(list, level2), put32(list + 4, 0);
+        put32(texture + W3D_TEXTURE_DRIVER, tnative);
+        CHECK("texture with a mipmap mask",
+              w3dn_texture_new(tnative, args(7, (uint32_t)W3D_A8R8G8B8, 4u, 4u, image, 0u, 1u, list)) == W3D_SUCCESS);
+        w3dn_texture_filter(tnative, W3D_NEAREST_MIP_NEAREST, W3D_NEAREST);
+        w3dn_tex_env(native, tnative, args(2, (uint32_t)W3D_REPLACE, 0u));
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xff000000u, 0u, 0u));
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));    /* 2 texels a pixel: level 1 */
+        w3dn_flush(native, 1);
+        CHECK("mipmap mask: level 1 made from the image (red)", pixel16(bitmap, bpr, 10, 10) == 0xf800);
+        b.u = c.v = 1024;                                                   /* 16 texels a pixel: level 2 */
+        w3dn_draw(native, W3DN_TRIANGLE, triangle(&a, &b, &c, texture));
+        w3dn_flush(native, 1);
+        CHECK("mipmap mask: level 2 is the list's first image (green)", pixel16(bitmap, bpr, 10, 10) == 0x07e0);
+        w3dn_set_state(native, W3D_TEXMAPPING, W3D_DISABLE);
+        w3dn_texture_free(tnative);
+    }
+
     /* blending: half-transparent red over blue */
     {
         struct v a = at(0, 0, 0.5, 0, 0, 1, 1), b = at(128, 0, 0.5, 0, 0, 1, 1), c = at(0, 128, 0.5, 0, 0, 1, 1);
@@ -727,6 +809,14 @@ int main(void)
         w3dn_flush(native, 1);
         CHECK("first context again: green", pixel16(bitmap, bpr, 5, 5) == 0x07e0);
         CHECK("second untouched", pixel32(bitmap32, bpr32, 5, 5) == 0x302010ffu);
+        /* the first draws, the second draws, then the first is flushed: its
+         * picture is written though it is not the context of the last command */
+        w3dn_clear(native, R3D_CLEAR_COLOR, args(3, 0xffff0000u, 0u, 0u));
+        w3dn_clear(native2, R3D_CLEAR_COLOR, args(3, 0xff405060u, 0u, 0u));
+        w3dn_flush(native, 1);
+        CHECK("flush of a context that another drew after: red", pixel16(bitmap, bpr, 5, 5) == 0xf800);
+        w3dn_flush(native2, 1);
+        CHECK("and the other's flush", pixel32(bitmap32, bpr32, 5, 5) == 0x605040ffu);
         w3dn_context_free(native2);
     }
 

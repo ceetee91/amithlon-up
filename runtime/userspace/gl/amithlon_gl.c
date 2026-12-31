@@ -815,6 +815,8 @@ int main(int argc, char **argv)
     /* Warp3D's renderer, in a thread of its own with a context of its own:
      * it serves /dev/amithlon_3d (amithlon.3d=0 leaves it out) */
     render3d_trace_states = boot_option("amithlon.trace3d", option, sizeof(option)) && strcmp(option, "0");
+    if (boot_option("amithlon.count3d", option, sizeof(option)))
+        render3d_count_frames = (unsigned int)strtoul(option, 0, 10);
     if (!boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0"))
         render3d_serve_start(gpu.egl);
     display->limit_width = output.mode.hdisplay;

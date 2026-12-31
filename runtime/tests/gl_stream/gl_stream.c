@@ -26,8 +26,8 @@
 uint8_t *host_amiga;
 
 uint32_t w3dn_init(uint32_t block, uint32_t size);
-uint32_t gln_control(uint32_t op, uint32_t args);
-uint32_t gln_agl(uint32_t number, uint32_t frame);
+uint32_t gln_control(uint32_t op, uint32_t args, uint32_t id);
+uint32_t gln_agl(uint32_t number, uint32_t frame, uint32_t id);
 uint32_t gln_es(uint32_t number, uint32_t args);
 
 static int failures, checks;
@@ -207,6 +207,9 @@ static uint32_t frame;
 
 /* An entry with its arguments in the registers agl.lvo names: integers and
  * addresses for d/a registers, doubles for fp registers (in order). */
+/* the context of the task that calls agl, and the one a swap is for (0: none named) */
+static uint32_t agl_id, control_id;
+
 static uint32_t agl(const char *name, ...)
 {
     int n = number_of(name);
@@ -223,7 +226,7 @@ static uint32_t agl(const char *name, ...)
             put32(frame + 48 + 4 * (uint32_t)((r[0] == 'a' ? 8 : 0) + r[1] - '0'), va_arg(args, uint32_t));
     }
     va_end(args);
-    return gln_agl((uint32_t)n, frame);
+    return gln_agl((uint32_t)n, frame, agl_id);
 }
 
 /* gln_control with longword arguments */
@@ -236,7 +239,7 @@ static uint32_t control(uint32_t op, int n, ...)
     for (int i = 0; i < n; ++i)
         put32(block + 4 * (uint32_t)i, va_arg(args, uint32_t));
     va_end(args);
-    return gln_control(op, block);
+    return gln_control(op, block, control_id);
 }
 
 /* ---- the picture ---- */
@@ -492,6 +495,40 @@ static void es2_tests(void)
 
         es("glReadPixels", "uuuuuuu", 16u, 16u, 1u, 1u, 0x1908u, 0x1401u, px);
         CHECK("ES: glReadPixels", host_amiga[px] == 0 && host_amiga[px + 1] == 255 && host_amiga[px + 2] == 0);
+    }
+    /* One buffer with the positions and then the colours (floats), and two
+     * ranges of an element buffer: each value turned round once. The bottom
+     * left quarter in magenta, a triangle from each range. */
+    {
+        static const float q[4][2] = {{-1, -1}, {0, -1}, {-1, 0}, {0, 0}};
+        static const uint16_t order[6] = {0, 1, 2, 2, 1, 3};
+        uint32_t data = amiga_alloc(96), idx = amiga_alloc(12), two = amiga_alloc(8);
+
+        for (int i = 0; i < 4; ++i) {
+            putf(data + 8 * (uint32_t)i, q[i][0]);
+            putf(data + 8 * (uint32_t)i + 4, q[i][1]);
+            putf(data + 32 + 16 * (uint32_t)i, 1), putf(data + 32 + 16 * (uint32_t)i + 4, 0);
+            putf(data + 32 + 16 * (uint32_t)i + 8, 1), putf(data + 32 + 16 * (uint32_t)i + 12, 1);
+        }
+        for (int i = 0; i < 6; ++i)
+            put16(idx + 2 * (uint32_t)i, order[i]);
+        es("glGetError", "");   /* the swap above leaves GL_INVALID_ENUM in an ES context (BUG-R3D-3) */
+        es("glGenBuffers", "uu", 2u, two);
+        es("glBindBuffer", "uu", 0x8892u, get32(two));
+        es("glBufferData", "uuuu", 0x8892u, 96u, data, 0x88E4u);
+        es("glVertexAttribPointer", "uuuuuu", 0u, 2u, 0x1406u, 0u, 0u, 0u);
+        es("glVertexAttribPointer", "uuuuuu", 1u, 4u, 0x1406u, 0u, 0u, 32u);
+        es("glBindBuffer", "uu", 0x8893u, get32(two + 4));
+        es("glBufferData", "uuuu", 0x8893u, 12u, idx, 0x88E4u);
+        es("glClear", "u", 0x4100u);
+        es("glDrawElements", "uuuu", 4u, 3u, 0x1403u, 0u);
+        es("glDrawElements", "uuuu", 4u, 3u, 0x1403u, 6u);
+        CHECK("ES: glGetError after the two ranges", es("glGetError", "") == 0);
+        swap();
+        printf("gl_stream: ES planar picture: %06x %06x %06x\n", pixel(8, 56), pixel(24, 40), pixel(48, 16));
+        CHECK("ES: positions then colours in one buffer (magenta)", near(pixel(8, 56), 0xff00ff));
+        CHECK("ES: a second range of an element buffer (magenta)", near(pixel(24, 40), 0xff00ff));
+        CHECK("ES: nothing elsewhere", near(pixel(48, 16), 0x000000));
     }
     control(2, 1, id);
 }
@@ -981,6 +1018,36 @@ int main(int argc, char **argv)
         CHECK("glSelectTextureSGIS(TEXTURE1) as glActiveTexture", get32(v) == 0x84C1);
     }
 
+    /* Two programs: each agl call is for its task's own context, each swap
+     * for its own, whichever was made current last. */
+    {
+        uint32_t other = control(1, 3, (uint32_t)R3D_GL_API_COMPAT, (uint32_t)R3D_GL_DEPTH, 0u);
+
+        CHECK("a second context", other != 0 && other != id);
+        control(3, 3, id, (uint32_t)W, (uint32_t)H);
+        agl_id = id;
+        agl("glClearColor", 1.0, 0.0, 0.0, 1.0);
+        agl("glClear", GL_COLOR_BUFFER_BIT);
+        control(3, 3, other, (uint32_t)W, (uint32_t)H);        /* the other program's MakeCurrent */
+        agl_id = other;
+        agl("glClearColor", 0.0, 0.0, 1.0, 1.0);
+        agl("glClear", GL_COLOR_BUFFER_BIT);
+        control_id = id;
+        swap();
+        CHECK("a swap is for its own context (red), not the one made current last", near(pixel(8, 8), 0xff0000));
+        agl_id = id;                                           /* the first program goes on */
+        agl("glClearColor", 0.0, 1.0, 0.0, 1.0);
+        agl("glClear", GL_COLOR_BUFFER_BIT);
+        control_id = other;
+        swap();
+        CHECK("an agl call is for the caller's context: the other one's picture stays (blue)",
+              near(pixel(8, 8), 0x0000ff));
+        control_id = id;
+        swap();
+        CHECK("and the caller's has it (green)", near(pixel(8, 8), 0x00ff00));
+        agl_id = control_id = 0;
+        control(2, 1, other);
+    }
     control(2, 1, id);
     es2_tests();
     es3_tests();

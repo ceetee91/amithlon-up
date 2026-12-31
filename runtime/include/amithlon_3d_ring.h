@@ -144,7 +144,12 @@ struct r3d_texture {
     uint32_t address, bytes_per_row, palette;
     uint32_t x, y, part_width, part_height;
     uint32_t mipmaps;           /* 1: make the smaller levels from this one */
-    uint32_t reserved;
+    /* 1: the part's texels follow the structure, part_height rows of
+     * part_width texels (the whole level without a part), after the 1024
+     * bytes of the palette for W3D_CHUNKY: address, bytes_per_row and palette
+     * are not used. The program may change or free its image as soon as the
+     * call that sent this returns. */
+    uint32_t inline_data;
 };
 
 struct r3d_texture_params {

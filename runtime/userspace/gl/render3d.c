@@ -59,6 +59,7 @@ struct context {
     int have_state, have_depth, have_stencil;
     GLuint framebuffer, color, depth_stencil;
     GLsizei width, height;      /* of the textures: the largest target so far */
+    int complete;               /* the framebuffer has these textures attached and was checked */
     int loaded;                 /* the colour texture holds the target's pixels */
     int drawn;                  /* since the last flush, within [x0, x1) x [y0, y1) */
     int x0, y0, x1, y1;
@@ -91,6 +92,7 @@ struct render3d {
     struct context contexts[MAX_CONTEXTS];
     struct context *current;
     struct context *applied;    /* whose state GL has */
+    struct context *bound;      /* whose framebuffer is GL_FRAMEBUFFER, 0: another one (framebuffer_bind) */
     struct texture *textures;
 
     struct batch batch;
@@ -101,6 +103,7 @@ struct render3d {
     struct render3d_stats stats;
     int said_stencil_read, said_logic_op;
     struct glstream *gl;        /* the GL libraries' contexts (glstream.c) */
+    int gl_used;                /* by this batch of the doorbell, or its context is current */
 };
 
 /* ---- shaders ---------------------------------------------------------------- */
@@ -378,6 +381,44 @@ void render3d_take_stats(struct render3d *r, struct render3d_stats *stats)
     memset(&r->stats, 0, sizeof(r->stats));
 }
 
+struct render3d_counts render3d_counts;
+unsigned int render3d_count_frames;
+
+/* Warp3D's commands need no glFinish here. All that a client may look at
+ * when it is told that they are done is in Amiga memory, and the CPU wrote
+ * it before this: the bitmap (flush) and the values of a span (span_read)
+ * after a glReadPixels, which waits for the drawing. What the commands
+ * read there (the ring, texture images, palettes) was copied. Warp3D has no
+ * fences or queries that would tell how far the GPU is. glFlush: the GPU
+ * goes on while the next commands come.
+ *
+ * The GL libraries' programs have those (glClientWaitSync, glGetSynciv,
+ * GL_QUERY_RESULT_AVAILABLE; shaders' writes without a barrier), and may
+ * count on what they always saw: with one of their commands in the batch
+ * everything is finished, as it always was. */
+void render3d_batch_done(struct render3d *r)
+{
+    struct render3d_counts *n = &render3d_counts;
+
+    if (r->gl_used) {
+        glFinish();
+        n->finishes++;
+    } else {
+        glFlush();
+    }
+    r->gl_used = glstream_away(r->gl);
+    n->served++;
+    if (!render3d_count_frames || n->frames < render3d_count_frames)
+        return;
+    render3d_log("3D: %lu frames: %lu batches served, %lu finishes; %lu draws in %lu batches, %lu triangles, "
+                 "%lu states, %lu framebuffers, %lu Z clears; %lu textures (%lu bytes), %lu loads (%lu), "
+                 "%lu readbacks (%lu), %lu reads, %lu writes; %lu GL calls\n",
+                 n->frames, n->served, n->finishes, n->draws, n->batches, n->triangles, n->states, n->framebuffers,
+                 n->depth_clears, n->textures, n->texture_bytes, n->loads, n->load_bytes, n->readbacks,
+                 n->readback_bytes, n->reads, n->writes, n->gl_calls);
+    memset(n, 0, sizeof(*n));
+}
+
 static uint8_t *scratch(struct render3d *r, size_t bytes)
 {
     if (bytes > r->pixels_size) {
@@ -391,8 +432,19 @@ static uint8_t *scratch(struct render3d *r, size_t bytes)
     return r->pixels;
 }
 
-static void context_free(struct context *c)
+/* Every change of the framebuffer binding goes through here; c 0: to a
+ * framebuffer that is no context's. The binding is the EGL context's own,
+ * so the GL libraries' contexts do not touch it. */
+static void framebuffer_bind(struct render3d *r, struct context *c, GLuint framebuffer)
 {
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    r->bound = c;
+}
+
+static void context_free(struct render3d *r, struct context *c)
+{
+    if (r->bound == c)
+        r->bound = 0;           /* GL goes back to framebuffer 0 */
     if (c->framebuffer)
         glDeleteFramebuffers(1, &c->framebuffer);
     if (c->color)
@@ -410,7 +462,7 @@ void render3d_reset(struct render3d *r)
 
     for (unsigned int i = 0; i < MAX_CONTEXTS; ++i)
         if (r->contexts[i].used)
-            context_free(&r->contexts[i]);
+            context_free(r, &r->contexts[i]);
     for (t = r->textures; t; t = next) {
         next = t->next;
         glDeleteTextures(1, &t->name);
@@ -524,8 +576,7 @@ unsigned int render3d_pack_rgba(uint32_t format, const uint8_t *rgba, uint8_t *t
 
 static void attach(struct render3d *r, struct context *c)
 {
-    (void)r;
-    glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
+    framebuffer_bind(r, c, c->framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
                            c->have_depth || c->have_stencil ? c->depth_stencil : 0, 0);
 }
@@ -544,7 +595,7 @@ static void depth_move(struct render3d *r, struct context *c, GLuint old, GLsize
                       GL_NEAREST);
     glDeleteFramebuffers(1, &from);
     glDeleteTextures(1, &old);
-    glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
+    framebuffer_bind(r, c, c->framebuffer);
     r->applied = 0;
 }
 
@@ -553,13 +604,20 @@ static void depth_move(struct render3d *r, struct context *c, GLuint old, GLsize
  * program that draws into two halves of a bitmap in turn, by
  * W3D_SetDrawRegion's Y offset, has two targets of different heights and
  * expects the Z values to stay (MadWizards' demos do). What is drawn past
- * the target is not written to the bitmap (flush). */
+ * the target is not written to the bitmap (flush). Its textures are attached
+ * and checked when one of them changed (complete), not for each batch. */
 static int context_storage(struct render3d *r, struct context *c)
 {
     GLsizei width = (GLsizei)c->target.width, height = (GLsizei)c->target.height;
     GLsizei old_width = c->width, old_height = c->height;
     GLuint old_depth = 0;
 
+    if (c->complete && width <= c->width && height <= c->height) {
+        if (r->bound != c)
+            framebuffer_bind(r, c, c->framebuffer);
+        return 0;
+    }
+    c->complete = 0;
     if (!c->framebuffer)
         glGenFramebuffers(1, &c->framebuffer);
     if (c->color) {
@@ -576,7 +634,7 @@ static int context_storage(struct render3d *r, struct context *c)
         glGenTextures(1, &c->color);
         glBindTexture(GL_TEXTURE_2D, c->color);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-        glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
+        framebuffer_bind(r, c, c->framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c->color, 0);
         c->width = width;
         c->height = height;
@@ -604,10 +662,12 @@ static int context_storage(struct render3d *r, struct context *c)
         glDeleteTextures(1, &old_depth);
     }
     attach(r, c);
+    render3d_counts.framebuffers++;
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         render3d_log("3D: the framebuffer of context %u (%dx%d) is incomplete\n", c->id, width, height);
         return -1;
     }
+    c->complete = 1;
     return 0;
 }
 
@@ -662,28 +722,46 @@ static void pack_clut(const struct context *c, const uint8_t *rgba, uint8_t *to,
         to[x] = c->nearest[(rgba[0] >> 3) << 10 | (rgba[1] >> 3) << 5 | rgba[2] >> 3];
 }
 
+/* Pictures go from and to Amiga memory in one piece if their rows follow
+ * each other there without a gap: each piece costs a system call, and the
+ * presenter cannot come between the rows of one. Otherwise row by row: what
+ * is between the rows is not the picture's. The rows a piece has: */
+static uint32_t piece_rows(size_t row, uint32_t bytes_per_row, uint32_t height)
+{
+    return row == bytes_per_row ? height : 1;
+}
+
 /* The target's pixels into the colour texture. */
 static int load(struct render3d *r, const struct r3d_memory *memory, struct context *c)
 {
     const struct layout *l = layout_of(c->target.format);
     size_t row = (size_t)c->target.width * l->bytes;
-    uint8_t *pixels = scratch(r, row + (size_t)c->target.width * c->target.height * 4);
+    uint32_t rows = piece_rows(row, c->target.bytes_per_row, c->target.height);
+    uint8_t *pixels = scratch(r, row * rows + (size_t)c->target.width * c->target.height * 4), *rgba;
 
     if (!pixels || (l->bytes == 1 && palette_update(memory, c)))
         return -1;
+    rgba = pixels + row * rows;
     for (uint32_t y = 0; y < c->target.height; ++y) {
-        if (memory->read(memory->self, c->target.address + y * c->target.bytes_per_row, pixels, row))
-            return -1;
+        const uint8_t *from = pixels + row * (y % rows);
+
+        if (y % rows == 0) {
+            render3d_counts.reads++;
+            if (memory->read(memory->self, c->target.address + y * c->target.bytes_per_row, pixels, row * rows))
+                return -1;
+        }
         if (l->bytes == 1)
-            unpack_clut(c, pixels, pixels + row + (size_t)y * c->target.width * 4, c->target.width);
+            unpack_clut(c, from, rgba + (size_t)y * c->target.width * 4, c->target.width);
         else
-            unpack_row(l, pixels, pixels + row + (size_t)y * c->target.width * 4, c->target.width);
+            unpack_row(l, from, rgba + (size_t)y * c->target.width * 4, c->target.width);
     }
     glBindTexture(GL_TEXTURE_2D, c->color);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)c->target.width, (GLsizei)c->target.height, GL_RGBA,
-                    GL_UNSIGNED_BYTE, pixels + row);
+                    GL_UNSIGNED_BYTE, rgba);
     c->loaded = 1;
     r->stats.loads++;
+    render3d_counts.loads++;
+    render3d_counts.load_bytes += (unsigned long)c->target.width * c->target.height * 4;
     return 0;
 }
 
@@ -719,7 +797,8 @@ static int flush(struct render3d *r, const struct r3d_memory *memory, struct con
 {
     const struct layout *l;
     unsigned int width, height;
-    uint8_t *pixels;
+    uint32_t rows;
+    uint8_t *pixels, *rgba;
     size_t row;
 
     if (!c || !c->drawn || !c->target.address)
@@ -728,11 +807,16 @@ static int flush(struct render3d *r, const struct r3d_memory *memory, struct con
     width = (unsigned int)(c->x1 - c->x0);
     height = (unsigned int)(c->y1 - c->y0);
     row = (size_t)width * l->bytes;
-    pixels = scratch(r, (size_t)width * height * 4 + row);
+    rows = piece_rows(row, c->target.bytes_per_row, height);
+    pixels = scratch(r, (size_t)width * height * 4 + row * rows);
     if (!pixels || (l->bytes == 1 && palette_update(memory, c)))
         return -1;
-    glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
-    glReadPixels(c->x0, c->y0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, pixels + row);
+    rgba = pixels + row * rows;
+    if (r->bound != c)
+        framebuffer_bind(r, c, c->framebuffer);
+    glReadPixels(c->x0, c->y0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    render3d_counts.readbacks++;
+    render3d_counts.readback_bytes += (unsigned long)width * height * 4;
     if (render3d_trace_states && width >= 16 && height >= 8) {
         /* now and then what was drawn, as 16x8 mean colours (rows as GL
          * reads them, from the bottom) */
@@ -750,25 +834,28 @@ static int flush(struct render3d *r, const struct r3d_memory *memory, struct con
                     for (unsigned int y = gy * height / 8; y < (gy + 1) * height / 8; ++y)
                         for (unsigned int x = gx * width / 16; x < (gx + 1) * width / 16; ++x, ++n)
                             for (int k = 0; k < 3; ++k)
-                                sum[k] += pixels[row + ((size_t)y * width + x) * 4 + (size_t)k];
+                                sum[k] += rgba[((size_t)y * width + x) * 4 + (size_t)k];
                     snprintf(line + gx * 7, 8, "%02lx%02lx%02lx ", sum[0] / n, sum[1] / n, sum[2] / n);
                 }
                 render3d_log("3D:   %s\n", line);
             }
         }
     }
-    for (unsigned int y = 0; y < height; ++y) {
-        if (l->bytes == 1)
-            pack_clut(c, pixels + row + (size_t)y * width * 4, pixels, width);
-        else
-            pack_row(l, pixels + row + (size_t)y * width * 4, pixels, width);
+    for (unsigned int y = 0; y < height; y += rows) {
+        for (unsigned int i = 0; i < rows; ++i)
+            if (l->bytes == 1)
+                pack_clut(c, rgba + (size_t)(y + i) * width * 4, pixels + row * i, width);
+            else
+                pack_row(l, rgba + (size_t)(y + i) * width * 4, pixels + row * i, width);
+        render3d_counts.writes++;
         if (memory->write(memory->self,
                           c->target.address + (uint32_t)(c->y0 + (int)y) * c->target.bytes_per_row +
                               (uint32_t)c->x0 * l->bytes,
-                          pixels, row))
+                          pixels, row * rows))
             return -1;
     }
     r->stats.flushes++;
+    render3d_counts.frames++;
 done:
     if (c) {
         c->drawn = 0;
@@ -777,8 +864,14 @@ done:
     return 0;
 }
 
+/* What prepare() is for: drawing onto what the bitmap shows, a clear of
+ * all of its colours, or a clear of Z or stencil values alone. The last one
+ * does not touch the colours: if the bitmap is not loaded yet, the first
+ * drawing after it still does that. */
+enum purpose { DRAWING, WHOLE_CLEAR, NO_COLOR };
+
 /* Ready to draw into the current context; 0 if it is. */
-static int prepare(struct render3d *r, const struct r3d_memory *memory, int whole_clear)
+static int prepare(struct render3d *r, const struct r3d_memory *memory, enum purpose purpose)
 {
     struct context *c = r->current;
 
@@ -786,9 +879,10 @@ static int prepare(struct render3d *r, const struct r3d_memory *memory, int whol
         return -1;
     if (context_storage(r, c))
         return -1;
-    if (!c->loaded && !whole_clear && load(r, memory, c))
+    if (!c->loaded && purpose == DRAWING && load(r, memory, c))
         return -1;
-    c->loaded = 1;
+    if (purpose != NO_COLOR)
+        c->loaded = 1;
     glViewport(0, 0, c->width, c->height);
     return 0;
 }
@@ -922,6 +1016,7 @@ static void apply(struct render3d *r, struct context *c)
     }
     scissor(c);
     r->applied = c;
+    render3d_counts.states++;
 }
 
 /* ---- textures ----------------------------------------------------------------------- */
@@ -1015,14 +1110,16 @@ static void texels(uint32_t format, const uint8_t *from, const uint8_t *palette,
     }
 }
 
-static int texture_image(struct render3d *r, const struct r3d_memory *memory, const struct r3d_texture *t)
+/* body: what follows the structure in its command, for inline_data */
+static int texture_image(struct render3d *r, const struct r3d_memory *memory, const struct r3d_texture *t,
+                         const uint8_t *body, size_t body_bytes)
 {
     struct texture *texture = texture_find(r, t->id);
     uint32_t x = t->x, y = t->y, width = t->part_width ? t->part_width : t->width,
              height = t->part_width ? t->part_height : t->height;
     unsigned int bytes;
-    uint32_t row;
-    uint8_t palette[1024], *pixels;
+    uint32_t row, rows;
+    uint8_t palette[1024], *pixels, *source;
 
     if (!t->id || t->format < 1 || t->format >= W3D_TEXFORMATS || !t->width || !t->height ||
         t->width > MAX_TEXTURE || t->height > MAX_TEXTURE || t->level > 12 || x + width > t->width ||
@@ -1030,7 +1127,15 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
         return -1;
     bytes = texel_bytes[t->format];
     row = t->bytes_per_row ? t->bytes_per_row : t->width * bytes;
-    if (t->format == W3D_CHUNKY && (!t->palette || memory->read(memory->self, t->palette, palette, 1024)))
+    if (t->inline_data) {
+        size_t before = t->format == W3D_CHUNKY ? 1024 : 0;
+
+        if (body_bytes < before + (size_t)width * height * bytes)
+            return -1;
+        if (before)
+            memcpy(palette, body, 1024);
+        body += before;
+    } else if (t->format == W3D_CHUNKY && (!t->palette || memory->read(memory->self, t->palette, palette, 1024)))
         return -1;
     if (!texture) {
         if (t->level)
@@ -1051,6 +1156,8 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
     if (!t->level && (texture->width != t->width || texture->height != t->height || !t->part_width)) {
         if (texture->width != t->width || texture->height != t->height) {
             /* a texture of a new size: all of it */
+            if (t->inline_data && (width != t->width || height != t->height))
+                return -1;
             x = y = 0;
             width = t->width;
             height = t->height;
@@ -1062,15 +1169,23 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
     texture->kind = kind_of(t->format);
     texture->format = t->format;
 
-    pixels = scratch(r, (size_t)width * height * 4 + (size_t)width * bytes);
+    rows = piece_rows((size_t)width * bytes, row, height);
+    pixels = scratch(r, (size_t)width * height * 4 + (size_t)width * bytes * rows);
     if (!pixels)
         return -1;
+    source = pixels + (size_t)width * height * 4;
     for (uint32_t i = 0; i < height; ++i) {
-        uint8_t *source = pixels + (size_t)width * height * 4;
-
-        if (memory->read(memory->self, t->address + (y + i) * row + x * bytes, source, (size_t)width * bytes))
-            return -1;
-        texels(t->format, source, palette, pixels + (size_t)i * width * 4, width);
+        if (t->inline_data) {
+            texels(t->format, body + (size_t)i * width * bytes, palette, pixels + (size_t)i * width * 4, width);
+            continue;
+        }
+        if (i % rows == 0) {
+            render3d_counts.reads++;
+            if (memory->read(memory->self, t->address + (y + i) * row + x * bytes, source,
+                             (size_t)width * bytes * rows))
+                return -1;
+        }
+        texels(t->format, source + (size_t)width * bytes * (i % rows), palette, pixels + (size_t)i * width * 4, width);
     }
     if (render3d_trace_states) {
         /* what came: the mean colour, and the mean difference of
@@ -1103,6 +1218,8 @@ static int texture_image(struct render3d *r, const struct r3d_memory *memory, co
         texture->has_mipmaps = 1;
     }
     r->stats.textures++;
+    render3d_counts.textures++;
+    render3d_counts.texture_bytes += (unsigned long)width * height * bytes;
     return 0;
 }
 
@@ -1271,6 +1388,11 @@ static void batch_draw(struct render3d *r)
         glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
     r->stats.draws++;
     r->stats.vertices += b->count;
+    render3d_counts.batches++;
+    if (b->primitive == R3D_TRIANGLES)
+        render3d_counts.triangles += b->count / 3;
+    else if (b->primitive <= R3D_TRIANGLE_FAN && b->count > 2)
+        render3d_counts.triangles += b->count - 2;
     /* where it may have drawn: the vertices' box, and the scissor */
     for (uint32_t i = 0; i < b->count; ++i) {
         const struct r3d_vertex *v = &r->vertices[i];
@@ -1307,7 +1429,7 @@ static int draw(struct render3d *r, const struct r3d_memory *memory, const struc
                       b->size == d->size && b->count + d->count <= BATCH_VERTICES))
         batch_draw(r);
     if (!b->count) {
-        if (prepare(r, memory, 0))
+        if (prepare(r, memory, DRAWING))
             return -1;
         b->primitive = d->primitive;
         b->texture = d->texture;
@@ -1315,6 +1437,7 @@ static int draw(struct render3d *r, const struct r3d_memory *memory, const struc
     }
     memcpy(r->vertices + b->count, vertices, d->count * sizeof(*vertices));
     b->count += d->count;
+    render3d_counts.draws++;
     if (!is_list(d->primitive))
         batch_draw(r);
     return 0;
@@ -1335,7 +1458,7 @@ static int clear(struct render3d *r, const struct r3d_memory *memory, const stru
             (!scissored || (s->scissor_x <= 0 && s->scissor_y <= 0 &&
                             s->scissor_x + s->scissor_width >= (int)c->target.width &&
                             s->scissor_y + s->scissor_height >= (int)c->target.height));
-    if (prepare(r, memory, whole))
+    if (prepare(r, memory, whole ? WHOLE_CLEAR : k->buffers & R3D_CLEAR_COLOR ? DRAWING : NO_COLOR))
         return -1;
     if (k->buffers & R3D_CLEAR_COLOR) {
         glColorMask(1, 1, 1, 1);
@@ -1354,6 +1477,7 @@ static int clear(struct render3d *r, const struct r3d_memory *memory, const stru
         glDepthMask(GL_TRUE);
         glClearDepthf(k->depth);
         bits |= GL_DEPTH_BUFFER_BIT;
+        render3d_counts.depth_clears++;
     }
     if ((k->buffers & R3D_CLEAR_STENCIL) && c->have_stencil) {
         glStencilMask(0xff);
@@ -1379,7 +1503,7 @@ static int probe_size(struct render3d *r, GLsizei width, GLsizei height)
         r->probe_height = height > r->probe_height ? height : r->probe_height;
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, r->probe_width, r->probe_height);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, r->probe_framebuffer);
+    framebuffer_bind(r, 0, r->probe_framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->probe_color, 0);
     return 0;
 }
@@ -1477,7 +1601,6 @@ static int span_write(struct render3d *r, const struct r3d_span *s, const uint8_
         return -1;
     if (context_storage(r, c))
         return -1;
-    glBindFramebuffer(GL_FRAMEBUFFER, c->framebuffer);
     glViewport(0, 0, c->width, c->height);
     glDisable(GL_BLEND);
     r->applied = 0;
@@ -1545,7 +1668,7 @@ static struct context *context_select(struct render3d *r, const struct r3d_conte
 
                 if (r->applied == c)
                     r->applied = 0;
-                context_free(c);
+                context_free(r, c);
                 return current;
             }
             return c;
@@ -1600,6 +1723,7 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
             batch_draw(r);
         if (header->op >= R3D_GL_FIRST && header->op < R3D_GL_OPS) {
             /* the GL libraries' commands: a failed one is skipped alone */
+            r->gl_used = 1;
             if (glstream_execute(r->gl, memory, header->op, at + sizeof(*header), header->bytes - sizeof(*header)) &&
                 r->stats.gl_failed++ < 20)
                 render3d_log("GL: command %u not done\n", (unsigned int)header->op);
@@ -1665,7 +1789,8 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
         }
         case R3D_TEXTURE:
             NEEDS(r3d_texture);
-            if (texture_image(r, memory, BODY(r3d_texture)))
+            if (texture_image(r, memory, BODY(r3d_texture), (const uint8_t *)(BODY(r3d_texture) + 1),
+                              header->bytes - sizeof(*header) - sizeof(struct r3d_texture)))
                 render3d_log("3D: texture %u: image not taken\n", BODY(r3d_texture)->id);
             break;
         case R3D_TEXTURE_PARAMS:
@@ -1686,6 +1811,7 @@ int render3d_execute(struct render3d *r, const struct r3d_memory *memory, const 
                 goto malformed;
             r->current->have_depth = BODY(r3d_buffers)->depth != 0;
             r->current->have_stencil = BODY(r3d_buffers)->stencil != 0;
+            r->current->complete = 0;
             if (!r->current->have_depth && !r->current->have_stencil && r->current->depth_stencil) {
                 glDeleteTextures(1, &r->current->depth_stencil);
                 r->current->depth_stencil = 0;

@@ -1,0 +1,253 @@
+# OpenGL ES 3.2 Mesa 25.0.7-2+deb13u1
+CLUT +0 part                                 980abd5a4c1581a7
+CLUT +0 whole                                329c50fdf4eb577c
+CLUT +0 cleared                              43d40c97296ea0e2
+CLUT +24 part                                1985260cc8fa2951
+CLUT +24 whole                               261b5e2655f3d604
+CLUT +24 cleared                             72a21c0b37ae61d9
+R5G5B5 +0 part                               729e368898b3c3bb
+R5G5B5 +0 whole                              6269fb53bed99ecf
+R5G5B5 +0 cleared                            a96d69e93cb05044
+R5G5B5 +24 part                              4102df8d8002d90c
+R5G5B5 +24 whole                             edd9e5ac132a4eb6
+R5G5B5 +24 cleared                           0234cb7070bf880d
+B5G5R5 +0 part                               5f951b926197f911
+B5G5R5 +0 whole                              d66376849b2841f4
+B5G5R5 +0 cleared                            a064cd0584c2b867
+B5G5R5 +24 part                              6628ddb067738ae2
+B5G5R5 +24 whole                             bbe6577f563d57d9
+B5G5R5 +24 cleared                           da879b505ec15dac
+R5G5B5PC +0 part                             cc1116f3d532dc16
+R5G5B5PC +0 whole                            1b22926310dd39a3
+R5G5B5PC +0 cleared                          fbb7248748f052da
+R5G5B5PC +24 part                            21466fdd102198d7
+R5G5B5PC +24 whole                           af2dd6d40d1cb4b0
+R5G5B5PC +24 cleared                         050fe4a288ec7653
+B5G5R5PC +0 part                             15eca70c90b89036
+B5G5R5PC +0 whole                            21622804c9c6add8
+B5G5R5PC +0 cleared                          3bdcc7906d98e50f
+B5G5R5PC +24 part                            3654ef9eb7798ef0
+B5G5R5PC +24 whole                           15715670aa1c5f8d
+B5G5R5PC +24 cleared                         547f3e99b1552d84
+R5G6B5 +0 part                               da6ef8405796f1c1
+R5G6B5 +0 whole                              44db928eac5206b2
+R5G6B5 +0 cleared                            f82653b13882064f
+R5G6B5 +24 part                              d6629388713d7ecb
+R5G6B5 +24 whole                             3fbcc3c61f613591
+R5G6B5 +24 cleared                           1a14dd5d8e530ffa
+B5G6R5 +0 part                               4e4e9bc50e95eea3
+B5G6R5 +0 whole                              d13f75c6858a633a
+B5G6R5 +0 cleared                            42d6e15d31a74374
+B5G6R5 +24 part                              e7ab2e3d2f4eecc7
+B5G6R5 +24 whole                             81aad9575b30b53a
+B5G6R5 +24 cleared                           421e353646e06643
+R5G6B5PC +0 part                             a40946896e318e1c
+R5G6B5PC +0 whole                            0efd9aa2a12a9b08
+R5G6B5PC +0 cleared                          a64da9c9f42cc623
+R5G6B5PC +24 part                            0bedef09ec9b832b
+R5G6B5PC +24 whole                           afc966747d1fd15b
+R5G6B5PC +24 cleared                         1131fa286a225494
+B5G6R5PC +0 part                             cf5de48eecc01715
+B5G6R5PC +0 whole                            a8ad8d4ce24d0b9f
+B5G6R5PC +0 cleared                          e7c84a9222cb0e2a
+B5G6R5PC +24 part                            6df4346be0201b5a
+B5G6R5PC +24 whole                           43b8a75bd45c7cef
+B5G6R5PC +24 cleared                         c01c7ba01f3884d7
+R8G8B8 +0 part                               517579286dd804d5
+R8G8B8 +0 whole                              6133d3e7ec0362e6
+R8G8B8 +0 cleared                            05f07644e4242e03
+R8G8B8 +24 part                              f3dd56d340862214
+R8G8B8 +24 whole                             3670e9af6f1f60ee
+R8G8B8 +24 cleared                           b5560645ee786c28
+B8G8R8 +0 part                               8c43278f2fb41e0c
+B8G8R8 +0 whole                              1030bb65cf1bb7f6
+B8G8R8 +0 cleared                            e4fc04573d1d9e47
+B8G8R8 +24 part                              9088c872fd26d890
+B8G8R8 +24 whole                             71e86541eb41e84a
+B8G8R8 +24 cleared                           2c9bbeef7efeb021
+A8R8G8B8 +0 part                             cf2ee978243e07d8
+A8R8G8B8 +0 whole                            83bd9a71eec109ed
+A8R8G8B8 +0 cleared                          5f007cb9ef77a151
+A8R8G8B8 +24 part                            cbc6dcc494acf3b3
+A8R8G8B8 +24 whole                           7705ca83732c705b
+A8R8G8B8 +24 cleared                         4be0f6b6930bf67b
+A8B8G8R8 +0 part                             2d6c29aef9f93ddf
+A8B8G8R8 +0 whole                            150d49ff4a183344
+A8B8G8R8 +0 cleared                          7a32e319fc41952d
+A8B8G8R8 +24 part                            5498f667bbadeabb
+A8B8G8R8 +24 whole                           581a39d16b73864a
+A8B8G8R8 +24 cleared                         5de5f73fcd67da41
+R8G8B8A8 +0 part                             51ba24abec8b12c6
+R8G8B8A8 +0 whole                            781bf029d1e984a7
+R8G8B8A8 +0 cleared                          274bed086f37cd71
+R8G8B8A8 +24 part                            b43f9bb49c0c986b
+R8G8B8A8 +24 whole                           2a97d202c29dbf77
+R8G8B8A8 +24 cleared                         e5114f85edef0e03
+B8G8R8A8 +0 part                             5403f2e7c5700471
+B8G8R8A8 +0 whole                            9656f89ea1c2b200
+B8G8R8A8 +0 cleared                          da54d859f4f8b2fd
+B8G8R8A8 +24 part                            1d1a8f6ac99e46e6
+B8G8R8A8 +24 whole                           ea0715b1acac8467
+B8G8R8A8 +24 cleared                         b414582fe74aae21
+clears: colour, Z                            e593fd8887f99155
+clears: Z, colour                            36ef913cb53b1c99
+clears: both at once                         3791a0379eaebc33
+clears: Z only after drawing                 1e35d22d56fda427
+clears: Z only first                         d091939d2099105e
+clears: Z values                             077d6ad20724a0cd
+clears: Z only, no drawing                   8422f9466975ec60
+clears: Z values then                        076235a35cf5f325
+clears: then drawing                         3d9fb07bee565737
+clears: scissor                              5d248255178879c1
+clears: scissor as large as the target       c221d23b486e884f
+clears: Z values of the scissor              8e0a8aaaef90c2b8
+stencil: values                              bd3ee79abf3fb2c8
+stencil: drawn where it is 5                 8825272a0b00f851
+stencil: spans between drawing               02fe100abcbbf0f7
+stencil: Z values                            afb2206b732f66c2
+stencil: values then                         25a0f968cde40425
+stencil: buffers changed                     1386fc0da24aa8b4
+stencil: Z values of the new                 e0d9c0ac22a15e78
+regions: a part of a bitmap                  5dd0ec64f8d9fd7d
+regions: two scissors                        34c188127bdbbfd2
+regions: a scissored clear                   943acfdc54211082
+batches: a frame                             88f1cd82670af004
+batches: Z values                            2afa220949fd70d7
+targets: first                               e0df68138997fe72
+targets: second                              94b21a4b0791fc3e
+targets: third                               516089dca2b99bca
+targets: Z values                            20f2cf5c9547bf3c
+contexts: first                              00aba1434bf0b549
+contexts: Z values of a span                 4c008cc46a0c16b7
+contexts: second                             08a1e2bde6fa541b
+contexts: third in the first's place         85ba2cb9363aac83
+contexts: second then                        af22c05669b335f0
+textures: format 1                           d29b17f5072c7ad0
+textures: format 2                           c0b7bbe745ff1c24
+textures: format 3                           d0773ad2427da3fa
+textures: format 4                           a43e7ca1b6e34299
+textures: format 5                           23cd3687168f4be9
+textures: format 6                           8ea2e7de0a22a20a
+textures: format 7                           004f1c425d0a3e34
+textures: format 8                           e214003306272103
+textures: format 9                           0753541d62efcb2e
+textures: format 10                          56cb1a351c112612
+textures: format 11                          e539e30068f1e028
+direct: a flush alone                        12575bca013c8ed5
+direct: drawing and writing in turn          5477d7d51c434fe2
+GL: swap R5G5B5 +0                           2b4d27f4c4c1edd1
+GL: a part R5G5B5 +0                         3178682e3c105dd8
+GL: swap R5G5B5 +20                          e4c957823a616f85
+GL: a part R5G5B5 +20                        1d911969e84b1720
+GL: swap B5G5R5 +0                           b94dc13a97af5ea1
+GL: a part B5G5R5 +0                         63a49911a8847bc0
+GL: swap B5G5R5 +20                          c850a285e3c8e500
+GL: a part B5G5R5 +20                        cc2a41795bb1c831
+GL: swap R5G5B5PC +0                         f08acdb40b6c9d7d
+GL: a part R5G5B5PC +0                       d76a6989d9c4b3fa
+GL: swap R5G5B5PC +20                        cc69d697bc8e2c37
+GL: a part R5G5B5PC +20                      ae000916e2343ab0
+GL: swap B5G5R5PC +0                         c1675e02a9b8b305
+GL: a part B5G5R5PC +0                       590591f7e73c39da
+GL: swap B5G5R5PC +20                        e7dcf41b682ef585
+GL: a part B5G5R5PC +20                      1c63697bea921fbe
+GL: swap R5G6B5 +0                           5ba5c67de0c0edbd
+GL: a part R5G6B5 +0                         da85f0deb5ced44f
+GL: swap R5G6B5 +20                          1bbf60d3f008dac0
+GL: a part R5G6B5 +20                        80f2d685eb53b302
+GL: swap B5G6R5 +0                           d87ba35d04e38ea1
+GL: a part B5G6R5 +0                         4582aad1bdba3203
+GL: swap B5G6R5 +20                          a7cbcfacdf059713
+GL: a part B5G6R5 +20                        5c144e65a86b6da9
+GL: swap R5G6B5PC +0                         65d8782986983af1
+GL: a part R5G6B5PC +0                       584e70a26eaeb1b7
+GL: swap R5G6B5PC +20                        79781f79b44ffd74
+GL: a part R5G6B5PC +20                      5d61926eaadf48f2
+GL: swap B5G6R5PC +0                         7f7cfd10455d4491
+GL: a part B5G6R5PC +0                       1faaf24547fb9163
+GL: swap B5G6R5PC +20                        79da0dee37ee7e29
+GL: a part B5G6R5PC +20                      24fdd86fe2ea0edf
+GL: swap R8G8B8 +0                           5a95bb821a486bd1
+GL: a part R8G8B8 +0                         2a7d740086227df1
+GL: swap R8G8B8 +20                          1c651ee6a3c8a0cc
+GL: a part R8G8B8 +20                        8a2235d76d010920
+GL: swap B8G8R8 +0                           d2b86a0cb75acc49
+GL: a part B8G8R8 +0                         d915a2eaedbd9eb5
+GL: swap B8G8R8 +20                          af94f3ced9c1161b
+GL: a part B8G8R8 +20                        653be504b36596c3
+GL: swap A8R8G8B8 +0                         989d824e12aed61d
+GL: a part A8R8G8B8 +0                       348c553798c6d171
+GL: swap A8R8G8B8 +20                        29cfccf672f47f59
+GL: a part A8R8G8B8 +20                      6f4c388dff6575f5
+GL: swap A8B8G8R8 +0                         5a32f87ffe624d95
+GL: a part A8B8G8R8 +0                       b17ffbc4a65523dd
+GL: swap A8B8G8R8 +20                        5cad3eb82fc46b0b
+GL: a part A8B8G8R8 +20                      d30ee2ec2341795b
+GL: swap R8G8B8A8 +0                         e7764fa3d7688bed
+GL: a part R8G8B8A8 +0                       53767c4fdc0ed1f1
+GL: swap R8G8B8A8 +20                        032ad07e554c1159
+GL: a part R8G8B8A8 +20                      efe9dd28abeb5ac1
+GL: swap B8G8R8A8 +0                         dd75413a1bce16f5
+GL: a part B8G8R8A8 +0                       6a511baacecb4c05
+GL: swap B8G8R8A8 +20                        e660a82fe9a21820
+GL: a part B8G8R8A8 +20                      37c990c93e5397f0
+GL in turn: Warp3D                           fb08b7b578254416
+GL in turn: both in one bitmap               bc1b85e72aad90be
+ES: swap R5G5B5 +0                           2b4d27f4c4c1edd1
+ES: a part R5G5B5 +0                         3178682e3c105dd8
+ES: swap R5G5B5 +20                          e4c957823a616f85
+ES: a part R5G5B5 +20                        1d911969e84b1720
+ES: swap B5G5R5 +0                           b94dc13a97af5ea1
+ES: a part B5G5R5 +0                         63a49911a8847bc0
+ES: swap B5G5R5 +20                          c850a285e3c8e500
+ES: a part B5G5R5 +20                        cc2a41795bb1c831
+ES: swap R5G5B5PC +0                         f08acdb40b6c9d7d
+ES: a part R5G5B5PC +0                       d76a6989d9c4b3fa
+ES: swap R5G5B5PC +20                        cc69d697bc8e2c37
+ES: a part R5G5B5PC +20                      ae000916e2343ab0
+ES: swap B5G5R5PC +0                         c1675e02a9b8b305
+ES: a part B5G5R5PC +0                       590591f7e73c39da
+ES: swap B5G5R5PC +20                        e7dcf41b682ef585
+ES: a part B5G5R5PC +20                      1c63697bea921fbe
+ES: swap R5G6B5 +0                           5ba5c67de0c0edbd
+ES: a part R5G6B5 +0                         da85f0deb5ced44f
+ES: swap R5G6B5 +20                          1bbf60d3f008dac0
+ES: a part R5G6B5 +20                        80f2d685eb53b302
+ES: swap B5G6R5 +0                           d87ba35d04e38ea1
+ES: a part B5G6R5 +0                         4582aad1bdba3203
+ES: swap B5G6R5 +20                          a7cbcfacdf059713
+ES: a part B5G6R5 +20                        5c144e65a86b6da9
+ES: swap R5G6B5PC +0                         65d8782986983af1
+ES: a part R5G6B5PC +0                       584e70a26eaeb1b7
+ES: swap R5G6B5PC +20                        79781f79b44ffd74
+ES: a part R5G6B5PC +20                      5d61926eaadf48f2
+ES: swap B5G6R5PC +0                         7f7cfd10455d4491
+ES: a part B5G6R5PC +0                       1faaf24547fb9163
+ES: swap B5G6R5PC +20                        79da0dee37ee7e29
+ES: a part B5G6R5PC +20                      24fdd86fe2ea0edf
+ES: swap R8G8B8 +0                           5a95bb821a486bd1
+ES: a part R8G8B8 +0                         2a7d740086227df1
+ES: swap R8G8B8 +20                          1c651ee6a3c8a0cc
+ES: a part R8G8B8 +20                        8a2235d76d010920
+ES: swap B8G8R8 +0                           d2b86a0cb75acc49
+ES: a part B8G8R8 +0                         d915a2eaedbd9eb5
+ES: swap B8G8R8 +20                          af94f3ced9c1161b
+ES: a part B8G8R8 +20                        653be504b36596c3
+ES: swap A8R8G8B8 +0                         989d824e12aed61d
+ES: a part A8R8G8B8 +0                       348c553798c6d171
+ES: swap A8R8G8B8 +20                        29cfccf672f47f59
+ES: a part A8R8G8B8 +20                      6f4c388dff6575f5
+ES: swap A8B8G8R8 +0                         5a32f87ffe624d95
+ES: a part A8B8G8R8 +0                       b17ffbc4a65523dd
+ES: swap A8B8G8R8 +20                        5cad3eb82fc46b0b
+ES: a part A8B8G8R8 +20                      d30ee2ec2341795b
+ES: swap R8G8B8A8 +0                         e7764fa3d7688bed
+ES: a part R8G8B8A8 +0                       53767c4fdc0ed1f1
+ES: swap R8G8B8A8 +20                        032ad07e554c1159
+ES: a part R8G8B8A8 +20                      efe9dd28abeb5ac1
+ES: swap B8G8R8A8 +0                         dd75413a1bce16f5
+ES: a part B8G8R8A8 +0                       6a511baacecb4c05
+ES: swap B8G8R8A8 +20                        e660a82fe9a21820
+ES: a part B8G8R8A8 +20                      37c990c93e5397f0
+ES in turn: Warp3D                           fb08b7b578254416
+ES in turn: both in one bitmap               bc1b85e72aad90be

@@ -44,6 +44,32 @@ struct render3d_stats {
 };
 void render3d_take_stats(struct render3d *renderer, struct render3d_stats *stats);
 
+/* What it did since the last line in the log, Warp3D and the GL libraries
+ * together: always counted, logged only when render3d_count_frames says so
+ * (tests/w3d_host/pictures.c reads them itself). */
+struct render3d_counts {
+    unsigned long frames;           /* pictures written into a bitmap: flushes with drawing, GL swaps */
+    unsigned long served, finishes; /* batches of the doorbell; glFinish after them (GL libraries only) */
+    unsigned long draws, batches, triangles;    /* R3D_DRAWs, what became of them in GL */
+    unsigned long states;           /* the whole state set in GL */
+    unsigned long framebuffers;     /* attached and checked */
+    unsigned long depth_clears;
+    unsigned long textures, texture_bytes;      /* images from Amiga memory, bytes there */
+    unsigned long loads, load_bytes;            /* the bitmap into the framebuffer, RGBA bytes */
+    unsigned long readbacks, readback_bytes;    /* the framebuffer for the bitmap, RGBA bytes */
+    unsigned long reads, writes;    /* of Amiga memory for these three: calls */
+    unsigned long gl_calls;
+};
+extern struct render3d_counts render3d_counts;
+
+/* Set by the program: a line with the counts of every so many frames, 0
+ * for none (boot option amithlon.count3d=N). */
+extern unsigned int render3d_count_frames;
+
+/* The end of a batch of the doorbell, before its client is told: the
+ * commands' effects on Amiga memory are there already. */
+void render3d_batch_done(struct render3d *renderer);
+
 /* A row of RGBA bytes in a W3D_FMT_* pixel format: the bytes per pixel, 0
  * if the format is not known. With rgba 0 only the bytes per pixel. */
 unsigned int render3d_pack_rgba(uint32_t format, const uint8_t *rgba, uint8_t *to, unsigned int width);

@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* The PowerPC CPU's JIT (x86-64): basic blocks of PPC code become x86-64
  * code. The common integer instructions (arithmetic, logic, rotates,
- * compares, loads and stores, branches, LR and CTR) are translated; every
- * other instruction is a call of the interpreter's ppc_step for it, so
- * that both do exactly the same.
+ * compares, CR logic, loads and stores, branches, LR and CTR) and the FPU's
+ * moves of doubles are translated, the cache hints become nothing; every
+ * other instruction is a call of the interpreter's ppc_step for it, so that
+ * both do exactly the same.
  *
  * The guest's registers stay in struct ppc_cpu: rbx holds the cpu, r12
  * the base of guest memory, r13 its size. Before an instruction that may
@@ -12,9 +13,13 @@
  * a native call, sc, rfi, icbi or isync, after 64 instructions, or at the
  * end of a 4 KiB page.
  *
- * Each thread has its own blocks. ppc_jit_flush() (icbi, and the daemon
- * when code may have been loaded) drops every thread's blocks; their
- * memory is used again only when no block is running. */
+ * Each thread has its own blocks. After ppc_jit_flush() (icbi, and the
+ * daemon when code may have been loaded) every thread compares a block with
+ * the instructions in memory before it runs it again, and translates it anew
+ * when they are others. That is enough: a translation depends only on its
+ * address, its instructions, and the size of the memory, which never changes.
+ * The code buffer is used again from its start, and all blocks forgotten,
+ * when it is full and no block is running. */
 #include "ppc_cpu.h"
 
 #ifdef PPC_JIT
@@ -29,19 +34,21 @@ extern __thread int in_jit;
 #define TABLE_BITS 16
 #define MAX_BLOCK 64
 #define BLOCK_ROOM 4096         /* code bytes one block may need, at most */
+#define WORDS_ROOM (4 * MAX_BLOCK + 4)  /* and after them its instructions */
 
 typedef int (*block_fn)(struct ppc_cpu *cpu);
 
 struct entry {
     uint32_t pc;
-    uint32_t count;             /* instructions */
-    block_fn code;
+    unsigned int generation;    /* the last one its instructions were compared in */
+    uint32_t code;              /* from the start of the JIT's code */
+    uint16_t count;             /* instructions; 0: no block here */
+    uint16_t words;             /* where they are kept, as in memory: 4 bytes each, from code */
 };
 
 struct jit {
     uint8_t *code, *free;
     struct entry table[1u << TABLE_BITS];
-    unsigned int generation;
     int depth;                  /* blocks running (native calls run ppc_run again) */
 };
 
@@ -65,7 +72,6 @@ int ppc_jit_enable(struct ppc_cpu *cpu)
         return -1;
     }
     j->free = j->code;
-    j->generation = __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
     cpu->jit = j;
     return 0;
 }
@@ -81,11 +87,14 @@ static void b4(struct out *o, uint32_t v) { memcpy(o->p, &v, 4); o->p += 4; }
 static void b8(struct out *o, uint64_t v) { memcpy(o->p, &v, 8); o->p += 8; }
 
 #define GPR(n) ((uint32_t)(offsetof(struct ppc_cpu, gpr) + 4 * (n)))
+#define FPR(n) ((uint32_t)(offsetof(struct ppc_cpu, fpr) + 8 * (n)))
 #define F_PC ((uint32_t)offsetof(struct ppc_cpu, pc))
 #define F_LR ((uint32_t)offsetof(struct ppc_cpu, lr))
 #define F_CTR ((uint32_t)offsetof(struct ppc_cpu, ctr))
 #define F_CR ((uint32_t)offsetof(struct ppc_cpu, cr))
 #define F_XER ((uint32_t)offsetof(struct ppc_cpu, xer))
+
+#define XER_CA 0x20000000u
 
 enum { EAX = 0, ECX = 1, EDX = 2 };
 
@@ -114,7 +123,7 @@ static void store_field_imm(struct out *o, uint32_t field, uint32_t v)
     b4(o, v);
 }
 
-/* op eax, [rbx + field]: add 03, or 0b, and 23, sub 2b, xor 33, cmp 3b */
+/* op eax, [rbx + field]: add 03, or 0b, adc 13, sbb 1b, and 23, sub 2b, xor 33, cmp 3b */
 static void op_field(struct out *o, unsigned int op, int r, uint32_t field)
 {
     b1(o, op);
@@ -217,6 +226,75 @@ static void record(struct out *o)
 {
     mov_imm(o, ECX, 0);
     compare(o, 0, 1);
+}
+
+/* XER[CA] = the bit in ecx (0 or CA); edx is used */
+static void store_ca(struct out *o)
+{
+    load_field(o, EDX, F_XER);
+    b1(o, 0x81); b1(o, 0xe2); b4(o, ~XER_CA);                   /* and edx, ~CA */
+    b1(o, 0x09); b1(o, 0xca);                                   /* or edx, ecx */
+    store_field(o, EDX, F_XER);
+}
+
+/* rD = eax, a sum or difference; CA from the x86 carry: cc 0x92 (setc)
+ * after an addition, 0x93 (setnc) after a subtraction, whose x86 carry is
+ * a borrow */
+static void store_sum_ca(struct out *o, int d, unsigned int cc)
+{
+    b1(o, 0x0f); b1(o, cc); b1(o, 0xc1);                        /* setc/setnc cl */
+    store_field(o, EAX, GPR(d));
+    b1(o, 0x0f); b1(o, 0xb6); b1(o, 0xc9);                      /* movzx ecx, cl */
+    b1(o, 0xc1); b1(o, 0xe1); b1(o, 29);                        /* shl ecx, 29 */
+    store_ca(o);
+}
+
+/* the x86 carry = XER[CA] */
+static void load_ca(struct out *o)
+{
+    b1(o, 0x0f); b1(o, 0xba); b1(o, 0xa3); b4(o, F_XER); b1(o, 29);     /* bt dword [rbx+xer], 29 */
+}
+
+/* CR = (CR & ~m) | eax; eax has no bits outside m */
+static void merge_cr(struct out *o, uint32_t m)
+{
+    load_field(o, ECX, F_CR);
+    b1(o, 0x81); b1(o, 0xe1); b4(o, ~m);                        /* and ecx, ~m */
+    b1(o, 0x09); b1(o, 0xc1);                                   /* or ecx, eax */
+    store_field(o, ECX, F_CR);
+}
+
+/* crand and the others: CR bit d from bits a and b. Compilers write the
+ * forms with one bit thrice: nothing, clear, set. */
+static void cr_logic(struct out *o, unsigned int xo, int d, int a, int b)
+{
+    uint32_t m = 1u << (31 - d);
+
+    if (a == b && a == d && (xo == 449 || xo == 257))           /* cror, crand: nothing */
+        return;
+    if (a == b && (xo == 193 || xo == 129)) {                   /* crxor, crandc: clear */
+        b1(o, 0x81); b1(o, 0xa3); b4(o, F_CR); b4(o, ~m);       /* and dword [rbx+cr], ~m */
+        return;
+    }
+    if (a == b && (xo == 289 || xo == 417)) {                   /* creqv, crorc: set */
+        b1(o, 0x81); b1(o, 0x8b); b4(o, F_CR); b4(o, m);        /* or dword [rbx+cr], m */
+        return;
+    }
+    load_field(o, EAX, F_CR);
+    b1(o, 0x89); b1(o, 0xc1);                                   /* mov ecx, eax */
+    b1(o, 0xc1); b1(o, 0xe8); b1(o, (unsigned int)(31 - a));    /* shr eax, 31 - a */
+    b1(o, 0xc1); b1(o, 0xe9); b1(o, (unsigned int)(31 - b));    /* shr ecx, 31 - b */
+    if (xo == 129 || xo == 417) {
+        b1(o, 0xf7); b1(o, 0xd1);                               /* not ecx */
+    }
+    /* and: crand crandc crnand; or: cror crorc crnor; xor: crxor creqv */
+    b1(o, xo == 257 || xo == 129 || xo == 225 ? 0x21 : xo == 193 || xo == 289 ? 0x31 : 0x09); b1(o, 0xc8);
+    if (xo == 225 || xo == 33 || xo == 289) {
+        b1(o, 0xf7); b1(o, 0xd0);                               /* not eax */
+    }
+    b1(o, 0x83); b1(o, 0xe0); b1(o, 1);                         /* and eax, 1 */
+    b1(o, 0xc1); b1(o, 0xe0); b1(o, (unsigned int)(31 - d));    /* shl eax, 31 - d */
+    merge_cr(o, m);
 }
 
 /* eax = ppc_step(cpu, i, pc); a stop leaves the block */
@@ -345,6 +423,65 @@ static int load_store(struct block_out *b, uint32_t i, uint32_t pc, int n, int s
     return 1;
 }
 
+/* mov rax or rcx, [rbx + field] (8 bytes), and back */
+static void load_field8(struct out *o, int r, uint32_t field)
+{
+    b1(o, 0x48);
+    load_field(o, r, field);
+}
+
+static void store_field8(struct out *o, int r, uint32_t field)
+{
+    b1(o, 0x48);
+    store_field(o, r, field);
+}
+
+/* lfd, stfd and their forms: as load_store, 8 bytes. In the swapping window
+ * the interpreter does the whole instruction. */
+static int load_store_double(struct block_out *b, uint32_t i, uint32_t pc, int store, int update, int indexed)
+{
+    struct out *o = &b->o;
+    int d = D(i), a = A(i);
+    uint8_t *normal, *done;
+    uint32_t rel;
+
+    if (update && a == 0)
+        return 0;       /* an invalid form: the interpreter decides */
+    set_pc(o, pc);
+    load_ra0(o, EAX, a);
+    if (indexed)
+        op_field(o, 0x03, EAX, GPR(B(i)));
+    else if (SIMM(i))
+        op_eax_imm(o, 0x05, SIMM(i));
+    check_address(b, 8);
+    b1(o, 0x89); b1(o, 0xc2);                                       /* mov edx, eax */
+    op_field(o, 0x2b, EDX, F_SWAP_START);                           /* sub edx, [swap_start] */
+    op_field(o, 0x3b, EDX, F_SWAP_SIZE);                            /* cmp edx, [swap_size] */
+    b1(o, 0x0f); b1(o, 0x83);                                       /* jae normal */
+    normal = o->p;
+    b4(o, 0);
+    call_step(b, i, pc);
+    b1(o, 0xe9);                                                    /* jmp done */
+    done = o->p;
+    b4(o, 0);
+    rel = (uint32_t)(o->p - (normal + 4));
+    memcpy(normal, &rel, 4);
+    if (store) {
+        load_field8(o, ECX, FPR(d));
+        b1(o, 0x48); b1(o, 0x0f); b1(o, 0xc9);                      /* bswap rcx */
+        b1(o, 0x49); b1(o, 0x89); b1(o, 0x0c); b1(o, 0x04);         /* mov [r12+rax], rcx */
+    } else {
+        b1(o, 0x49); b1(o, 0x8b); b1(o, 0x0c); b1(o, 0x04);         /* mov rcx, [r12+rax] */
+        b1(o, 0x48); b1(o, 0x0f); b1(o, 0xc9);                      /* bswap rcx */
+        store_field8(o, ECX, FPR(d));
+    }
+    if (update)
+        store_field(o, EAX, GPR(a));
+    rel = (uint32_t)(o->p - (done + 4));
+    memcpy(done, &rel, 4);
+    return 1;
+}
+
 /* bc / bclr / bcctr: what branch_taken decides, then pc. "target" is in
  * eax for the register forms. Ends the block. */
 static void conditional(struct block_out *b, uint32_t bo, uint32_t bi, int use_ctr, uint32_t fall)
@@ -389,6 +526,19 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
         load_field(o, EAX, GPR(a));
         b1(o, 0x69); b1(o, 0xc0); b4(o, SIMM(i));      /* imul eax, eax, imm */
         store_field(o, EAX, GPR(d));
+        return 1;
+    case 8:     /* subfic: imm - rA */
+        mov_imm(o, EAX, SIMM(i));
+        op_field(o, 0x2b, EAX, GPR(a));
+        store_sum_ca(o, d, 0x93);
+        return 1;
+    case 12:    /* addic */
+    case 13:    /* addic. */
+        load_field(o, EAX, GPR(a));
+        op_eax_imm(o, 0x05, SIMM(i));
+        store_sum_ca(o, d, 0x92);
+        if ((i >> 26) == 13)
+            record(o);
         return 1;
     case 10:    /* cmpli */
     case 11:    /* cmpi */
@@ -439,6 +589,19 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
                 store_field_imm(o, F_LR, pc + 4);
             conditional(b, (uint32_t)d, (uint32_t)a, ((i >> 1) & 0x3ff) == 16, pc + 4);
             return 2;
+        case 0: {   /* mcrf */
+            int to = 28 - 4 * (d >> 2), from = 28 - 4 * (a >> 2);
+
+            load_field(o, EAX, F_CR);
+            b1(o, 0xc1); b1(o, 0xe8); b1(o, (unsigned int)from);    /* shr eax, from */
+            b1(o, 0x83); b1(o, 0xe0); b1(o, 15);                    /* and eax, 15 */
+            b1(o, 0xc1); b1(o, 0xe0); b1(o, (unsigned int)to);      /* shl eax, to */
+            merge_cr(o, 15u << to);
+            return 1;
+        }
+        case 33: case 129: case 193: case 225: case 257: case 289: case 417: case 449:
+            cr_logic(o, (i >> 1) & 0x3ff, d, a, rb);
+            return 1;
         }
         return 0;
     case 20: {  /* rlwimi */
@@ -589,6 +752,71 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
                 record(o);
             return 1;
         }
+        case 824:   /* srawi: CA when a negative number loses bits */
+            load_field(o, EAX, GPR(d));
+            b1(o, 0x89); b1(o, 0xc1);                                  /* mov ecx, eax */
+            b1(o, 0xc1); b1(o, 0xf9); b1(o, 31);                       /* sar ecx, 31 */
+            b1(o, 0x81); b1(o, 0xe1); b4(o, (1u << rb) - 1);           /* and ecx, the bits shifted out */
+            b1(o, 0x21); b1(o, 0xc1);                                  /* and ecx, eax */
+            b1(o, 0xf7); b1(o, 0xd9);                                  /* neg ecx: carry unless 0 */
+            b1(o, 0x19); b1(o, 0xc9);                                  /* sbb ecx, ecx */
+            b1(o, 0x81); b1(o, 0xe1); b4(o, XER_CA);                   /* and ecx, CA */
+            store_ca(o);
+            if (rb) {
+                b1(o, 0xc1); b1(o, 0xf8); b1(o, (unsigned int)rb);     /* sar eax, sh */
+            }
+            store_field(o, EAX, GPR(a));
+            if (rc)
+                record(o);
+            return 1;
+        case 26:    /* cntlzw (not lzcnt: old CPUs run it as bsr) */
+            load_field(o, EAX, GPR(d));
+            b1(o, 0x0f); b1(o, 0xbd); b1(o, 0xc0);                     /* bsr eax, eax */
+            b1(o, 0x75); b1(o, 5);                                     /* jnz +5 */
+            mov_imm(o, EAX, 63);
+            b1(o, 0x83); b1(o, 0xf0); b1(o, 31);                       /* xor eax, 31 */
+            store_field(o, EAX, GPR(a));
+            if (rc)
+                record(o);
+            return 1;
+        case 10:    /* addc */
+        case 138:   /* adde */
+        case 202:   /* addze */
+        case 234:   /* addme */
+        case 200:   /* subfze: ~rA + CA */
+        case 232: { /* subfme: ~rA - 1 + CA */
+            unsigned int x = (i >> 1) & 0x3ff;
+
+            load_field(o, EAX, GPR(a));
+            if (x == 200 || x == 232) {
+                b1(o, 0xf7); b1(o, 0xd0);                              /* not eax */
+            }
+            if (x != 10)
+                load_ca(o);
+            if (x == 10 || x == 138) {
+                op_field(o, x == 10 ? 0x03 : 0x13, EAX, GPR(rb));      /* add/adc eax, rB */
+            } else {
+                b1(o, 0x83); b1(o, 0xd0); b1(o, x == 234 || x == 232 ? 0xff : 0);     /* adc eax, -1 or 0 */
+            }
+            store_sum_ca(o, d, 0x92);
+            if (rc)
+                record(o);
+            return 1;
+        }
+        case 8:     /* subfc: rB - rA */
+        case 136:   /* subfe: rB - rA - 1 + CA */
+            load_field(o, EAX, GPR(rb));
+            if (((i >> 1) & 0x3ff) == 136) {
+                load_ca(o);
+                b1(o, 0xf5);                                           /* cmc: x86 subtracts a borrow */
+            }
+            op_field(o, ((i >> 1) & 0x3ff) == 8 ? 0x2b : 0x1b, EAX, GPR(a));       /* sub/sbb eax, rA */
+            store_sum_ca(o, d, 0x93);
+            if (rc)
+                record(o);
+            return 1;
+        case 54: case 86: case 246: case 278: case 470:                /* dcbst dcbf dcbtst dcbt dcbi: nothing */
+            return 1;
         case 954:   /* extsb */
         case 922:   /* extsh */
             load_field(o, EAX, GPR(d));
@@ -601,6 +829,21 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
             load_field(o, EAX, F_CR);
             store_field(o, EAX, GPR(d));
             return 1;
+        case 144: { /* mtcrf */
+            uint32_t m = 0;
+
+            for (int f = 0; f < 8; ++f)
+                if (i >> 12 & (0x80u >> f))
+                    m |= 0xf0000000u >> (4 * f);
+            load_field(o, EAX, GPR(d));
+            if (m == 0xffffffffu) {
+                store_field(o, EAX, F_CR);
+            } else {
+                op_eax_imm(o, 0x25, m);
+                merge_cr(o, m);
+            }
+            return 1;
+        }
         case 339:   /* mfspr */
         case 467: { /* mtspr */
             int spr = ((int)(i >> 16) & 31) | ((int)(i >> 11) & 31) << 5;
@@ -627,6 +870,10 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
         case 183: return load_store(b, i, pc, 4, 1, 0, 1, 1);     /* stwux */
         case 215: return load_store(b, i, pc, 1, 1, 0, 0, 1);     /* stbx */
         case 407: return load_store(b, i, pc, 2, 1, 0, 0, 1);     /* sthx */
+        case 599: return load_store_double(b, i, pc, 0, 0, 1);    /* lfdx */
+        case 631: return load_store_double(b, i, pc, 0, 1, 1);    /* lfdux */
+        case 727: return load_store_double(b, i, pc, 1, 0, 1);    /* stfdx */
+        case 759: return load_store_double(b, i, pc, 1, 1, 1);    /* stfdux */
         }
         return 0;
     }
@@ -644,6 +891,28 @@ static int translate(struct block_out *b, uint32_t i, uint32_t pc)
     case 43: return load_store(b, i, pc, 2, 0, 1, 1, 0);  /* lhau */
     case 44: return load_store(b, i, pc, 2, 1, 0, 0, 0);  /* sth */
     case 45: return load_store(b, i, pc, 2, 1, 0, 1, 0);  /* sthu */
+    case 50: return load_store_double(b, i, pc, 0, 0, 0); /* lfd */
+    case 51: return load_store_double(b, i, pc, 0, 1, 0); /* lfdu */
+    case 54: return load_store_double(b, i, pc, 1, 0, 0); /* stfd */
+    case 55: return load_store_double(b, i, pc, 1, 1, 0); /* stfdu */
+    case 63:
+        if (i & 1)
+            return 0;
+        switch ((i >> 1) & 0x3ff) {
+        case 72:    /* fmr */
+        case 40:    /* fneg */
+        case 264:   /* fabs */
+        case 136:   /* fnabs */
+            load_field8(o, EAX, FPR(rb));
+            if (((i >> 1) & 0x3ff) != 72) {     /* btc, btr, bts rax, 63 */
+                unsigned int bt = ((i >> 1) & 0x3ff) == 40 ? 0xf8 : ((i >> 1) & 0x3ff) == 264 ? 0xf0 : 0xe8;
+
+                b1(o, 0x48); b1(o, 0x0f); b1(o, 0xba); b1(o, bt); b1(o, 63);
+            }
+            store_field8(o, EAX, FPR(d));
+            return 1;
+        }
+        return 0;
     }
     return 0;
 }
@@ -666,14 +935,15 @@ static int ends_block(uint32_t i)
     return 0;
 }
 
-static struct entry *compile(struct jit *j, struct ppc_cpu *cpu, uint32_t pc)
+/* now: the generation read before this */
+static struct entry *compile(struct jit *j, struct ppc_cpu *cpu, uint32_t pc, unsigned int now)
 {
     struct block_out b;
     struct out *o = &b.o;
     struct entry *e = &j->table[(pc >> 2) & ((1u << TABLE_BITS) - 1)];
-    uint32_t at = pc, count = 0;
+    uint32_t at = pc, count = 0, words[MAX_BLOCK];
 
-    if ((size_t)(j->free - j->code) + BLOCK_ROOM > CODE_BYTES)
+    if ((size_t)(j->free - j->code) + BLOCK_ROOM + WORDS_ROOM > CODE_BYTES)
         return 0;
     b.o.p = j->free;
     b.nexits = b.nfaults = 0;
@@ -689,7 +959,7 @@ static struct entry *compile(struct jit *j, struct ppc_cpu *cpu, uint32_t pc)
         if ((uint64_t)at + 4 > cpu->size)
             break;
         i = ppc_read32(cpu, at);
-        ++count;
+        words[count++] = __builtin_bswap32(i);
         r = translate(&b, i, at);
         if (r == 0) {
             call_step(&b, i, at);
@@ -725,11 +995,26 @@ static struct entry *compile(struct jit *j, struct ppc_cpu *cpu, uint32_t pc)
         b1(o, 0x48); b1(o, 0xb8); b8(o, (uint64_t)(uintptr_t)fault);  /* mov rax, fault */
         b1(o, 0xff); b1(o, 0xd0);                                     /* call rax */
     }
+    o->p = (uint8_t *)(((uintptr_t)o->p + 3) & ~(uintptr_t)3);
+    memcpy(o->p, words, 4 * count);
     e->pc = pc;
-    e->count = count;
-    e->code = (block_fn)(void *)j->free;
-    j->free = (uint8_t *)(((uintptr_t)o->p + 15) & ~(uintptr_t)15);
+    e->generation = now;
+    e->code = (uint32_t)(j->free - j->code);
+    e->count = (uint16_t)count;
+    e->words = (uint16_t)((o->p - j->free) / 4);
+    j->free = (uint8_t *)(((uintptr_t)o->p + 4 * count + 15) & ~(uintptr_t)15);
     return e;
+}
+
+/* After a flush: is e still the translation of what is in memory? */
+static int unchanged(const struct jit *j, const struct ppc_cpu *cpu, struct entry *e, unsigned int now)
+{
+    uint32_t bytes = 4u * e->count;
+
+    if ((uint64_t)e->pc + bytes > cpu->size || memcmp(j->code + e->code + 4u * e->words, cpu->base + e->pc, bytes))
+        return 0;
+    e->generation = now;
+    return 1;
 }
 
 int ppc_jit_depth(struct ppc_cpu *cpu, int set)
@@ -741,11 +1026,11 @@ int ppc_jit_depth(struct ppc_cpu *cpu, int set)
     return j->depth;
 }
 
+/* Only when no block is running. */
 static void drop_all(struct jit *j)
 {
     memset(j->table, 0, sizeof(j->table));
-    if (j->depth == 0)
-        j->free = j->code;
+    j->free = j->code;
 }
 
 int ppc_jit_run(struct ppc_cpu *cpu, uint64_t *done, uint64_t limit)
@@ -758,17 +1043,12 @@ int ppc_jit_run(struct ppc_cpu *cpu, uint64_t *done, uint64_t limit)
         struct entry *e;
         unsigned int now = __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
 
-        if (now != j->generation) {
-            j->generation = now;
-            drop_all(j);
-        }
         e = &j->table[(pc >> 2) & ((1u << TABLE_BITS) - 1)];
-        if (!e->code || e->pc != pc) {
-            e = compile(j, cpu, pc);
+        if (e->pc != pc || !e->count || (e->generation != now && !unchanged(j, cpu, e, now))) {
+            e = compile(j, cpu, pc, now);
             if (!e && j->depth == 0) {
                 drop_all(j);
-                j->free = j->code;
-                e = compile(j, cpu, pc);
+                e = compile(j, cpu, pc, now);
             }
             if (!e) {
                 /* no room while blocks run below: this one interpreted */
@@ -788,7 +1068,7 @@ int ppc_jit_run(struct ppc_cpu *cpu, uint64_t *done, uint64_t limit)
 
             ++j->depth;
             in_jit = 1;
-            r = e->code(cpu);
+            r = ((block_fn)(void *)(j->code + e->code))(cpu);
             in_jit = outer;
             --j->depth;
         }

@@ -16,7 +16,7 @@
 #define W3DN_VERSION 3      /* 2: V4 vertex arrays, culling; 3: w3dn_current_color */
 
 #define W3DN_CONTEXT_BYTES 512
-#define W3DN_TEXTURE_BYTES 128
+#define W3DN_TEXTURE_BYTES 192
 
 /* the ring and, after it, room for answers */
 #define W3DN_RING_BYTES (256u * 1024u)

@@ -358,19 +358,86 @@ static void fpscr_update(struct ppc_cpu *cpu, uint32_t raised)
     cpu->fpscr = f;
 }
 
+/* The host's rounding modes for FPSCR[RN] */
+static const int modes[4] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
+
 static void set_rounding(struct ppc_cpu *cpu)
 {
-    static const int modes[4] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
-
     fesetround(modes[cpu->fpscr & 3]);
 }
 
-/* What the host raised since the last feclearexcept, as FPSCR bits. */
-static uint32_t host_flags(void)
+/* An operation of the host's between host_begin (which sets the rounding
+ * mode, or keeps it for -1, and clears the exception flags) and host_flags.
+ * On x86-64 all arithmetic here is SSE, and one access to MXCSR does what
+ * takes the C library's functions many, as they do the x87 unit too. Only
+ * the C library's fma, on a CPU without that instruction, may calculate
+ * with the x87 unit: for it, x87 is set, and the functions are used. So on
+ * such a CPU both units have the same rounding mode between instructions
+ * (host_keep_x87).
+ * KEEP goes around each operation, on its operands and its result: the
+ * compiler does not move the operation over it. */
+#ifdef __x86_64__
+#define HOST_MXCSR 1
+#define MXCSR_FLAGS 0x3fu       /* FE_INVALID and the others, and denormal operand */
+#define MXCSR_MODE 0x6000u      /* FE_TOWARDZERO and the others, << 3 */
+#define KEEP(v) __asm__ volatile("" : "+x"(v))
+#define HOST_FMA (__builtin_cpu_supports("fma") != 0)
+
+static inline uint32_t get_mxcsr(void)
 {
+    uint32_t v;
+
+    __asm__ volatile("stmxcsr %0" : "=m"(v) : : "memory");
+    return v;
+}
+
+static inline void set_mxcsr(uint32_t v)
+{
+    __asm__ volatile("ldmxcsr %0" : : "m"(v) : "memory");
+}
+#else
+#define KEEP(v) ((void)0)
+#endif
+
+static inline void host_begin(int mode, int x87)
+{
+#ifdef HOST_MXCSR
+    if (!x87) {
+        uint32_t v = get_mxcsr();
+
+        set_mxcsr(mode < 0 ? v & ~MXCSR_FLAGS : (v & ~(MXCSR_FLAGS | MXCSR_MODE)) | (uint32_t)mode << 3);
+        return;
+    }
+#else
+    (void)x87;
+#endif
+    if (mode >= 0)
+        fesetround(mode);
+    feclearexcept(FE_ALL_EXCEPT);
+}
+
+/* After host_begin(mode, 0) that sets the program's own mode. */
+static inline void host_keep_x87(int mode)
+{
+#ifdef HOST_MXCSR
+    if (!HOST_FMA && fegetround() != mode)      /* the x87 unit's */
+        fesetround(mode);
+#else
+    (void)mode;
+#endif
+}
+
+/* What the host raised since host_begin, as FPSCR bits. */
+static inline uint32_t host_flags(int x87)
+{
+#ifdef HOST_MXCSR
+    int e = x87 ? fetestexcept(FE_ALL_EXCEPT) : (int)(get_mxcsr() & FE_ALL_EXCEPT);
+#else
     int e = fetestexcept(FE_ALL_EXCEPT);
+#endif
     uint32_t f = 0;
 
+    (void)x87;
     if (e & FE_OVERFLOW)
         f |= FP_OX;
     if (e & FE_UNDERFLOW)
@@ -393,18 +460,170 @@ static uint64_t quiet(uint64_t b)
  * their upper fraction bits, everything else is rounded in the mode. */
 static uint64_t round_single(uint64_t b)
 {
+    double d = as_double(b);
+
     if (is_nan(b))
         return b & 0xffffffffe0000000ull;
-    return bits_of((double)(float)as_double(b));
+    KEEP(d);
+    d = (double)(float)d;
+    KEEP(d);
+    return bits_of(d);
 }
+
+/* a * c + b, rounded once. x87: with the C library's */
+static inline double host_fma(double a, double c, double b, int x87)
+{
+#ifdef HOST_MXCSR
+    if (!x87) {
+        __asm__("vfmadd213sd %2, %1, %0" : "+x"(a) : "x"(c), "x"(b));
+        return a;
+    }
+#else
+    (void)x87;
+#endif
+    return fma(a, c, b);
+}
+
+/* The usual operands, calculated without the host's flags: r and raised as
+ * arith has them, or 0 where this is not proved exact and arith goes its
+ * long way. Only with the host in round to nearest and FPSCR as well.
+ * Everything is plain arithmetic of doubles, and must stay as it is written:
+ * not on hosts where the compiler may make a * b + c one operation. */
+#if defined(HOST_MXCSR) && !defined(__FMA__) && !defined(__FMA4__) && !defined(__FAST_MATH__)
+#define ARITH_FAST 1
+
+/* 0, or a normal number that a single can hold */
+static inline int fast_single(uint64_t b)
+{
+    return !(b << 1) || (!(b & 0x1fffffffu) && (uint32_t)(b >> 52 & 0x7ff) - 897 < 254);
+}
+
+/* 0, or a double far from both ends: 2^-823 to 2^777 */
+static inline int fast_double(uint64_t b)
+{
+    return !(b << 1) || (uint32_t)(b >> 52 & 0x7ff) - 200 < 1600;
+}
+
+/* What s = a + b lost: exact (Knuth), as nothing here overflows. */
+static inline double sum_error(double a, double b, double s)
+{
+    double t = s - a;
+
+    return (a - (s - t)) + (b - t);
+}
+
+/* What p = a * b lost: exact (Dekker) in fast_double's range. */
+static inline double product_error(double a, double b, double p)
+{
+    double ah = a * 134217729.0, bh = b * 134217729.0, al, bl;     /* 2^27 + 1 */
+
+    ah -= ah - a;
+    bh -= bh - b;
+    al = a - ah;
+    bl = b - bh;
+    return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+}
+
+static inline int arith_fast(enum fop op, uint64_t a, uint64_t b, uint64_t c, int single, uint64_t *result,
+                             uint32_t *raised)
+{
+    double x = as_double(a), y = as_double(b), z = as_double(c), r, lost;
+    uint64_t magnitude;
+
+    if (op == F_SUB || op == F_MSUB || op == F_NMSUB)
+        y = -y;
+    if (single) {
+        float f;
+
+        if (!fast_single(a) || !fast_single(b) || !fast_single(c))
+            return 0;       /* an operand the instruction has not is 0 */
+        switch (op) {
+        case F_MUL:         /* 48 bits: exact in a double */
+            r = x * z;
+            lost = 0;
+            break;
+        case F_ADD:
+        case F_SUB:         /* rounded twice is as once: 53 bits are more than 2 * 24 + 1 */
+            r = x + y;
+            lost = sum_error(x, y, r);
+            break;
+        case F_DIV:         /* the same; exact if the single times y is x again */
+            if (is_zero(b))
+                return 0;
+            r = x / y;
+            f = (float)r;
+            lost = (double)f * y - x;
+            if (lost == 0)
+                r = f;
+            break;
+        case F_MADD:
+        case F_MSUB:
+        case F_NMADD:
+        case F_NMSUB: {     /* the sum rounded to odd: the last bit set if anything was lost */
+            double p = x * z;
+
+            r = p + y;
+            lost = sum_error(p, y, r);
+            if (lost != 0 && !(bits_of(r) & 1))
+                r = as_double(bits_of(r) + ((lost > 0) == (r > 0) ? 1 : -1ull));
+            break;
+        }
+        default:
+            return 0;
+        }
+        /* 0, or from 2^-126 to below 2^127: no underflow or overflow */
+        magnitude = bits_of(r) & 0x7fffffffffffffffull;
+        if (magnitude ? magnitude < 0x3810000000000000ull || magnitude >= 0x47e0000000000000ull : lost != 0)
+            return 0;
+        f = (float)r;
+        *raised = lost != 0 || (double)f != r ? FP_XX | FP_FI : 0;
+        r = f;
+    } else {
+        if (!fast_double(a) || !fast_double(b) || !fast_double(c))
+            return 0;
+        switch (op) {
+        case F_ADD:
+        case F_SUB:
+            r = x + y;
+            lost = sum_error(x, y, r);
+            break;
+        case F_MUL:
+            r = x * z;
+            if (is_zero(bits_of(r)) ? !is_zero(a) && !is_zero(c) : !fast_double(bits_of(r)))
+                return 0;
+            lost = product_error(x, z, r);
+            break;
+        default:
+            return 0;
+        }
+        *raised = lost != 0 ? FP_XX | FP_FI : 0;
+    }
+    *result = bits_of(r) ^ (uint64_t)(op == F_NMADD || op == F_NMSUB) << 63;
+    return 1;
+}
+#endif
 
 /* One arithmetic instruction: frD = op(a, b, c), FPSCR updated. */
 static uint64_t arith(struct ppc_cpu *cpu, enum fop op, uint64_t a, uint64_t b, uint64_t c, int single)
 {
     uint32_t raised = 0;
     uint64_t r;
-    double x = as_double(a), y = as_double(b), z = as_double(c);
+    double x = as_double(a), y = as_double(b), z = as_double(c), v;
     int fused = op >= F_MADD && op <= F_NMSUB;
+#ifdef HOST_MXCSR
+    int x87 = fused && !HOST_FMA;
+#else
+    int x87 = 0;
+#endif
+
+#ifdef ARITH_FAST
+    /* RN to nearest and no exception enabled; the host's mode is looked at
+     * as well, as a nested run may have left another one */
+    if ((single ? op <= F_DIV || fused : op <= F_MUL) &&
+        !(cpu->fpscr & (3 | FP_VE | FP_OE | FP_UE | FP_ZE | FP_XE)) && !(get_mxcsr() & MXCSR_MODE) &&
+        arith_fast(op, a, b, c, single, &r, &raised))
+        goto classify;
+#endif
 
     /* signalling NaNs and invalid operations */
     if (is_snan(a) || ((op != F_SQRT && op != F_RES && op != F_RSQRTE) && is_snan(b)) ||
@@ -468,38 +687,43 @@ static uint64_t arith(struct ppc_cpu *cpu, enum fop op, uint64_t a, uint64_t b, 
      * program's mode gives the correctly rounded single result; double has
      * more than 2 * 24 + 2 bits. The truncated value also tells whether the
      * exact result was tiny, which PowerPC decides before rounding. */
-    if (single)
-        fesetround(FE_TOWARDZERO);
-    feclearexcept(FE_ALL_EXCEPT);
+    host_begin(single ? FE_TOWARDZERO : -1, x87);
+    KEEP(x);
+    KEEP(y);
+    KEEP(z);
     switch (op) {
-    case F_ADD: r = bits_of(x + y); break;
-    case F_SUB: r = bits_of(x - y); break;
-    case F_MUL: r = bits_of(x * z); break;
-    case F_DIV: r = bits_of(x / y); break;
-    case F_SQRT: r = bits_of(sqrt(y)); break;
-    case F_RES: r = bits_of(1.0 / y); break;
-    case F_RSQRTE: r = bits_of(1.0 / sqrt(y)); break;
-    case F_MADD: r = bits_of(fma(x, z, y)); break;
-    case F_MSUB: r = bits_of(fma(x, z, -y)); break;
-    case F_NMADD: r = bits_of(fma(x, z, y)) ^ (1ull << 63); break;
-    default: r = bits_of(fma(x, z, -y)) ^ (1ull << 63); break;
+    case F_ADD: v = x + y; break;
+    case F_SUB: v = x - y; break;
+    case F_MUL: v = x * z; break;
+    case F_DIV: v = x / y; break;
+    case F_SQRT: v = sqrt(y); break;
+    case F_RES: v = 1.0 / y; break;
+    case F_RSQRTE: v = 1.0 / sqrt(y); break;
+    case F_MADD:
+    case F_NMADD: v = host_fma(x, z, y, x87); break;
+    default: v = host_fma(x, z, -y, x87); break;
     }
+    KEEP(v);
+    r = bits_of(v);
+    if (op == F_NMADD || op == F_NMSUB)
+        r ^= 1ull << 63;
     if (single) {
-        int lost = fetestexcept(FE_INEXACT) != 0;
+        uint32_t f = host_flags(x87);
         uint64_t magnitude;
 
-        raised |= host_flags() & ~(FP_UX | FP_OX);
-        set_rounding(cpu);
-        if (lost && !is_nan(r) && !is_inf(r) && !is_zero(r))
+        raised |= f & ~(FP_UX | FP_OX);
+        if ((f & FP_XX) && !is_nan(r) && !is_inf(r) && !is_zero(r))
             r |= 1;
         magnitude = r & 0x7fffffffffffffffull;
-        feclearexcept(FE_ALL_EXCEPT);
+        host_begin(modes[cpu->fpscr & 3], x87);
+        if (!x87)
+            host_keep_x87(modes[cpu->fpscr & 3]);
         r = round_single(r);
-        raised |= host_flags() & ~FP_UX;
+        raised |= host_flags(x87) & ~FP_UX;
         if ((raised & FP_XX) && magnitude < 0x3810000000000000ull)    /* below 2^-126, zero included */
             raised |= FP_UX;
     } else {
-        raised |= host_flags();
+        raised |= host_flags(x87);
     }
     if (raised & FP_VX_ALL) {
         r = DEFAULT_NAN;
@@ -566,7 +790,6 @@ static uint64_t convert_to_int(struct ppc_cpu *cpu, uint64_t b, int toward_zero)
     } else {
         double r;
 
-        feclearexcept(FE_ALL_EXCEPT);
         r = toward_zero ? trunc(d) : nearbyint(d);
         if (r > 2147483647.0) {
             raised |= FP_VXCVI;
@@ -766,8 +989,11 @@ static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint3
     case 1:     /* the native call */
         cpu->pc = next;
         if (cpu->native) {
-            int r = cpu->native(cpu, i & 0x03ffffffu);
+            int r;
 
+            cpu->call_pc = pc, cpu->in_call = 1;
+            r = cpu->native(cpu, i & 0x03ffffffu);
+            cpu->in_call = 0;
             if (r) {
                 cpu->stop_value = r;
                 return PPC_NATIVE;
@@ -825,8 +1051,11 @@ static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint3
     case 17:    /* sc */
         cpu->pc = next;
         if (cpu->syscall) {
-            int r = cpu->syscall(cpu);
+            int r;
 
+            cpu->call_pc = pc, cpu->in_call = 1;
+            r = cpu->syscall(cpu);
+            cpu->in_call = 0;
             if (r) {
                 cpu->stop_value = r;
                 return PPC_SYSCALL;
@@ -1222,9 +1451,9 @@ static inline __attribute__((always_inline)) int step(struct ppc_cpu *cpu, uint3
                 uint64_t b = f[B(i)];
                 uint32_t raised = is_snan(b) ? FP_VXSNAN : 0;
 
-                feclearexcept(FE_ALL_EXCEPT);
+                host_begin(-1, 0);
                 f[d] = is_nan(b) ? round_single(quiet(b)) : round_single(b);
-                raised |= host_flags();
+                raised |= host_flags(0);
                 cpu->fpscr &= ~(FP_FR | FP_FI | FP_FPRF);
                 fpscr_update(cpu, raised & ~FP_FI);
                 cpu->fpscr |= fp_class(f[d], 1) << 12 | (raised & FP_FI);
@@ -1307,16 +1536,25 @@ enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
     uint64_t done = 0;
     volatile uint32_t current = cpu->pc;
     enum ppc_stop why = PPC_LIMIT;
-    int outer_in_jit = in_jit;
+    int outer_in_jit = in_jit, outer_in_call = cpu->in_call;
 #ifdef PPC_JIT
     int depth = cpu->jit ? ppc_jit_depth(cpu, -1) : 0;
 #endif
 
     in_jit = 0;
+    cpu->in_call = 0;       /* a handler that runs PPC code: this run's faults are its own */
     fault_exit = &here;
     if (setjmp(here)) {
-        /* the JIT keeps pc at the instruction; the interpreter has it in current */
-        cpu->pc = in_jit || cpu->jit ? cpu->pc : current;
+        /* The JIT keeps pc at the instruction; the interpreter has it in
+         * current. A native call or sc has set pc behind itself before its
+         * handler ran: a fault in the handler puts it back at the call, with
+         * the JIT as without. (With the JIT it stayed behind, and the daemon,
+         * which maps the emulator's memory again and goes on, left the call out.) */
+        if (cpu->in_call)
+            cpu->pc = cpu->call_pc;
+        else
+            cpu->pc = in_jit || cpu->jit ? cpu->pc : current;
+        cpu->in_call = outer_in_call;
         in_jit = outer_in_jit;
 #ifdef PPC_JIT
         if (cpu->jit)
@@ -1354,6 +1592,7 @@ enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit)
     /* a stop at an instruction counts it if it was a call that ran */
     cpu->instructions += done;
     in_jit = outer_in_jit;
+    cpu->in_call = outer_in_call;
     fault_exit = outer;
     return why;
 }

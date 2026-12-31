@@ -1015,6 +1015,42 @@ uint32_t call_68k(struct task *t, uint32_t kind, uint32_t args, uint32_t a, uint
             a0, text_at(a0, s2, sizeof(s2)), a1, text_at(a1, s3, sizeof(s3)));
     }
 
+    /* exec's WaitPort on a port that signals another 68k task than the one
+     * this call runs in: the Wait inside it would never end, since the
+     * signal goes to the port's task. A program's PPC tasks share the ports
+     * the first of them made: Wipeout 2097's sound task waits for
+     * audio.device's replies at ports of the main task, and counts on the
+     * reply being there already (with Paula both channels of a pair end
+     * together). Here the port is watched instead, and the message at its
+     * head is the result, as WaitPort's. */
+    if (kind == AMITHLON_PPC_RUN68K && (int32_t)rd32(args + PPC_ARGS_OFFSET) == -384 &&
+        rd32(args + PPC_ARGS_CODE) == sysbase) {
+        uint32_t port = rd32(args + PPC_ARGS_REGS + 32), runs_in;
+
+        lock();
+        runs_in = t->block ? t->block : server_block;
+        runs_in = runs_in ? rd32(runs_in + offsetof(struct amithlon_ppc_call, task)) : 0;
+        unlock();
+        if (port > 0x1000 && runs_in && (rd8(port + 14) & 3) == 0 && rd32(port + 16) != runs_in) {
+            static int told;
+            uint32_t head;
+
+            if (!told++)
+                say("task %u: WaitPort(0x%08x): the port signals the 68k task 0x%08x, the call would run in 0x%08x: "
+                    "the port is watched\n", t->id, port, rd32(port + 16), runs_in);
+            while (!t->quit && control_address) {
+                head = rd32(port + 20);
+                if (head && rd32(head)) {
+                    wr32(args + PPC_ARGS_REGS, head);
+                    if (tracing)
+                        say("task %u: 68k returns d0 %08x (the port was watched)\n", t->id, head);
+                    return 0;
+                }
+                usleep(1000);
+            }
+        }
+    }
+
     lock();
     if (t->block) {
         block = t->block;
