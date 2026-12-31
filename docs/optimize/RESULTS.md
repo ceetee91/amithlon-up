@@ -53,6 +53,8 @@ Two things looked like regressions and were not:
   without the native integer ones, with blocks dropped at a flush). In a stalled run the PPC trace is the same as in a
   good one up to the first task's last `RunPPC returns`; the 68k side then never starts the second task. See
   BUG-REG-1. Whether the new build stalls more often is not settled by these counts.
+  **Fixed since** (see the register): the second program to open `powerpc.library` during its first open was turned
+  away. 12 of 12 starts with the fix.
 - **Engine and WarpTest stayed at the screen-mode requester.** The test's click comes 8 s after the start and
   sometimes before the requester; the old build missed it too.
 

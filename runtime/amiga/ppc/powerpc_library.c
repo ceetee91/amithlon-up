@@ -574,16 +574,28 @@ static void AmithlonKernel(volatile struct amithlon_ppc_kernel *k R(a0))
  * message for a packet (alert 87000004). On real WarpOS the library is
  * resident and an open does no I/O. So the messages waiting at the port are
  * set aside while the library gets ready, and put back in their order. (Not
- * in a process of its own: amithlon-ppc keeps the task that opened it.) */
+ * in a process of its own: amithlon-ppc keeps the task that opened it.)
+ *
+ * Getting ready waits (the file, the server's start), and a wait lets other
+ * tasks run even in OpenLibrary's Forbid(). A second program that opened the
+ * library meanwhile found it "not to be had" and gave up: wipEout 2097
+ * started while AmiDock's first open was under way, and ended without a
+ * word, one start in three. So the others wait here until the first is done. */
+static struct SignalSemaphore ready_lock;
+
 static int ready(void)
 {
     struct Process *me = (struct Process *)FindTask(0);
     struct List aside;
     struct Node *n;
-    int result;
 
-    if (state)
+    if (state > 0)
+        return 1;
+    ObtainSemaphore(&ready_lock);
+    if (state) {
+        ReleaseSemaphore(&ready_lock);
         return state > 0;
+    }
     aside.lh_Head = (struct Node *)&aside.lh_Tail;
     aside.lh_Tail = 0;
     aside.lh_TailPred = (struct Node *)&aside.lh_Head;
@@ -593,7 +605,7 @@ static int ready(void)
             AddTail(&aside, n);
         Permit();
     }
-    result = ready_here();
+    ready_here();
     if (aside.lh_Head->ln_Succ) {
         Forbid();
         while ((n = RemTail(&aside)) != 0)
@@ -601,7 +613,8 @@ static int ready(void)
         Permit();
         Signal(&me->pr_Task, 1ul << me->pr_MsgPort.mp_SigBit);
     }
-    return result;
+    ReleaseSemaphore(&ready_lock);
+    return state > 0;
 }
 
 static struct Library *LibOpen(struct PPCBase *b R(a6))
@@ -703,6 +716,7 @@ static struct Library *LibInit(struct PPCBase *b R(d0), BPTR segments R(a0), str
     b->library.lib_Revision = REVISION;
     b->library.lib_IdString = (APTR)id;
     InitSemaphore(&lock);
+    InitSemaphore(&ready_lock);
     pendings.mlh_Head = (struct MinNode *)&pendings.mlh_Tail;
     pendings.mlh_Tail = 0;
     pendings.mlh_TailPred = (struct MinNode *)&pendings.mlh_Head;

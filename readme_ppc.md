@@ -452,6 +452,7 @@ In Amithlon under QEMU:
 | carry_test (in Amithlon) | 264,000 cases, 0 wrong (119,024 wrong before the fix) |
 | warpos_test | 20/20 |
 | powerup_test (with the hook checks) | 32/32 |
+| open2 (in Amithlon, before anything else opens powerpc.library): two programs open it at once | PASS |
 
 ### Software
 

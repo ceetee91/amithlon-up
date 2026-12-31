@@ -1,7 +1,7 @@
 # Bug register
 
-Suspected bugs noticed during the optimisation assessment (branch `optimize`, 2026-12-31). **None was fixed.** This is
-for review.
+Suspected bugs noticed during the optimisation assessment (branch `optimize`, 2026-12-31). **None was fixed** at first; the ones fixed since, at the user's word, are
+marked **FIXED** with what was done.
 
 - File:line, the scenario and what was checked are in the area report named by the ID prefix: JIT =
   [jit-translator.md](jit-translator.md), CPU/XC = [ppc-core-and-crossing.md](ppc-core-and-crossing.md), R3D =
@@ -116,7 +116,7 @@ None was fixed. Details are in [RESULTS.md](RESULTS.md) where named.
 
 | ID | What | Confidence | Severity |
 |---|---|---|---|
-| BUG-REG-1 | wipEout 2097 (WarpOS) sometimes never opens its setup window: after the first PPC task's last `RunPPC returns` the 68k side does not start the second task; PPC and emulator are idle. Old build 2 of 13 starts, new build and variants 13 of 35 | run | medium-high; may be BUG-XC-1 |
+| BUG-REG-1 | **FIXED.** wipEout 2097 (WarpOS) sometimes never opened its setup window. Cause: `powerpc.library` was "not to be had" for a second program that opened it while the first open was still getting ready (AmiDock's, at Workbench's start); wipEout then ended without a word. Later openers now wait. `tests/ppc/open2.c` fails with the old library and passes with the new; wipEout started 12 of 12 times (before: 13 of 35 failed). Not BUG-XC-1 | run | was medium-high |
 | BUG-REG-2 | `int_loop` 30-40 % slower with the new JIT in Amithlon under QEMU only; cause unknown (RESULTS.md) | run | open question, needs a real PC |
 | BUG-REG-3 | `build/agl/es2_test` is not rebuilt by `amiga/gl/build.sh` (dated 26 Dec) and fails "the dispatch table" 23/24 on old and new alike | run | test only |
 | BUG-REG-4 | `tests/ppc/run_aminet.sh pup`: the boot disk is now too full for its files (`No Free Blocks` for small.lha) | run | test only |
