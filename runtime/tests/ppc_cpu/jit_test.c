@@ -430,7 +430,8 @@ static void sequences(int count)
     long stops[8] = {0}, skipped = 0;
 
     for (int t = 0; t < count; ++t) {
-        uint32_t code = CODE + rnd() % 256 * 4, p = code;
+        /* one in four over the end of a page, where a block ends */
+        uint32_t code = rnd() % 4 ? CODE + rnd() % 256 * 4 : CODE + 0x1000 - 4 * (1 + rnd() % 40), p = code;
         int n = 1 + (int)(rnd() % 70);
 
         for (int k = 0; k < n; ++k, p += 4) {

@@ -370,6 +370,7 @@ The settings below are kernel command-line options:
 | `amithlon.3d=0` | on | No Warp3D/GL renderer in amithlon-gl |
 | `amithlon.trace3d=1` | off | Log Warp3D state changes, texture uploads (format, size, mean colour) and samples of vertices; after 100 Z clears, whether 24 Z-tested batches drew anything, and if not, whether they would without the Z test or the scissor |
 | `amithlon.gl_trace=N` | 0 | Log the first N GL calls (otherwise each function's first call only) |
+| `amithlon.count3d=N` | 0 | Every N frames, log what the 3D renderer did for them: batches, draws, triangles, states, texture uploads, loads of the bitmap, readbacks, Z clears, glFinish calls |
 | `amithlon.sound_trace` | off | Log the sound driver's opens, mmaps, closes and ioctls on /dev/dsp0 and /dev/mixer0 with their results; after a failed open, the processes that may hold the card |
 | `amithlon.ppc_nojit` | JIT | Run PPC code in the interpreter only |
 | `amithlon.ppc_sigstorm=USEC` | off | For testing: the daemon sends the emulator a signal 63 every USEC microseconds besides the ones that carry ring entries, so that signals come in the middle of native calls far more often (the signal handler race above) |
@@ -389,10 +390,13 @@ faster and never gets stuck:
 | Test | What | Command |
 |---|---|---|
 | tests/ppc_cpu | the PPC CPU against qemu-powerpc: C programs and random instructions, interpreted and JIT | `HOST=x86_64 JIT=1 sh tests/ppc_cpu/run.sh` |
+| tests/ppc_cpu/fp_test, jit_test | the FPU against the code before its short path (results and FPSCR); the JIT against the interpreter on single instructions, loads and stores at the edges, random sequences and flushes. Built and run by run.sh; x86-64 only | `HOST=x86_64 JIT=1 sh tests/ppc_cpu/run.sh` |
 | tests/ppc_cpu/swap_test | the byte-swapping window, interpreted and JIT | `cc -O2 -o swap_test tests/ppc_cpu/swap_test.c userspace/ppc/ppc_cpu.c userspace/ppc/ppc_jit.c -lm && ./swap_test && ./swap_test --jit` (in runtime/) |
 | tests/ppc_host | real 68k PPC programs on Musashi with exec/dos in C and the real libraries; jobs in parallel | `sh tests/ppc_host/build.sh && tests/ppc_host/run_jobs.py --out build/host-jobs tests/ppc_host/jobs_aminet.txt` |
 | tests/gl_stream | GL commands through the encoders into glstream.c on llvmpipe | `sh tests/gl_stream/run.sh` |
 | tests/w3d_host | Warp3D's renderer on llvmpipe | `sh tests/w3d_host/run.sh` |
+| tests/w3d_host/pictures.sh | 252 pictures of the renderer, byte for byte against `pictures.txt` (recorded on llvmpipe of Mesa 25.0.7; `--record` writes it again); `--counts N` prints the counters | `sh tests/w3d_host/pictures.sh` |
+| tests/w3d_compare/ring_run.sh | what warp3d_native.c writes into the ring for a scripted run of calls, against `ring-expected.txt`; with an older warp3d_native.c as argument, old against new with pictures | `sh tests/w3d_compare/ring_run.sh` |
 | tests/w3d_compare | our Warp3D.library against the original 4.2 with its Permedia2 driver: the same calls, results and drawing compared; intended differences and open gaps are in `known-differences.txt`; needs `amiga/warp3d/build.sh` first | `sh tests/w3d_compare/run.sh` |
 
 In Amithlon under QEMU:

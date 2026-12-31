@@ -109,3 +109,23 @@ for review.
 |---|---|---|---|
 | BUG-M-1 | `tests/ppc_host/build.sh` no longer builds on macOS: `include/amithlon_fb_abi.h:21` includes `<linux/types.h>`, reached from `ppc_daemon.c:38` since commit 995abd6 | run | host tests on the Mac |
 | BUG-M-3 | On an arm64 host, 2 of 3000 random FP cases differ from qemu (`frsp.` flags, sign of zero from `fnmsub`); the x86-64 build had none | run | Mac test harness only |
+
+## Found while implementing and testing (2026-12-31)
+
+None was fixed. Details are in [RESULTS.md](RESULTS.md) where named.
+
+| ID | What | Confidence | Severity |
+|---|---|---|---|
+| BUG-REG-1 | wipEout 2097 (WarpOS) sometimes never opens its setup window: after the first PPC task's last `RunPPC returns` the 68k side does not start the second task; PPC and emulator are idle. Old build 2 of 13 starts, new build and variants 13 of 35 | run | medium-high; may be BUG-XC-1 |
+| BUG-REG-2 | `int_loop` 30-40 % slower with the new JIT in Amithlon under QEMU only; cause unknown (RESULTS.md) | run | open question, needs a real PC |
+| BUG-REG-3 | `build/agl/es2_test` is not rebuilt by `amiga/gl/build.sh` (dated 26 Dec) and fails "the dispatch table" 23/24 on old and new alike | run | test only |
+| BUG-REG-4 | `tests/ppc/run_aminet.sh pup`: the boot disk is now too full for its files (`No Free Blocks` for small.lha) | run | test only |
+| BUG-REG-5 | Demo recipes with `presskey 8 click ...` miss the screen-mode requester when the program opens it later (Engine, WarpTest; old and new) | run | test only |
+| BUG-REG-6 | `rundone`'s line "asking for the sync" is sometimes missing from out.txt (old and new) | run | test only |
+| BUG-REG-7 | `trace_all()` in `glstream.c` reads only 1023 characters of `/proc/cmdline`: `amithlon.gl_trace` is missed on a longer line | read | low |
+| BUG-REG-8 | `tests/ppc_host/build.sh` fails with x86_64-linux-gnu-gcc 14: `-Werror=format-truncation` at `host_dos.c:865` | run | test only |
+| BUG-REG-9 | Uninitialised padding goes into the 3D ring: 4 bytes after each R3D_STATE, up to 3 in R3D_WRITE | run | harmless; upsets byte comparisons |
+| BUG-REG-10 | `serve_run` (`ppc_daemon.c`) takes a start pc that is not a multiple of 4 unmasked: the JIT's page-end test never matches | read | low |
+| BUG-REG-11 | `readme_ppc.md` lists warpos_test as 20/20; it prints 19 checks and the PASS line | read | docs |
+| BUG-REG-12 | With blocks kept over a flush, a thread that keeps loading changed code can touch the whole 16 MiB code buffer before it starts over; with BUG-JIT-2 more is then leaked per ended task | read | low |
+| BUG-R3D-3 (update) | Now seen running: Mesa reports `GL_INVALID_ENUM in glGetIntegerv(pname=GL_PACK_SWAP_BYTES)` in the ES swap | run | medium |
