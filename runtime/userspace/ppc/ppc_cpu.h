@@ -61,8 +61,9 @@ enum ppc_stop ppc_run(struct ppc_cpu *cpu, uint64_t limit);
 
 /* The JIT (ppc_jit.c, x86-64 only; PPC_NO_JIT leaves it out). After
  * ppc_reset: ppc_jit_enable makes ppc_run translate code for this CPU.
- * ppc_jit_flush drops every CPU's translations: call it when PPC code may
- * have changed (icbi does). */
+ * ppc_jit_flush makes every CPU compare its translations with the code in
+ * memory before it uses them again: call it when PPC code may have changed
+ * (icbi does). */
 #if defined(__x86_64__) && !defined(PPC_NO_JIT)
 #define PPC_JIT 1
 #endif

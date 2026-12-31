@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* The CPU's byte-swapping window (ppc_cpu.h: swap_start, swap_size), as
  * the interpreter and, with --jit, the JIT do it: a loop of stores and
- * loads of 1, 2 and 4 bytes in the window and outside it, then the bytes
+ * loads of 1, 2, 4 and 8 bytes in the window and outside it, then the bytes
  * in memory and the registers are checked.
  *     cc -O2 -o swap_test swap_test.c ../../userspace/ppc/ppc_cpu.c ../../userspace/ppc/ppc_jit.c -lm
  *     swap_test [--jit]          exits 0 when every check passes */
@@ -42,7 +42,12 @@ static const uint32_t program[] = {
     D_A_IMM(42, 11, 3, 4),                      /* lha r11, 4(r3) */
     D_A_IMM(44, 4, 8, 0),                       /* sth r4, 0(r8) */
     D_A_IMM(36, 5, 8, 4),                       /* stw r5, 4(r8) */
-    16u << 26 | 16u << 21 | ((uint32_t)-32 & 0xfffcu),  /* bdnz loop */
+    D_A_IMM(50, 1, 3, 4),                       /* lfd f1, 4(r3): r5 and what follows it */
+    D_A_IMM(54, 1, 3, 16),                      /* stfd f1, 16(r3) */
+    D_A_IMM(54, 1, 8, 16),                      /* stfd f1, 16(r8) */
+    D_A_IMM(50, 2, 8, 16),                      /* lfd f2, 16(r8) */
+    D_A_IMM(50, 3, 3, 16),                      /* lfd f3, 16(r3) */
+    16u << 26 | 16u << 21 | ((uint32_t)-56 & 0xfffcu),  /* bdnz loop */
     D_A_IMM(14, 0, 0, 1),                       /* li r0, 1 */
     0x44000002u,                                /* sc */
 };
@@ -95,6 +100,15 @@ int main(int argc, char **argv)
     check("lwz", cpu.gpr[7], 0xaabbccddu);
     check("lbz", cpu.gpr[10], 0x34);
     check("lha", cpu.gpr[11], 0xffffaabbu);
+    check("lfd, high", (uint32_t)(cpu.fpr[1] >> 32), 0xaabbccddu);
+    check("lfd, low", (uint32_t)cpu.fpr[1], 0x00340000);
+    check("stfd in the window", (uint32_t)m[WINDOW + 16] << 24 | m[WINDOW + 17] << 16 | m[WINDOW + 18] << 8 |
+                                    m[WINDOW + 19], 0xbbaaddccu);
+    check("stfd in the window, low", (uint32_t)m[WINDOW + 20] << 24 | m[WINDOW + 21] << 16 | m[WINDOW + 22] << 8 |
+                                         m[WINDOW + 23], 0x34000000);
+    check("stfd outside", (uint32_t)m[OUTSIDE + 16] << 24 | m[OUTSIDE + 17] << 16 | m[OUTSIDE + 18] << 8 |
+                              m[OUTSIDE + 19], 0xaabbccddu);
+    check("lfd of both", cpu.fpr[2] == cpu.fpr[1] && cpu.fpr[3] == cpu.fpr[1], 1);
     /* outside it: big-endian as ever */
     check("sth outside", (uint32_t)m[OUTSIDE] << 8 | m[OUTSIDE + 1], 0x1234);
     check("stw outside", (uint32_t)m[OUTSIDE + 4] << 24 | m[OUTSIDE + 5] << 16 | m[OUTSIDE + 6] << 8 |

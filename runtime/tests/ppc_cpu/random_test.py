@@ -106,9 +106,14 @@ def instruction(rng):
         return f'{op} {crf},{a},{b}'
     if kind < 0.87:
         op = rng.choice(['crand', 'cror', 'crxor', 'crnand', 'crnor', 'creqv', 'crandc', 'crorc'])
-        return f'{op} {rng.randrange(32)},{rng.randrange(32)},{rng.randrange(32)}'
+        bits = [rng.randrange(32) for _ in range(3)]
+        if rng.random() < 0.3:      # crxor x,x,x, creqv x,x,x, cror x,x,x: clear, set, nothing
+            bits = [bits[0]] * 3
+        return '%s %d,%d,%d' % (op, *bits)
     if kind < 0.89:
-        op = rng.choice(['mcrf', 'mtcrf', 'mcrxr'])
+        op = rng.choice(['mcrf', 'mtcrf', 'mcrxr', 'cache'])
+        if op == 'cache':           # hints: any address will do
+            return f'{rng.choice(["dcbt", "dcbtst"])} {a},{b}'
         if op == 'mcrf':
             return f'mcrf {rng.randrange(8)},{rng.randrange(8)}'
         if op == 'mcrxr':
@@ -121,10 +126,10 @@ def instruction(rng):
     if kind < 0.97:
         op = rng.choice(['fmul', 'fmuls'])
         return f'{op}{dot} {fd},{fa},{fc}'
-    if kind < 0.985:
+    if kind < 0.98:
         op = rng.choice(['fmadd', 'fmsub', 'fnmadd', 'fnmsub', 'fmadds', 'fmsubs', 'fnmadds', 'fnmsubs', 'fsel'])
         return f'{op}{dot} {fd},{fa},{fc},{fb}'
-    if kind < 0.995:
+    if kind < 0.996:
         op = rng.choice(['fabs', 'fneg', 'fnabs', 'fmr', 'frsp', 'fctiw', 'fctiwz'])
         return f'{op}{dot} {fd},{fb}'
     op = rng.choice(['fcmpu', 'fcmpo'])
