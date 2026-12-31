@@ -211,3 +211,167 @@ u32 info(u32 base, u32 format, u32 timeval)
     CALL2(base, SPrintF, format, values);
     return tags[1];
 }
+
+/* ---- the benchmark (warpos_test bench) --------------------------------------------------- */
+/* Each does its thing n times and returns the time base's ticks that took. Numbers come from
+ * the 68k half in memory (no data here), and results go back there so that nothing is left out. */
+
+static inline u32 ticks_now(void)
+{
+    u32 t;
+
+    __asm__ volatile("mftb %0" : "=r"(t));
+    return t;
+}
+
+u32 bench_ticks(void)
+{
+    return ticks_now();
+}
+
+/* what RunPPC of an empty function costs */
+void bench_nothing(void)
+{
+}
+
+/* GetInfo(PPCINFO_BUSCLOCK) */
+u32 bench_bus_clock(u32 base)
+{
+    volatile u32 tags[4];
+
+    tags[0] = 0x80102006;
+    tags[1] = tags[2] = tags[3] = 0;
+    CALL1(base, GetInfo, tags);
+    return tags[1];
+}
+
+/* Run68K of f(1, 2) */
+u32 bench_run68k(u32 base, u32 f, u32 n)
+{
+    struct ppcargs a;
+    volatile u32 *p = (volatile u32 *)&a;
+    u32 start;
+
+    for (unsigned int i = 0; i < sizeof(a) / 4; ++i)
+        p[i] = 0;
+    a.code = f;
+    a.regs[0] = 1;
+    a.regs[1] = 2;
+    start = ticks_now();
+    for (u32 i = 0; i < n; ++i)
+        CALL1(base, Run68K, &a);
+    return ticks_now() - start;
+}
+
+/* W3D_Query(0, W3D_Q_DRAW_TRIANGLE, 0) in Warp3DPPC.library: as every call of a WarpOS 3D
+ * program goes; the function itself does nearly nothing */
+u32 bench_library(u32 base, u32 n)
+{
+    u32 (*query)(u32, u32, u32) = (u32(*)(u32, u32, u32))lvo(base, 84);
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i)
+        query(0, 3, 0);
+    return ticks_now() - start;
+}
+
+u32 bench_int(volatile u32 *out, u32 n)
+{
+    u32 x = *out, start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        x = x * 5 + i;
+        x ^= x >> 7;
+        x = (x << 3 | x >> 29) + 0x1234;
+    }
+    *out = x;
+    return ticks_now() - start;
+}
+
+/* lwz and stw: a word of the 256 at m into the 256 after them, and back */
+u32 bench_words(volatile u32 *m, u32 n)
+{
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        u32 k = i & 255;
+
+        m[k + 256] = m[k] + 1;
+        m[k] = m[k + 256];
+    }
+    return ticks_now() - start;
+}
+
+/* k: a number a little under 1, and one to add */
+u32 bench_double(volatile double *k, u32 n)
+{
+    double a = k[0], b = k[1], x = b;
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        double t = x * a;
+
+        x = t + b;
+    }
+    k[2] = x;
+    return ticks_now() - start;
+}
+
+u32 bench_fmadd(volatile double *k, u32 n)
+{
+    double a = k[0], b = k[1], x = b;
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i)
+        x = x * a + b;
+    k[2] = x;
+    return ticks_now() - start;
+}
+
+u32 bench_single(volatile float *k, u32 n)
+{
+    float a = k[0], b = k[1], x = b;
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        float t = x * a;
+
+        x = t + b;
+    }
+    k[2] = x;
+    return ticks_now() - start;
+}
+
+/* lfd and stfd */
+u32 bench_doubles(volatile double *m, u32 n)
+{
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        u32 k = i & 63;
+
+        m[k + 64] = m[k];
+        m[k] = m[k + 64];
+    }
+    return ticks_now() - start;
+}
+
+/* 4x4 matrix (16 singles at m) times a vertex: 32 vertices after it, results after those */
+u32 bench_matrix(const float *m, u32 n)
+{
+    const float *from = m + 16;
+    volatile float *to = (volatile float *)(m + 16 + 4 * 32);
+    u32 start = ticks_now();
+
+    for (u32 i = 0; i < n; ++i) {
+        const float *v = from + 4 * (i & 31);
+        volatile float *r = to + 4 * (i & 31);
+        float x = v[0], y = v[1], z = v[2], w = v[3];
+
+        r[0] = m[0] * x + m[4] * y + m[8] * z + m[12] * w;
+        r[1] = m[1] * x + m[5] * y + m[9] * z + m[13] * w;
+        r[2] = m[2] * x + m[6] * y + m[10] * z + m[14] * w;
+        r[3] = m[3] * x + m[7] * y + m[11] * z + m[15] * w;
+    }
+    return ticks_now() - start;
+}

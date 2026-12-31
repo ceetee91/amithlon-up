@@ -5,6 +5,8 @@
  * PASS" or the number of failures.
  *
  *     warpos_test [rounds]     rounds of the speed loop, default 20000000
+ *     warpos_test bench        only the benchmark: lines "BENCH name value unit"
+ *                              (some seconds; not a check, nothing can fail)
  */
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -78,6 +80,109 @@ static ULONG nested(ULONG a __asm("d0"), ULONG b __asm("d1"))
     return x.PP_Regs[0] + 1;
 }
 
+/* ---- the benchmark ------------------------------------------------------------------------ */
+
+static ULONG bench_empty(void)
+{
+    return 0;
+}
+
+static ULONG bench_call(ULONG offset, ULONG d0, ULONG d1, ULONG a0)
+{
+    struct PPCArgs a;
+
+    args_for(&a, offset);
+    a.PP_Regs[0] = d0;
+    a.PP_Regs[1] = d1;
+    a.PP_Regs[8] = a0;
+    return RunPPC(&a) ? 0 : a.PP_Regs[0];
+}
+
+/* The PPC function at "offset" with a and b (if given) and the number of rounds, which grows
+ * until they take a quarter of a second of the time base. */
+static void bench(const char *name, ULONG offset, int arguments, ULONG a, ULONG b, ULONG hz, int per_round)
+{
+    ULONG n = 16, ticks;
+    unsigned long long v;
+
+    for (;; n *= 2) {
+        if (arguments == 0) {               /* RunPPC itself, of an empty function */
+            struct PPCArgs x;
+            ULONG start = bench_call(PPC_bench_ticks, 0, 0, 0);
+
+            args_for(&x, offset);
+            for (ULONG i = 0; i < n; ++i)
+                RunPPC(&x);
+            ticks = bench_call(PPC_bench_ticks, 0, 0, 0) - start;
+        } else
+            ticks = arguments == 1 ? bench_call(offset, a, n, 0) : bench_call(offset, a, b, n);
+        if (ticks >= hz / 4 || n >= 0x40000000ul)
+            break;
+    }
+    if (!ticks)
+        ticks = 1;
+    if (per_round) {
+        v = 100000000ull * ticks / hz / n;                  /* hundredths of a microsecond */
+        printf("BENCH %s %lu.%02lu us\n", name, (unsigned long)(v / 100), (unsigned long)(v % 100));
+    } else {
+        v = (unsigned long long)n * hz / ticks / 1000;      /* thousands a second */
+        printf("BENCH %s %lu.%03lu M/s\n", name, (unsigned long)(v / 1000), (unsigned long)(v % 1000));
+    }
+}
+
+static int benchmark(void)
+{
+    ULONG *space = AllocVec(8192, MEMF_PUBLIC | MEMF_CLEAR), hz = 0;
+    struct Library *Warp3DPPCBase;
+    double *d;
+    float *f;
+
+    if (!space)
+        return 20;
+    d = (double *)(((ULONG)space + 31) & ~31ul);
+    f = (float *)d;
+    printf("BENCH begin\n");
+    /* the time base runs at a quarter of the bus clock, as programs take it */
+    {
+        struct PPCArgs a;
+
+        args_for(&a, PPC_bench_bus_clock);
+        a.PP_Regs[0] = (ULONG)PowerPCBase;
+        if (!RunPPC(&a))
+            hz = a.PP_Regs[0] / 4;
+    }
+    if (!hz) {
+        printf("BENCH end: no bus clock\n");
+        FreeVec(space);
+        return 20;
+    }
+    bench("run68k_round_trip", PPC_bench_run68k, 2, (ULONG)PowerPCBase, (ULONG)bench_empty, hz, 1);
+    Warp3DPPCBase = OpenLibrary("Warp3DPPC.library", 4);
+    if (Warp3DPPCBase) {
+        bench("w3dppc_round_trip", PPC_bench_library, 1, (ULONG)Warp3DPPCBase, 0, hz, 1);
+        CloseLibrary(Warp3DPPCBase);
+    } else
+        printf("BENCH w3dppc_round_trip - no Warp3DPPC.library\n");
+    bench("runppc_round_trip", PPC_bench_nothing, 0, 0, 0, hz, 1);
+    d[0] = 0;
+    bench("int_loop", PPC_bench_int, 1, (ULONG)d, 0, hz, 0);
+    bench("int_load_store", PPC_bench_words, 1, (ULONG)d, 0, hz, 0);
+    d[0] = 0.999, d[1] = 1.25;
+    bench("fp_double_mul_add", PPC_bench_double, 1, (ULONG)d, 0, hz, 0);
+    bench("fp_double_fmadd", PPC_bench_fmadd, 1, (ULONG)d, 0, hz, 0);
+    f[0] = 0.999f, f[1] = 1.25f;
+    bench("fp_single_mul_add", PPC_bench_single, 1, (ULONG)f, 0, hz, 0);
+    for (int i = 0; i < 128; ++i)
+        d[i] = i + 0.5;
+    bench("fp_load_store", PPC_bench_doubles, 1, (ULONG)d, 0, hz, 0);
+    for (int i = 0; i < 16 + 4 * 32; ++i)
+        f[i] = (float)(i % 7) * 0.25f + 0.125f;
+    bench("matrix_x_vertex", PPC_bench_matrix, 1, (ULONG)f, 0, hz, 0);
+    printf("BENCH end\n");
+    FreeVec(space);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct PPCArgs a;
@@ -97,6 +202,12 @@ int main(int argc, char **argv)
         return 20;
     }
     printf("warpos_test: %s", (char *)PowerPCBase->lib_IdString);
+    if (argc > 1 && !strcmp(argv[1], "bench")) {
+        int result = benchmark();
+
+        CloseLibrary(PowerPCBase);
+        return result;
+    }
     check(GetCPU() == 1ul << 16, "GetCPU() is CPUF_604E");
 
     args_for(&a, PPC_add);

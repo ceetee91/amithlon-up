@@ -34,23 +34,28 @@ extern void write_log(const char *format, ...);
 #endif
 
 #ifndef W3D_HOST
-/* gcc may call these for structure copies even here */
+/* gcc may call these for structure copies even here, and the GL client copies
+ * arrays and images of up to 16 KiB with memcpy. By longwords: byte by byte gcc
+ * makes of it a loop of movsb, several cycles each. */
 void *memcpy(void *to, const void *from, size_t n)
 {
-    uint8_t *t = to;
-    const uint8_t *f = from;
+    void *t = to;
+    size_t longs = n >> 2;
 
-    while (n--)
-        *t++ = *f++;
+    __asm__ volatile("rep movsl" : "+D"(t), "+S"(from), "+c"(longs) : : "memory");
+    for (n &= 3; n; --n)
+        __asm__ volatile("movsb" : "+D"(t), "+S"(from) : : "memory");
     return to;
 }
 
 void *memset(void *to, int value, size_t n)
 {
-    uint8_t *t = to;
+    void *t = to;
+    size_t longs = n >> 2;
 
-    while (n--)
-        *t++ = (uint8_t)value;
+    __asm__ volatile("rep stosl" : "+D"(t), "+c"(longs) : "a"((uint32_t)(uint8_t)value * 0x01010101u) : "memory");
+    for (n &= 3; n; --n)
+        __asm__ volatile("stosb" : "+D"(t) : "a"(value) : "memory");
     return to;
 }
 #else
@@ -71,7 +76,11 @@ static float bef(uint32_t address)
     uint32_t v = be32(address);
     float f;
 
-    memcpy(&f, &v, 4);
+    /* gcc copies these as integers. A signalling NaN becomes a quiet one all the
+     * same, as when they went through the FPU. */
+    if (v << 1 > 0xff000000u)
+        v |= 0x00400000;
+    __builtin_memcpy(&f, &v, 4);
     return f;
 }
 
@@ -80,7 +89,7 @@ static double bed(uint32_t address)
     uint64_t v = (uint64_t)be32(address) << 32 | be32(address + 4);
     double d;
 
-    memcpy(&d, &v, 8);
+    __builtin_memcpy(&d, &v, 8);
     return d;
 }
 
@@ -95,7 +104,7 @@ static void put_bed(uint32_t address, double d)
 {
     uint64_t v;
 
-    memcpy(&v, &d, 8);
+    __builtin_memcpy(&v, &d, 8);
     put_be32(address, (uint32_t)(v >> 32));
     put_be32(address + 4, (uint32_t)v);
 }
@@ -145,6 +154,8 @@ static struct {
     uint32_t position, done, submitted;
     int ok;                     /* the ring is set; cleared for good when the renderer is lost */
     uint32_t current;           /* the context the ring's commands are for now */
+    uint32_t stated;            /* the context whose "sent" is the state the renderer has; 0: none */
+    uint32_t flushed;           /* the context whose R3D_FLUSH is the last command in the ring; 0: another command is */
     uint32_t next_context, next_texture;
     int said_lost;
 } client;
@@ -243,6 +254,7 @@ static struct r3d_header *reserve(uint16_t op, uint32_t bytes)
 static void commit(struct r3d_header *header)
 {
     client.position += header->bytes;
+    client.flushed = 0;
     if (client.position - client.submitted >= 32768)
         submit();
 }
@@ -267,6 +279,7 @@ void *w3dn_ring_reserve(uint16_t op, uint32_t bytes)
 void w3dn_ring_commit(void *header)
 {
     commit(header);
+    client.stated = 0;
 }
 
 /* Until the renderer has done everything sent so far; 0 then. */
@@ -350,7 +363,8 @@ struct native_context {
     uint32_t magic;
     uint32_t id;
     uint32_t enable;            /* every W3D state bit, also those of the library */
-    struct r3d_state state;     /* as last sent, but for enable and the texture's part */
+    struct r3d_state state;     /* what the program set; enable and the texture's part are in "sent" only */
+    struct r3d_state sent;      /* the last R3D_STATE, good while client.stated is this context */
     struct r3d_target target;
     int state_dirty, target_dirty, buffers_dirty;
     int depth, stencil;
@@ -449,12 +463,14 @@ static int select_context(struct native_context *c)
         if (send(R3D_CONTEXT, &k, sizeof(k)))
             return -1;
         client.current = c->id;
+        client.stated = 0;
         c->state_dirty = c->target_dirty = c->buffers_dirty = 1;
     }
     if (c->target_dirty) {
         if (!c->target.address || send(R3D_TARGET, &c->target, sizeof(c->target)))
             return -1;
         c->target_dirty = 0;
+        client.stated = 0;
     }
     if (c->buffers_dirty) {
         struct r3d_buffers b = {(uint32_t)c->depth, (uint32_t)c->stencil};
@@ -476,6 +492,7 @@ ELFFUN uint32_t w3dn_context_free(uint32_t native)
     k.id = c->id;
     k.destroy = 1;
     send(R3D_CONTEXT, &k, sizeof(k));
+    client.stated = 0;
     if (client.current == c->id)
         client.current = 0;
     submit();
@@ -897,7 +914,24 @@ ELFFUN uint32_t w3dn_chroma(uint32_t texture_native, uint32_t args)
 
 /* ---- drawing ----------------------------------------------------------------------------- */
 
-/* The state for drawing with this texture, sent if it changed. */
+/* Every byte the same (all members are longwords, floats among them). */
+static int same_state(const struct r3d_state *a, const struct r3d_state *b)
+{
+    typedef uint32_t __attribute__((may_alias)) any32;
+    const any32 *p = (const any32 *)(const void *)a, *q = (const any32 *)(const void *)b;
+
+    for (uint32_t i = 0; i < sizeof(*a) / 4; ++i)
+        if (p[i] != q[i])
+            return 0;
+    return 1;
+}
+
+/* The state for drawing with this texture, sent if it changed. Programs set
+ * the same modes again before every polygon: what is then the same as the last
+ * R3D_STATE, every byte of it, is not sent. The renderer keeps a context's
+ * state until the next one; but it skips commands after one that fails (a
+ * bitmap it cannot read), so after a change of context or target, a flush and
+ * the GL client's commands the next one goes in any case (client.stated). */
 static int send_state(struct native_context *c, struct native_texture *t)
 {
     uint32_t enable = c->enable & DRAWN_STATES, env = c->env, chroma_mode = W3D_CHROMATEST_NONE;
@@ -950,8 +984,12 @@ static int send_state(struct native_context *c, struct native_texture *t)
         s.chroma_high = chroma_high;
         s.cull = !(enable & W3D_CULLFACE) ? R3D_CULL_NONE
                  : c->front_face == W3D_CW ? R3D_CULL_FRONT_CW : R3D_CULL_FRONT_CCW;
-        if (send(R3D_STATE, &s, sizeof(s)))
-            return -1;
+        if (client.stated != c->id || !same_state(&s, &c->sent)) {
+            if (send(R3D_STATE, &s, sizeof(s)))
+                return -1;
+            c->sent = s;
+            client.stated = c->id;
+        }
         c->sent_enable = enable;
         c->sent_env = env;
         c->sent_chroma_mode = chroma_mode;
@@ -1393,7 +1431,7 @@ ELFFUN uint32_t w3dn_span_read(uint32_t native, uint32_t args)
         if (s.buffer == R3D_SPAN_DEPTH) {
             float d;
 
-            memcpy(&d, (uint8_t *)AMIGA(client.reply) + 4 * i, 4);
+            __builtin_memcpy(&d, (uint8_t *)AMIGA(client.reply) + 4 * i, 4);
             put_bed(destination + 8 * i, (double)d);
         } else {
             put_be32(destination + 4 * i, ((uint8_t *)AMIGA(client.reply))[i]);
@@ -1436,7 +1474,7 @@ ELFFUN uint32_t w3dn_span_write(uint32_t native, uint32_t args)
             /* values 0: one value, the double that "single" points at */
             float d = (float)bed(values ? values + 8 * i : be32(args + 24));
 
-            memcpy(data + 4 * i, &d, 4);
+            __builtin_memcpy(data + 4 * i, &d, 4);
         } else {
             data[i] = (uint8_t)(values ? be32(values + 4 * i) : be32(args + 24));
         }
@@ -1452,11 +1490,19 @@ ELFFUN uint32_t w3dn_flush(uint32_t native, uint32_t wait)
 {
     struct native_context *c = context_of(native);
 
-    if (c && client.current == c->id && client.ok) {
+    /* A flush right after a flush, with no command of anyone between, does
+     * nothing in the renderer: nothing is drawn that is not written yet, and
+     * the bitmap will be loaded again anyway. W3D_UnLockHardware followed by
+     * W3D_WaitIdle is that. It is not sent, and with it goes the wait, if the
+     * first one was waited for. */
+    if (c && client.current == c->id && client.ok && client.flushed != c->id) {
         struct r3d_header *h = reserve(R3D_FLUSH, sizeof(*h));
 
-        if (h)
+        if (h) {
             commit(h);
+            client.flushed = c->id;
+        }
+        client.stated = 0;
     }
     submit();
     if (wait && client.ok && wait_for(client.position))
