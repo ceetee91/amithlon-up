@@ -67,8 +67,17 @@ In the build VM, with the payload extracted and the CD and the update at hand
 make GL=1 PPC=1 prebuilt SETUP_OPTIONS='--iso "/path/AmigaOS XL.iso" --update /path/AmithlonUpdate131.lha'
 ```
 
+Run `make wifi` first (on a host that is not x86: `CROSS=x86_64-linux-gnu-
+make wifi`), or the stick has no wireless network.
+
 Use `PREBUILT_OPTIONS` to pass options to mkusb.py, for example
-`--grub-dir` and `--stub`. The result is `build/amithlon-prebuilt.img` and
+`--grub-dir` and `--stub`. Two are needed: `--firmware-dir`, a
+linux-firmware collection (Debian's `firmware-*` packages, unpacked into one
+directory, will do), and `--firmware-licenses`, one file with the terms of
+what goes on. That is the `copyright` file of those packages with
+`wifi-build/work/out/LICENSES` after it. mkusb.py stops without them, as the
+sticks up to 0.1.2 had no firmware and no wireless network, so an AMD or
+NVIDIA chip was not used. The result is `build/amithlon-prebuilt.img` and
 the file to give away, `build/amithlon-prebuilt.img.xz`, with its SHA-256 in
 `amithlon-prebuilt.img.xz.sha256`.
 

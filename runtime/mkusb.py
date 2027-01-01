@@ -352,7 +352,8 @@ that built this stick packages them (the "linux-firmware" collection,
 https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
 They are not part of the Amithlon project and not free software: each
 maker allows passing its files on unchanged, on the terms in the LICENCE
-and LICENSE files of that collection.
+and LICENSE files of that collection. On a stick made to be given away they
+are in LICENSES.txt beside this file.
 
 The kernel looks here first for any firmware file a driver asks for
 (firmware_class.path= on the kernel command line), under the name the
@@ -709,6 +710,14 @@ def firmware_wanted(a):
     return wanted
 
 
+def wanted_wifi(a):
+    """The firmware that the wireless drivers of the initramfs name."""
+    if not os.path.exists(a.initrd + '.wifi'):
+        return []
+    with open(a.initrd + '.wifi') as f:
+        return [line.split()[1:3] for line in f if line.startswith('firmware ')]
+
+
 def firmware_found(directory, name):
     """The files of the firmware directory that answer to a name a driver
     asks for: the file itself, or its compressed form, which the kernel
@@ -783,10 +792,23 @@ def firmware(a, scratch):
     if missing:
         text += ('\nNot there, and so not here (a card that needs one of these will say so in '
                  'log.txt):\n\n' + '\n'.join(missing) + '\n')
+    if a.prebuilt:
+        # What is given away has to have the files, and the makers' terms,
+        # which ask to go with them. 0.1.0 to 0.1.2 were built on a machine
+        # without any, and had no wireless network and no AMD or NVIDIA chip.
+        if not files:
+            sys.exit('%s has no firmware for the drivers in %s: name the directory of a linux-firmware '
+                     'collection with --firmware-dir, or "none" for a stick without' % (a.firmware_dir, a.initrd))
+        if not a.firmware_licenses:
+            sys.exit('a stick to be given away with firmware needs its makers\' terms: --firmware-licenses FILE')
+        if not any(family for family, _ in wanted_wifi(a)):
+            sys.exit('%s has no wireless network: run "make wifi" before "make prebuilt"' % a.initrd)
     path = os.path.join(scratch, 'firmware-list')
     with open(path, 'w', newline='\r\n') as f:
         f.write(text)
     extra = [(path, 'amithlon/firmware/README.txt')]
+    if a.firmware_licenses:
+        extra.append((a.firmware_licenses, 'amithlon/firmware/LICENSES.txt'))
     if links:
         path = os.path.join(scratch, 'firmware-links')
         with open(path, 'w', newline='\r\n') as f:
@@ -1560,6 +1582,9 @@ def parser():
                    help='where the firmware files of wireless cards and graphics chips are copied from, for the '
                         'drivers in the initramfs (default %(default)s, which is where a Linux '
                         'distribution has them); "none" to copy none')
+    p.add_argument('--firmware-licenses', metavar='FILE',
+                   help='the makers\' terms for those files, to go beside them as LICENSES.txt: the "copyright" '
+                        'file of Debian\'s firmware packages has them all. Needed with --prebuilt')
     p.add_argument('--wifi-firmware', default='all', metavar='LIST',
                    help='the driver families to copy firmware for, with commas, as in '
                         'mkinitramfs.py --wifi-drivers (default: all that the initramfs has, '
