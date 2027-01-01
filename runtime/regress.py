@@ -351,6 +351,8 @@ def drive(a, run, options, steps):
         command += ['--iso', a.iso]
     for extra in a.append:
         command += ['--append', extra]
+    if a.machine == 'pc' and a.shows_amiga_size:
+        command += ['--append', 'amithlon.presenter=cpu']
     if not os.access('/dev/kvm', os.W_OK):
         # Without KVM everything takes longer, and not always equally long:
         # the Workbench and the Shell are waited for, not a time, and other
@@ -547,7 +549,8 @@ def offered_modes(screen, base=None):
     """The resolutions that Prefs/ScreenMode offers, in its order: the
     standard ones that fit the screen, if it cannot change its resolution,
     and the screen's own with its whole fractions (extra_modes_choose() in
-    userspace/supervisor/framebuffer.h), or those of amithlon.mode=."""
+    userspace/supervisor/framebuffer.h), or those of amithlon.mode=; where
+    there is no such fraction, a mode of 320 pixels' width."""
     modes = [mode for mode in STANDARD_MODES
              if not screen or (mode[0] <= screen[0] and mode[1] <= screen[1])]
     base = base or screen
@@ -556,17 +559,21 @@ def offered_modes(screen, base=None):
         if not (base[0] % divisor or base[1] % divisor or mode in STANDARD_MODES or
                 mode[0] < (640 if divisor > 1 else 320) or mode[1] < (400 if divisor > 1 else 200)):
             modes.append(mode)
+        elif divisor > 1:       # the emulator's own entry stays there, of 320 pixels' width
+            modes.append({2: (320, 400), 3: (320, 256), 4: (320, 240)}[divisor])
     return sorted(modes, key=lambda mode: '%dx%d' % mode)
 
 
 def save_mode(modes, mode, depth):
     """Steps that choose a screen mode in the ScreenMode preferences and
-    save it: a click on its line in the list, on Save, and on Save again in
+    save it (depth: 8, 16 and 32 in the PC's byte order, '16be' and '32be'
+    in the Amiga's, and 15 bits in both; in the order of the list):
+    a click on its line in the list, on Save, and on Save again in
     the "not tested" requester. For a Workbench of 640x480 in 8 bits that
     has just opened the preferences. The list shows nine lines and its
     arrows move it by one; which line is first when it opens depends on
     how many modes there are, so it is first moved to its beginning."""
-    lines = [(m, d) for m in modes for d in (8, 16, 32)]
+    lines = [(m, d) for m in modes for d in (8, '15be', 15, '16be', 16, '32be', 32)]
     line = lines.index((mode, depth))
     steps = ['at:279,236'] + ['click', 'wait:0.3'] * (lines.index(((640, 480), 8)) + 3) + ['wait:1']
     if line > 8:
@@ -1369,12 +1376,14 @@ def png_size(path):
     return header[:2]
 
 
-def share_alike(a_rows, b_rows):
-    """The share of pixels that are the same in two pictures of one size."""
+def share_alike(a_rows, b_rows, near=0):
+    """The share of pixels that are the same in two pictures of one size, or
+    differ by `near` at most in each colour."""
     same = total = 0
     for a_row, b_row in zip(a_rows, b_rows):
         for x in range(0, min(len(a_row), len(b_row)), 3):
-            same += a_row[x:x + 3] == b_row[x:x + 3]
+            a_pixel, b_pixel = a_row[x:x + 3], b_row[x:x + 3]
+            same += a_pixel == b_pixel or bool(near) and all(abs(i - j) <= near for i, j in zip(a_pixel, b_pixel))
             total += 1
     return same / max(total, 1)
 
@@ -1463,15 +1472,18 @@ def test_picturedeep(a):
     # Print Screen pressed once at the next boot.
     run = directory_for('picturedeep')
     if a.machine == 'hw':
-        cases = (((1920, 1080), 16, (1920, 1080), None), ((800, 600), 32, HW_SCREEN, None))
+        cases = (((1920, 1080), 16, (1920, 1080), None), ((800, 600), 32, HW_SCREEN, None),
+                 ((800, 600), '16be', HW_SCREEN, None))
     else:
         # QEMU's card takes any resolution; 1920x1080 must be named.
-        cases = (((1920, 1080), 16, None, (1920, 1080)), ((800, 600), 32, None, None))
+        cases = (((1920, 1080), 16, None, (1920, 1080)), ((800, 600), 32, None, None),
+                 ((800, 600), '16be', None, None))
     where = 'amithlon/pictures' if a.machine == 'hw' else 'pictures on the disk of shared files'
     found = []
-    for mode, depth, screen, base in cases:
-        case = os.path.join(run, '%dx%dx%d' % (mode + (depth,)))
-        options = mode_saved(a, case, screen, base, mode, depth)
+    for mode, kind, screen, base in cases:
+        depth = int(str(kind)[:2])
+        case = os.path.join(run, '%dx%dx%s' % (mode + (kind,)))
+        options = mode_saved(a, case, screen, base, mode, kind)
         shared = os.path.join(case, 'shared')
         os.makedirs(shared)
         options += ['--input', 'bridge-ps2']
@@ -1507,7 +1519,9 @@ def test_picturedeep(a):
         # enlarges it, pixel for pixel, also where an enlargement of 1.6
         # mixes two Amiga pixels into one screen pixel.
         _, _, whole = png_pixels(screen_path)
-        alike = share_alike(presented(amiga, mode[0], mode[1], shown), whole)
+        # A graphics chip rounds the mixed ones its own way.
+        near = 3 if 'display: GPU presenter: ' in log else 0
+        alike = share_alike(presented(amiga, mode[0], mode[1], shown), whole, near)
         check(alike > 0.99, '%dx%d in %d bits: the screen\'s picture differs from the Amiga\'s, as the presenter '
               'shows it, in %.1f%% of the pixels' % (mode + (depth, 100 - 100 * alike)))
         _, _, shot = png_pixels(os.path.join(second, 'screen.png'))
@@ -4595,6 +4609,10 @@ def main():
     for name, test in TESTS:
         if a.tests and name not in a.tests and name != 'safety':
             continue
+        # These want the pc machine's screen in the Amiga's resolution, as the
+        # supervisor's presenter sets it; the GPU's (in an image with GL=1)
+        # keeps the screen's own, which the hw machine's tests know.
+        a.shows_amiga_size = name in ('boot', 'picture', 'picturedeep', 'display')
         try:
             print('PASS %-9s %s' % (name, test(a)), flush=True)
         except Skipped as reason:

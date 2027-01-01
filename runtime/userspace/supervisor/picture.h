@@ -35,6 +35,7 @@ struct picture_pixels {
     const __u8 *rows;
     __u32 width, height, stride, bpp;
     const __u32 *colours;
+    __u32 format;               /* AMITHLON_FORMAT_*: 15 bits, and the Amiga's byte order; 0 the above */
 };
 
 static __u32 crc_table[256];
@@ -248,11 +249,24 @@ static void picture_row(const struct picture_pixels *pixels, __u32 y, __u8 *rgb)
             colour = pixels->colours[line[x]];
         } else if (pixels->bpp == 16) {
             __u32 pixel = (__u32)line[2 * x] | (__u32)line[2 * x + 1] << 8;
-            __u32 red = pixel >> 11, green = (pixel >> 5) & 63, blue = pixel & 31;
+            __u32 red, green, blue;
+
+            if (pixels->format == AMITHLON_FORMAT_R5G6B5 || pixels->format == AMITHLON_FORMAT_R5G5B5)
+                pixel = (pixel >> 8 | pixel << 8) & 0xffff;
+            red = pixel >> 11;
+            green = (pixel >> 5) & 63;
+            blue = pixel & 31;
+            if (pixels->format == AMITHLON_FORMAT_R5G5B5PC || pixels->format == AMITHLON_FORMAT_R5G5B5) {
+                red = (pixel >> 10) & 31;
+                green = (pixel >> 5) & 31;
+                green = green << 1 | green >> 4;
+            }
 
             /* 5 and 6 bits widened to 8 by repeating the top bits, as the
              * presenter does: full intensity stays full. */
             colour = (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
+        } else if (pixels->format == AMITHLON_FORMAT_A8R8G8B8) {
+            colour = (__u32)line[4 * x + 1] << 16 | (__u32)line[4 * x + 2] << 8 | (__u32)line[4 * x + 3];
         } else {
             colour = (__u32)line[4 * x] | (__u32)line[4 * x + 1] << 8 | (__u32)line[4 * x + 2] << 16;
         }

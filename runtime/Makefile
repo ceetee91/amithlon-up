@@ -148,7 +148,8 @@ GL_FLAGS := $(if $(GL_TEST),-DAMITHLON_TEST_MESA)
 gl: $(O)/gl/amithlon-gl
 GL_SOURCES := userspace/gl/amithlon_gl.c userspace/gl/render3d.c userspace/gl/render3d_serve.c \
               userspace/gl/glstream.c userspace/gl/gl_decode.auto.c
-$(O)/amithlon-gl: $(GL_SOURCES) userspace/gl/render3d.h include/amithlon_fb_abi.h include/amithlon_display_abi.h \
+$(O)/amithlon-gl: $(GL_SOURCES) userspace/gl/render3d.h userspace/gl/picture_gl.h \
+		userspace/supervisor/picture.h userspace/supervisor/picture_take.h include/amithlon_fb_abi.h include/amithlon_display_abi.h \
 		include/amithlon_3d_ring.h include/amithlon_warp3d.h | $(O)
 	$(GL_CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(GL_FLAGS) -Iinclude -I/usr/include/libdrm -o $@ $(GL_SOURCES) \
 	    -lgbm -lEGL -lGLESv2 -ldrm -lpthread -lm

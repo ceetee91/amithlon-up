@@ -1128,6 +1128,12 @@ How it goes:
 - `amithlon_ps2` keeps the key from the emulator, like the volume keys,
   and `/hotkeys` gets it ([3.5](#35-keyboard-and-mouse)). `/hotkeys` finds
   the presenter by its name, `display`, in `/proc`, and sends it `SIGUSR1`.
+  `amithlon-gl`, which shows the screen in an image with the 3D parts, has
+  the same name and the same code (`supervisor/picture_take.h`, through
+  `gl/picture_gl.h`); its `-screen.png` is the frame the graphics chip drew,
+  read back before it is shown. (In 0.1.2 and before it had neither, and
+  the key did nothing but log a line.) The mouse pointer is in neither
+  file when it is the graphics card's cursor.
 - The presenter has that signal blocked and looks for it after each frame
   (`rt_sigtimedwait` with no wait), so a press never cuts into a frame. It
   reads the mode and palette under `display_lock`, copies the visible
@@ -1163,8 +1169,8 @@ How it goes:
 *(test `picture`, both machines: Print Screen, SysRq and F13 on Linux's
 PS/2 keyboard; the files are on the stick, decode, have the right sizes
 and the same pixels as each other and as QEMU's own screenshot. Test
-`picturedeep`: the same with the Workbench in 16 bits at 1920x1080 and in
-32 bits at 800x600, enlarged 1.6 times on the hw machine; the screen's
+`picturedeep`: the same with the Workbench in 16 bits at 1920x1080, and in
+32 bits and in 16 bits of the Amiga's byte order at 800x600, enlarged 1.6 times on the hw machine; the screen's
 picture is the Amiga's as the presenter enlarges it, pixel for pixel, and
 the colours are the Workbench's.)*
 

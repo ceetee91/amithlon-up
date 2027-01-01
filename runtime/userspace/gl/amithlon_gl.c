@@ -38,6 +38,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -146,6 +147,8 @@ static void display_unlock(void)
 {
     __atomic_store_n(&display->lock, 0, __ATOMIC_RELEASE);
 }
+
+#include "picture_gl.h"
 
 /* ---- KMS ---------------------------------------------------------------- */
 
@@ -1040,6 +1043,9 @@ int main(int argc, char **argv)
     uint64_t frames = 0, uploads = 0, since;
 
     signal(SIGPIPE, SIG_IGN);
+    /* The names the supervisor gave these processes went with its execve;
+     * /hotkeys looks for "display" to ask it for a picture. */
+    prctl(PR_SET_NAME, argc > 1 && !strcmp(argv[1], "--3d-only") ? "render3d" : "display");
     if (argc > 1 && !strcmp(argv[1], "--3d-only"))
         return only_3d();
 #ifdef AMITHLON_TEST_MESA
@@ -1089,7 +1095,7 @@ int main(int argc, char **argv)
         struct screen_mode mode;
         struct palette palette;
         struct pollfd wait = {.fd = control, .events = POLLIN | POLLPRI};
-        int changed;
+        int changed, wanted;
 
         if (display_lock())
             return give_up("the shared page stays locked");
@@ -1108,9 +1114,12 @@ int main(int argc, char **argv)
         changed = picture_update(&picture, &mode, &palette);
         if (changed < 0)
             return give_up("amithlon_fb does not answer");
-        if (changed || redraw) {
+        wanted = picture_wanted();
+        if (changed || redraw || wanted) {
             at = place_picture(scale, &mode, &output.mode);
             picture_draw(&picture, scale, &at, &output.mode);
+            if (wanted)
+                picture_of_frame(output.card, output.mode.hdisplay, output.mode.vdisplay);
             if (gpu_present(&gpu, &output)) {
                 if (!ready)
                     return give_up("the picture cannot be shown");
