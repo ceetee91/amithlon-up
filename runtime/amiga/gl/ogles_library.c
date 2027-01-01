@@ -170,6 +170,7 @@ static ULONG es_call(ULONG number, const ULONG *args)
 #define GL_MAP_INVALIDATE_BUFFER_BIT 0x0008
 #define GL_MAP_FLUSH_EXPLICIT_BIT 0x0010
 #define GL_NUM_EXTENSIONS 0x821D
+#define GL_MINOR_VERSION 0x821C
 
 /* a mapped buffer: memory of the program's, filled with what the buffer
  * holds, which goes into the buffer when it is flushed or unmapped */
@@ -383,6 +384,21 @@ static struct es_context *es_aglCreateContext2(ULONG *errcode, struct TagItem *t
     }
     /* its size, once; it is made current again whenever a call has another context */
     make_current(c);
+#if ES_VERSION >= 3
+    if (c->version == 31) {
+        /* The PC's graphics chip may have OpenGL ES 3.0 only. */
+        LONG minor = 0;
+        ULONG get[3] = {(ULONG)c, GL_MINOR_VERSION, (ULONG)&minor};
+
+        es_call(ES_NUMBER_glGetIntegerv, get);
+        if (minor < 1) {
+            destroy(c);
+            if (errcode)
+                *errcode = OGLES2_CCE_UNSUPPORTED;
+            return 0;
+        }
+    }
+#endif
     answer_tags(c, tags);
     base->failed = 0;
     if (errcode)

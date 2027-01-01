@@ -212,6 +212,8 @@ Ranked by gain against risk.
 - **Verify:** `w3d_host`: two DST_ALPHA passes, with and without a flush between, must match.
 
 ### R3D-A-4 Accept OpenGL ES 3.0 where 3.1 is missing -- SAFE
+- **Done** on branch `old-gpu` (2027-01-01): 3.1, then 3.0; ogles3.library asks a 3.1 context for its version and
+  refuses it if it is less. `gl_stream` with the override: 46 of 72 checks before, all after.
 - **Now:** `glstream.c:265` asks for ES 3.1 only; on failure ogles2/ogles3 programs get no context.
 - **Change:** try 3.1, then 3.0; for ogles2 programs also 2.0. ogles3 must then report the version it got.
 - **Benefits:** older GPUs. Machines with 3.1 take the same path as today.

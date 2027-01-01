@@ -271,6 +271,29 @@ static void run(const char *where, struct TagItem *tags, int seconds)
 #define GL_MAP_WRITE_BIT 2
 #define GL_MAP_INVALIDATE_RANGE_BIT 4
 
+/* A context of ES 3.1: made, and then it is one, or refused as unsupported
+ * (a chip with ES 3.0). */
+static void es31_checks(void)
+{
+    struct TagItem tags[] = {
+        {OGLES2_CCT_PISTORM_STATE_ONLY, TRUE}, {OGLES3_CCT_PISTORM_ES_VERSION, 31}, {OGLES2_CCT_PISTORM_WIDTH, 64},
+        {OGLES2_CCT_PISTORM_HEIGHT, 64}, {TAG_DONE, 0},
+    };
+    ULONG error = 99, minor = 0;
+
+    ctx = ((void *(*)(ULONG *, struct TagItem *))table->entries[ES_NUMBER_aglCreateContext2])(&error, tags);
+    if (!ctx) {
+        printf("es_test: OpenGL ES 3.1 is refused, error %lu\n", (unsigned long)error);
+        check("ES 3.1: refused as unsupported", error == 5);
+        return;
+    }
+    CALL(glGetIntegerv, 0x821C, &minor);    /* GL_MINOR_VERSION */
+    printf("es_test: OpenGL ES 3.1 asked for, 3.%lu there\n", (unsigned long)minor);
+    check("ES 3.1: the context has it", error == 0 && minor >= 1);
+    CALL(aglDestroyContext);
+    ctx = 0;
+}
+
 static void es3_checks(void)
 {
     struct TagItem tags[] = {
@@ -425,7 +448,7 @@ int main(int argc, char **argv)
     }
 
     if (es3)
-        es3_checks();
+        es3_checks(), es31_checks();
 
     /* the window ogles2 opens */
     {
