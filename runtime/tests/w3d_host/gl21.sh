@@ -1,5 +1,5 @@
 #!/bin/sh
-# The renderer's OpenGL 2.1 side (amithlon.gl21=1, graphics chips without
+# The renderer's OpenGL 2.1 side (graphics chips without
 # OpenGL ES 3) on a Mesa held to OpenGL 2.1 and OpenGL ES 2: the checks of
 # w3d_host and gl_stream, and the pictures of pictures.c against those of the
 # OpenGL ES 3 side. They may differ by the last step of a colour or Z value

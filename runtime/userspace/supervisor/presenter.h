@@ -1245,6 +1245,8 @@ static void renderer_start(void)
  * the image has it and the video memory is amithlon_fb's (unless
  * amithlon.presenter=cpu), and the supervisor's own if not or if that
  * gives up. With its own, the 3D renderer is started on the side. */
+static int presenter_gl_failed;     /* it died while it showed the screen: not again */
+
 static int presenter_start(void)
 {
     long parent = sys(__NR_getpid);
@@ -1257,9 +1259,11 @@ static int presenter_start(void)
         gl = !(boot_option_value("amithlon.presenter", option, sizeof(option)) && text_equal(option, "cpu"));
         if (!gl)
             print("display: amithlon.presenter=cpu: the supervisor draws the screen itself\n");
+        gl = gl && !presenter_gl_failed;
     }
 again:
     __atomic_store_n(&display->ready, 0, __ATOMIC_RELEASE);
+    display->replaceable = 0;
     display->limit_width = display->limit_height = 0;
     presenter_pid = sys(__NR_fork);
     if (presenter_pid < 0)
@@ -1302,6 +1306,23 @@ fall_back:
         goto again;
     }
     return -1;
+}
+
+/* The presenter has died. If it was the GPU's on a graphics driver that is
+ * not trusted yet (it set "replaceable"), the supervisor's own takes over,
+ * with the 3D renderer beside it. The Amiga's 3D libraries have lost theirs
+ * and say so until the Amiga is reset; then they find the new one. Returns 0 if the screen is shown again. Called between two
+ * events of the emulator, so nobody here holds the lock; the dead one may
+ * have. */
+static int presenter_replace(int status)
+{
+    if (!display->replaceable)
+        return -1;
+    print("supervisor: the GPU presenter has died (status 0x%x); the supervisor draws the screen itself now. "
+          "3D works again after a reset of the Amiga. amithlon.gl21=0 leaves this graphics driver out\n", status);
+    presenter_gl_failed = 1;
+    __atomic_store_n(&display->lock, 0, __ATOMIC_RELEASE);
+    return presenter_start();
 }
 
 /* Asks the presenter to finish and waits for it, so that it gives the

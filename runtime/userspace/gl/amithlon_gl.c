@@ -234,7 +234,7 @@ struct gpu {
 };
 
 /* The same screen with desktop OpenGL 2.1, for a graphics chip without
- * OpenGL ES 3 (amithlon.gl21=1). 0 if the chip can do it. */
+ * OpenGL ES 3 (unless amithlon.gl21=0). 0 if the chip can do it. */
 static int gpu_start_21(struct gpu *gpu)
 {
     static const EGLint config_wanted[] = {
@@ -329,15 +329,15 @@ static int gpu_start(struct gpu *gpu, struct output *output)
     char option[8];
 
     if (gpu_start_es3(gpu, output)) {
-        if (!boot_option("amithlon.gl21", option, sizeof(option)) || !strcmp(option, "0")) {
+        if (boot_option("amithlon.gl21", option, sizeof(option)) && !strcmp(option, "0")) {
             if (gpu->egl != EGL_NO_DISPLAY && eglQueryString(gpu->egl, EGL_VERSION))
-                say("GPU presenter: with the boot option amithlon.gl21=1 this graphics chip is tried with "
-                    "OpenGL 2.1\n");
+                say("GPU presenter: no OpenGL ES 3, and amithlon.gl21=0: OpenGL 2.1 is not tried\n");
             return -1;
         }
         if (gpu_start_21(gpu))
             return -1;
         gpu->gl21 = 1;
+        display->replaceable = 1;
     }
     say("GPU presenter: %s, %s (EGL %s), %ux%u@%u on the screen\n", glGetString(GL_RENDERER),
         glGetString(GL_VERSION), eglQueryString(gpu->egl, EGL_VERSION), output->mode.hdisplay, output->mode.vdisplay,
@@ -1086,6 +1086,11 @@ int main(int argc, char **argv)
      * it serves /dev/amithlon_3d (amithlon.3d=0 leaves it out) */
     if (options_3d())
         render3d_serve_start(gpu.egl);
+#ifdef AMITHLON_TEST_MESA
+    /* amithlon.test_endgl=SECONDS: this process dies then */
+    if (boot_option("amithlon.test_endgl", option, sizeof(option)))
+        alarm((unsigned int)strtoul(option, 0, 10));
+#endif
     display->limit_width = output.mode.hdisplay;
     display->limit_height = output.mode.vdisplay;
     pointer_start(&output, &pointer);

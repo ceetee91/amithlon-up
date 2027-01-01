@@ -884,7 +884,7 @@ What that surface is depends on the graphics device:
 screen first: `amithlon-gl`, through the graphics chip. The presenter
 described here takes over if that cannot start, and the renderer of the 3D
 libraries then runs beside it as a process of its own, on the CPU. Which
-chips that concerns, and the option `amithlon.gl21=1` for them, is in
+chips that concerns, and the way they are used before that (OpenGL 2.1), is in
 [readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor).
 
 **amdgpu.** *Known from: read (the driver in Linux 7.2.7,

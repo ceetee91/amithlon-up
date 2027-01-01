@@ -59,18 +59,22 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   If it can't start, the supervisor's own CPU presenter takes over. That
   happens on graphics chips without OpenGL ES 3: Intel's before Sandy
   Bridge (2011), Radeons before the HD 2000, GeForces before the 8 series.
-- **OpenGL 2.1 on those older chips, if asked for.** With the boot option
-  `amithlon.gl21=1` amithlon-gl tries such a chip with desktop OpenGL 2.1
-  before it gives up. Its shaders are small, one for each combination of
-  drawing modes (24 instructions at most as Mesa's softpipe counts them;
-  the oldest chips allow about 64). A self-test draws a small picture
-  first (Z buffer, texture, blending, reading back); if that is wrong, the
-  log says what, and the CPU draws as without the option. OpenGL ES
-  programs get no context then (ogles2/ogles3 report "no GPU"); Warp3D,
-  StormMESA and MiniGL work. **Nobody has run this on such a chip yet**:
-  it was tested with Mesa's software renderer held to OpenGL 2.1. Reports
-  are welcome, with the log's lines that start with `display:`. On a chip
-  with OpenGL ES 3 the option does nothing.
+- **OpenGL 2.1 on those older chips.** Before amithlon-gl gives up it tries
+  desktop OpenGL 2.1. So without any option the order is OpenGL ES 3,
+  OpenGL 2.1, and then the CPU. The shaders for it are small, one for each
+  combination of drawing modes (24 instructions at most as Mesa's softpipe
+  counts them; the oldest chips allow about 64). A self-test draws a small
+  picture first (Z buffer, texture, blending, reading back); if that is
+  wrong, the log says what, and the CPU draws. If the program dies later,
+  the CPU presenter takes over and the Amiga goes on; 3D works again after
+  a reset of the Amiga. OpenGL ES programs get no context on OpenGL
+  2.1 (ogles2/ogles3 report "no GPU"); Warp3D, StormMESA and MiniGL work.
+  `amithlon.gl21=0` leaves OpenGL 2.1 out: for a chip that shows faults or
+  hangs with it, for OpenGL ES programs, or if the CPU is the faster one.
+  **Nobody has run this on such a chip yet**: it was tested with Mesa's
+  software renderer held to OpenGL 2.1. Reports are welcome, with the log's
+  lines that start with `display:`. On a chip with OpenGL ES 3 nothing of
+  this is used.
 - **3D without the GPU presenter.** The renderer of the 3D libraries needs
   no screen. Beside the CPU presenter the supervisor starts it as a
   process of its own (`amithlon-gl --3d-only`), on Mesa's software
@@ -384,7 +388,7 @@ The settings below are kernel command-line options:
 | Option | Default | What it does |
 |---|---|---|
 | `amithlon.presenter=cpu` | GPU | Show the screen with the supervisor's CPU presenter instead of amithlon-gl; 3D is drawn by the CPU too then (up to 0.1.2 there was none) |
-| `amithlon.gl21=1` | off | Try a graphics chip without OpenGL ES 3 with OpenGL 2.1 (not yet tried on a real one) |
+| `amithlon.gl21=0` | on | On a graphics chip without OpenGL ES 3, do not use OpenGL 2.1: the CPU draws (needed there for OpenGL ES programs) |
 | `amithlon.scale=fit\|integer\|stretch` | fit | How the Amiga screen is scaled to the panel |
 | `amithlon.cursor=0` | KMS cursor | The emulator draws the mouse pointer itself |
 | `amithlon.accel=off` | on | amithlon_fb refuses the emulator's drawing commands (the emulator draws itself) |
@@ -565,7 +569,7 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
   further; the PPC version, with the 68k mostly idle, keeps time.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
-  measured, and `amithlon.gl21=1` needs its first chip of that age.
+  measured, and the OpenGL 2.1 side needs its first chip of that age.
 - The OpenGL ES 3 side reads a Z value of exactly 1.0 back as 0.99609
   (`depth_fragment_source` in render3d.c); the OpenGL 2.1 side reads 1.0.
 - PPCStartTask and PPCStopTask (PowerUp's debugger interface) do nothing;

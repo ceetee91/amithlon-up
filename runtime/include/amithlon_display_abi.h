@@ -43,6 +43,7 @@ struct display_shared {
     /* presenter, before "ready": the largest Amiga screen the device can
      * show, or 0 if it takes any size */
     __u32 limit_width, limit_height;
+    __u32 replaceable;          /* presenter: if it dies, the supervisor shows the screen itself */
 };
 _Static_assert(sizeof(struct display_shared) <= 4096, "the shared state must fit one page");
 

@@ -277,10 +277,11 @@ Never type `of=/dev/sda` or `of=/dev/nvme0n1` from memory. Afterwards
    was made to be started from its CD)*.
 
 **An older graphics chip** (before about 2007; Intel's before 2011) cannot
-show the screen through OpenGL ES 3. The Amiga works all the same, with 3D
-drawn by the CPU, slowly. The log says `OpenGL ES 3 through Mesa cannot be
-started`. The option `amithlon.gl21=1` tries such a chip with OpenGL 2.1;
-*assumed* to work, no real one has run it, so a log of one is welcome
+show the screen through OpenGL ES 3. It is tried with OpenGL 2.1, and if
+that fails its self-test the CPU draws the screen and the 3D, slowly; the
+log says which it was (`display: GPU presenter:`). *Assumed* to work, no
+real one has run it, so a log of one is welcome. If the picture is wrong or
+the PC hangs, start with `amithlon.gl21=0`
 ([readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor)).
 
 Other screen modes are chosen in `Prefs/ScreenMode` as always. Only modes

@@ -636,6 +636,10 @@ static struct {
 	struct mutex lock;
 	wait_queue_head_t wait;		/* clients wait for done, the server for submitted */
 	struct file *server;
+	/* The ring's server has gone. What it knew of the ring's commands
+	 * (contexts, textures) went with it, so another server cannot go on
+	 * with the ring: clients get -ENOTCONN until they set a new one. */
+	bool orphaned;
 	struct amithlon_3d_work work;
 } doorbell;
 
@@ -661,6 +665,7 @@ static long doorbell_ioctl(struct file *file, unsigned int command, unsigned lon
 		doorbell.work.size = ring.size;
 		doorbell.work.submitted = doorbell.work.done = 0;
 		++doorbell.work.generation;
+		doorbell.orphaned = false;
 		doorbell.work.pid = task_tgid_vnr(current);
 		mutex_unlock(&doorbell.lock);
 		wake_up_interruptible(&doorbell.wait);
@@ -670,7 +675,7 @@ static long doorbell_ioctl(struct file *file, unsigned int command, unsigned lon
 		if (get_user(value, (u32 __user *)user))
 			return -EFAULT;
 		mutex_lock(&doorbell.lock);
-		result = doorbell.server ? 0 : -ENOTCONN;
+		result = doorbell.server && !doorbell.orphaned ? 0 : -ENOTCONN;
 		if (!result)
 			doorbell.work.submitted = value;
 		mutex_unlock(&doorbell.lock);
@@ -682,11 +687,13 @@ static long doorbell_ioctl(struct file *file, unsigned int command, unsigned lon
 		if (get_user(value, (u32 __user *)user))
 			return -EFAULT;
 		left = wait_event_interruptible_timeout(doorbell.wait,
-			!READ_ONCE(doorbell.server) || seq_reached(READ_ONCE(doorbell.work.done), value), 2 * HZ);
+			!READ_ONCE(doorbell.server) || READ_ONCE(doorbell.orphaned) ||
+			seq_reached(READ_ONCE(doorbell.work.done), value), 2 * HZ);
 		if (left < 0)
 			return left;
 		mutex_lock(&doorbell.lock);
-		result = seq_reached(doorbell.work.done, value) ? 0 : !doorbell.server ? -ENOTCONN : -EAGAIN;
+		result = seq_reached(doorbell.work.done, value) ? 0 :
+			 !doorbell.server || doorbell.orphaned ? -ENOTCONN : -EAGAIN;
 		mutex_unlock(&doorbell.lock);
 		return result;
 	}
@@ -704,6 +711,8 @@ static long doorbell_ioctl(struct file *file, unsigned int command, unsigned lon
 		mutex_lock(&doorbell.lock);
 		result = doorbell.server == file ? 0 : -EPERM;
 		work = doorbell.work;
+		if (doorbell.orphaned)	/* no ring yet, for this server */
+			memset(&work, 0, sizeof(work));
 		mutex_unlock(&doorbell.lock);
 		if (result)
 			return result;
@@ -729,7 +738,7 @@ static __poll_t doorbell_poll(struct file *file, poll_table *wait)
 
 	poll_wait(file, &doorbell.wait, wait);
 	mutex_lock(&doorbell.lock);
-	if (doorbell.server == file && doorbell.work.submitted != doorbell.work.done)
+	if (doorbell.server == file && !doorbell.orphaned && doorbell.work.submitted != doorbell.work.done)
 		mask = EPOLLIN | EPOLLRDNORM;
 	mutex_unlock(&doorbell.lock);
 	return mask;
@@ -738,8 +747,10 @@ static __poll_t doorbell_poll(struct file *file, poll_table *wait)
 static int doorbell_release(struct inode *inode, struct file *file)
 {
 	mutex_lock(&doorbell.lock);
-	if (doorbell.server == file)
+	if (doorbell.server == file) {
 		doorbell.server = NULL;
+		doorbell.orphaned = doorbell.work.generation != 0;
+	}
 	mutex_unlock(&doorbell.lock);
 	wake_up_interruptible(&doorbell.wait);
 	return 0;

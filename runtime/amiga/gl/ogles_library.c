@@ -387,7 +387,7 @@ static struct es_context *es_aglCreateContext2(ULONG *errcode, struct TagItem *t
     make_current(c);
     {
         /* The PC's graphics chip may have OpenGL ES 3.0 only, or (drawn with
-         * OpenGL 2.1, amithlon.gl21) none at all: then the renderer made no
+         * OpenGL 2.1) none at all: then the renderer made no
          * context, and answers 0. */
         LONG major = 0, minor = 0;
         ULONG get[3] = {(ULONG)c, GL_MAJOR_VERSION, (ULONG)&major};
