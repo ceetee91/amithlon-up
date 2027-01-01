@@ -32,6 +32,10 @@
 # needed. JOBS sets the number of parallel compile jobs (default: all
 # CPUs).
 #
+# On a machine that is not x86-64, CROSS names the tools to build with, as
+# in CROSS=x86_64-linux-gnu- (Debian: gcc-x86-64-linux-gnu, which brings the
+# kernel's headers in /usr/x86_64-linux-gnu/include).
+#
 # The C library. The initramfs has no shared libraries, so the programs
 # are static, and a static program carries the code of its C library in
 # it. That library is musl, built here from pinned source, for any x86-64
@@ -75,6 +79,9 @@ MUSL=$PREFIX/musl
 # host's.
 CC=$MUSL/bin/musl-gcc
 JOBS=${JOBS:-$(nproc)}
+CROSS=${CROSS:-}
+HEADERS=/usr/include
+[ -z "$CROSS" ] || HEADERS=/usr/${CROSS%-}/include
 
 say() { printf '== %s\n' "$*"; }
 die() { printf 'build.sh: %s\n' "$*" >&2; exit 1; }
@@ -124,14 +131,14 @@ build_musl() {
     unpack musl
     say 'building musl'
     (cd "$directory" &&
-        ./configure --prefix="$MUSL" --disable-shared CFLAGS="$OPTIMISE" &&
+        ./configure --prefix="$MUSL" --disable-shared ${CROSS:+--target=x86_64 CROSS_COMPILE=$CROSS} CFLAGS="$OPTIMISE" &&
         make -j"$JOBS" &&
         make install) >"$WORK/musl.log" 2>&1 ||
         die "musl did not build; see $WORK/musl.log"
     for headers in linux asm asm-generic; do
-        [ -d "/usr/include/$headers" ] ||
-            die "/usr/include/$headers is missing: the kernel's headers for programs are not installed"
-        cp -rL "/usr/include/$headers" "$MUSL/include/"
+        [ -d "$HEADERS/$headers" ] ||
+            die "$HEADERS/$headers is missing: the kernel's headers for programs are not installed"
+        cp -rL "$HEADERS/$headers" "$MUSL/include/"
     done
 }
 
@@ -153,7 +160,7 @@ build_openssl() {
             no-ml-kem no-ml-dsa no-slh-dsa no-aria no-camellia no-seed no-sm2 no-sm3 no-sm4 \
             no-idea no-bf no-cast no-rc2 no-rc5 no-whirlpool no-mdc2 no-blake2 no-scrypt \
             no-argon2 no-siphash no-chacha no-poly1305 no-ocb no-ec2m no-cms no-rmd160 \
-            CC="$CC" CFLAGS="$OPTIMISE" &&
+            CC="$CC" AR="${CROSS}ar" RANLIB="${CROSS}ranlib" CFLAGS="$OPTIMISE" &&
         make -j"$JOBS" build_generated &&
         make -j"$JOBS" libcrypto.a) >"$WORK/openssl.log" 2>&1 ||
         die "OpenSSL did not build; see $WORK/openssl.log"
@@ -172,7 +179,7 @@ build_libnl() {
     say 'building libnl'
     (cd "$directory" &&
         ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" \
-            --disable-shared --enable-static --disable-cli --disable-debug \
+            --disable-shared --enable-static --disable-cli --disable-debug ${CROSS:+--host=${CROSS%-}} \
             CC="$CC" CFLAGS="$OPTIMISE" LDFLAGS=-static &&
         make -j"$JOBS" &&
         make install) >"$WORK/libnl.log" 2>&1 ||
@@ -231,13 +238,13 @@ build_hostap() {  # NAME: wpa_supplicant or hostapd
     "config_${1/wpa_/}" >"$directory/$1/.config"
     # --static: libnl's own list of what a static program needs beside it.
     (cd "$directory/$1" &&
-        make -j"$JOBS" "$1" CC="$CC" \
+        make -j"$JOBS" "$1" CC="$CC" AR="${CROSS}ar" RANLIB="${CROSS}ranlib" \
             PKG_CONFIG='pkg-config --static' PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" \
             EXTRA_CFLAGS="$OPTIMISE -I$PREFIX/include" \
             LDFLAGS="-static -no-pie -Wl,--gc-sections -Wl,--build-id=none -L$PREFIX/lib" \
             >"$WORK/$1.log" 2>&1) || die "$1 did not build; see $WORK/$1.log"
     mkdir -p "$OUT"
-    strip -o "$OUT/$1.tmp" "$directory/$1/$1"
+    "${CROSS}strip" -o "$OUT/$1.tmp" "$directory/$1/$1"
     mv "$OUT/$1.tmp" "$OUT/$1"
 }
 
@@ -248,9 +255,21 @@ versions() {
         while read -r name version sum url; do
             [ -n "$name" ] && echo "$name $version $sum"
         done <<<"$SOURCES"
-        echo "# linked statically with $(gcc --version | head -1) and the C library musl $(version_of musl)"
+        echo "# linked statically with $("${CROSS}gcc" --version | head -1) and the C library musl $(version_of musl)"
     } >"$OUT/VERSIONS.tmp"
     mv "$OUT/VERSIONS.tmp" "$OUT/VERSIONS"
+}
+
+# The terms of what wpa_supplicant is made of, which have to go with it when
+# it is given away (docs/PREBUILT.md).
+licenses() {
+    local name file
+    for file in wpa_supplicant/COPYING wpa_supplicant/README libnl/COPYING openssl/LICENSE.txt musl/COPYRIGHT; do
+        name=${file%%/*}
+        printf '\n==== %s %s: %s ====\n\n' "$name" "$(version_of "$name")" "${file#*/}"
+        cat "$SRC/$name-$(version_of "$name")/${file#*/}"
+    done >"$OUT/LICENSES.tmp"
+    mv "$OUT/LICENSES.tmp" "$OUT/LICENSES"
 }
 
 case ${1:-build} in
@@ -274,6 +293,7 @@ build)
     build_hostap wpa_supplicant
     build_hostap hostapd
     versions
+    licenses
     say "built $(ls -l "$OUT/wpa_supplicant" "$OUT/hostapd" | awk '{ printf "%s (%d bytes) ", $NF, $5 }')"
     ;;
 *) die "unknown command: $1" ;;

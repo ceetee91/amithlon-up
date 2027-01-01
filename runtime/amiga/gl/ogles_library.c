@@ -170,6 +170,8 @@ static ULONG es_call(ULONG number, const ULONG *args)
 #define GL_MAP_INVALIDATE_BUFFER_BIT 0x0008
 #define GL_MAP_FLUSH_EXPLICIT_BIT 0x0010
 #define GL_NUM_EXTENSIONS 0x821D
+#define GL_MAJOR_VERSION 0x821B
+#define GL_MINOR_VERSION 0x821C
 
 /* a mapped buffer: memory of the program's, filled with what the buffer
  * holds, which goes into the buffer when it is flushed or unmapped */
@@ -383,6 +385,27 @@ static struct es_context *es_aglCreateContext2(ULONG *errcode, struct TagItem *t
     }
     /* its size, once; it is made current again whenever a call has another context */
     make_current(c);
+    {
+        /* The PC's graphics chip may have OpenGL ES 3.0 only, or (drawn with
+         * OpenGL 2.1) none at all: then the renderer made no
+         * context, and answers 0. */
+        LONG major = 0, minor = 0;
+        ULONG get[3] = {(ULONG)c, GL_MAJOR_VERSION, (ULONG)&major};
+
+        es_call(ES_NUMBER_glGetIntegerv, get);
+        if (major && c->version == 31) {
+            get[1] = GL_MINOR_VERSION;
+            get[2] = (ULONG)&minor;
+            es_call(ES_NUMBER_glGetIntegerv, get);
+        }
+        if (!major || (c->version == 31 && major == 3 && !minor)) {
+            base->failed = FAILED_CONTEXT;
+            destroy(c);
+            if (errcode)
+                *errcode = major ? OGLES2_CCE_UNSUPPORTED : OGLES2_CCE_NO_GPU;
+            return 0;
+        }
+    }
     answer_tags(c, tags);
     base->failed = 0;
     if (errcode)

@@ -366,8 +366,16 @@ static int supervise(void)
         int status = 0;
         long pid = sys(__NR_wait4, -1, &status, __WALL, 0);
 
-        if (pid == presenter_pid)
-            fatal("the display presenter has died");
+        if (pid == presenter_pid) {
+            if (presenter_replace(status))
+                fatal("the display presenter has died");
+            continue;
+        }
+        if (pid > 0 && pid == renderer_pid) {
+            print("supervisor: the 3D renderer has ended (status 0x%x): no more 3D until the next start\n", status);
+            renderer_pid = -1;
+            continue;
+        }
         if (pid < 0)
             fatal("waiting for the emulator failed");
 

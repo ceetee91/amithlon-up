@@ -65,7 +65,7 @@ enum scale { SCALE_FIT, SCALE_INTEGER, SCALE_STRETCH };
 
 static struct display_shared *display;
 static long presenter_pid = -1;
-static long display_fd = -1;    /* the memfd of the shared page */
+static long renderer_pid = -1;  /* the 3D renderer beside the CPU presenter, if there is one */
 
 /* The GPU presenter, if the image has it (mkgl.py, mkinitramfs.py --gl). */
 #define GL_LOADER "/gl/lib/ld-linux-x86-64.so.2"
@@ -82,6 +82,7 @@ static __u32 video_memory_bytes;
  * pages (changed_rows()). */
 static int video_memory_tracked;
 static int video_memory_fd = -1;    /* the descriptor of /dev/amithlon_fb then */
+static long display_fd = -1;        /* the memfd of the shared page */
 
 /* --- what amithlon_fb says was written ------------------------------------ */
 
@@ -101,6 +102,7 @@ static int changed_rows(const struct screen_mode *mode, __u8 *candidate, __u32 r
     __u64 kept = (__u64)mode->xres * size;
 
     static __u64 next_report;
+    int failed;
 
     if (!video_memory_tracked)
         return 0;
@@ -121,7 +123,13 @@ static int changed_rows(const struct screen_mode *mode, __u8 *candidate, __u32 r
     }
     tracked_changes.pages = (__u64)(unsigned long)tracked_pages;
     tracked_changes.page_bits = TRACKED_PAGE_BITS;
-    if (sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CHANGES, &tracked_changes))
+    /* Not while the 3D renderer, a process of its own beside this presenter,
+     * writes a picture: what it copies after the pages were collected would
+     * not be reported again (render3d_serve.c). */
+    (void)sys(__NR_flock, display_fd, LOCK_EX);
+    failed = sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CHANGES, &tracked_changes) != 0;
+    (void)sys(__NR_flock, display_fd, LOCK_UN);
+    if (failed)
         return 0;
     for (__u32 y = 0; y < rows; ++y) {
         __u64 first = (origin + y * row_bytes) >> 12, last = (origin + y * row_bytes + kept - 1) >> 12;
@@ -800,242 +808,8 @@ static void output_choose(const struct output *output, __u32 width, __u32 height
         *mode = *output->preferred;
 }
 
-/* --- pictures of the screen ---------------------------------------------------
- *
- * The Print Screen key reaches /hotkeys (userspace/hotkeys.c), which sends
- * this process PICTURE_SIGNAL. The signal is blocked here and only looked
- * for between two frames, so a press never interrupts a frame. Then two
- * pictures are taken, for telling where a fault in the picture comes from:
- *
- *   NNN-amiga.png   the visible part of the emulator's video memory, in the
- *                   Amiga's own resolution: what the Amiga has drawn. Read
- *                   straight from video memory, not from the copy that
- *                   draw_frame() keeps, so that neither the comparison of
- *                   rows nor the enlargement has a part in it
- *   NNN-screen.png  the surface this process has drawn and the device
- *                   shows, at the monitor's resolution, as it is
- *
- * A fault that is in both was drawn by the Amiga; one that is only in the
- * second, by the presenter; one in neither comes from after it (the
- * driver's copy to the real screen, or the firmware).
- *
- * The mode and the palette are read under display_lock() and the pixels
- * copied without it, like a frame; then the mode and palette are read
- * again, and if they changed in between, the copy is taken again (up to
- * three times), so that the colours belong to the pixels. Only the copies
- * are taken here, which costs a few milliseconds; a child process, of low
- * priority, makes the PNG files and writes them (picture.h), so that
- * neither the picture on the screen nor the emulator waits for the
- * medium. One picture at a time: a press while the last one is still
- * being written is left out, and says so.
- */
-#define PICTURE_SIGNAL SIGUSR1
-
-static long picture_pid = -1;
-
-typedef __u64 __attribute__((may_alias, aligned(1))) unaligned_u64;
-
-static void picture_copy(__u8 *to, const __u8 *from, unsigned long bytes)
-{
-    for (; bytes >= 8; bytes -= 8, to += 8, from += 8)
-        *(unaligned_u64 *)to = *(const unaligned_u64 *)from;
-    while (bytes--)
-        *to++ = *from++;
-}
-
-static void *picture_memory(unsigned long bytes)
-{
-    long memory = sys(__NR_mmap, 0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-
-    return (unsigned long)memory >= (unsigned long)-4095 ? 0 : (void *)memory;
-}
-
-/* Does the mode describe a picture inside video memory? */
-static int picture_mode_valid(const struct screen_mode *mode)
-{
-    __u64 size = mode->bpp / 8, row_bytes = (__u64)mode->xres_virtual * size;
-    __u64 origin = ((__u64)mode->yoffset * mode->xres_virtual + mode->xoffset) * size;
-
-    return (mode->bpp == 8 || mode->bpp == 16 || mode->bpp == 32) && mode->xres && mode->yres &&
-           mode->xres <= DISPLAY_MAX_WIDTH && mode->yres <= DISPLAY_MAX_HEIGHT && mode->xres <= mode->xres_virtual &&
-           origin + (mode->yres - 1) * row_bytes + mode->xres * size <= video_memory_bytes;
-}
-
-/* One file of a picture, and a description of it for the log. */
-static void picture_file(char *text, unsigned int size, const char *directory, const char *number,
-                         const char *kind, const struct picture_pixels *pixels, __u8 *work, const char *what)
-{
-    char name[32];
-    __u64 bytes;
-    long result;
-
-    (void)format(name, sizeof(name), "%s-%s.png", number, kind);
-    result = picture_save(directory, name, pixels, work, &bytes);
-    if (result)
-        (void)format(text, size, "%s, %s, not written (error %ld%s)", name, what, -result,
-                     picture_failure(result));
-    else
-        (void)format(text, size, "%s, %s, %lu kB", name, what, (unsigned long)((bytes + 1023) / 1024));
-}
-
-/* The child that writes the two files. Does not return. */
-__attribute__((noreturn))
-static void picture_child(long card, const struct picture_pixels *amiga, const struct screen_mode *mode,
-                          const struct picture_pixels *screen, int settled, __u64 began, __u64 stood)
-{
-    const char *where, *directory = picture_directory(&where);
-    char number[24], first[160], second[160], line[512], still[24] = "less than 1";
-    unsigned long widest = screen->width > amiga->width ? screen->width : amiga->width;
-    unsigned int length;
-    __u8 *work;
-
-    (void)sys(__NR_close, card);
-    (void)sys(__NR_prctl, PR_SET_NAME, "picture");
-    (void)sys(__NR_setpriority, 0 /* PRIO_PROCESS */, 0, 10);
-    work = picture_memory(widest * 6 + 8 + PICTURE_CHUNK + 4);
-    if (!directory || !work) {
-        print("display: no picture of the screen: %s\n",
-              !work ? "no memory to make it in" : "there is no boot medium to keep it on");
-        (void)sys(__NR_exit, 1);
-    }
-    (void)sys(__NR_mkdir, directory, 0755);
-    picture_digits(number, sizeof(number), picture_number(directory));
-    if (amiga->rows) {
-        char what[64];
-
-        (void)format(what, sizeof(what), "the Amiga's %ux%u in %u bits", amiga->width, amiga->height, mode->bpp);
-        picture_file(first, sizeof(first), directory, number, "amiga", amiga, work, what);
-    } else {
-        (void)format(first, sizeof(first), "none of the Amiga's screen: its mode %ux%u in %u bits is not inside "
-                     "video memory", mode->xres, mode->yres, mode->bpp);
-    }
-    {
-        char what[64];
-
-        (void)format(what, sizeof(what), "the screen's %ux%u", screen->width, screen->height);
-        picture_file(second, sizeof(second), directory, number, "screen", screen, work, what);
-    }
-    /* print() takes 255 characters at most; this line can be longer. */
-    if (stood >= 1000000)
-        (void)format(still, sizeof(still), "%lu", (unsigned long)(stood / 1000000));
-    length = format(line, sizeof(line), "display: picture %s in %s: %s; %s; %lu ms, the picture stood still %s ms%s\n",
-                    number, where, first, second, (unsigned long)((monotonic_ns() - began) / 1000000), still,
-                    settled ? "" : "; the Amiga kept changing its screen mode or colours while it was copied");
-    (void)sys(__NR_write, 1, line, length);
-    (void)sys(__NR_exit, 0);
-    __builtin_unreachable();
-}
-
-/* Print Screen was pressed: copies both pictures and leaves the files to
- * a child process. */
-static void picture_take(long card, const struct scanout *scanout)
-{
-    __u64 began = monotonic_ns();
-    struct picture_pixels amiga = {0}, screen = {0};
-    struct palette palette;
-    struct screen_mode mode;
-    unsigned long amiga_bytes = 0, screen_bytes;
-    __u32 colours[256];
-    __u8 *amiga_copy = 0, *screen_copy;
-    int settled = 0;
-    long pid;
-
-    if (picture_pid > 0) {
-        print("display: Print Screen while the last picture is still being written; this press is left out\n");
-        return;
-    }
-    for (unsigned int attempt = 0; attempt < 3 && !settled; ++attempt) {
-        unsigned long size, bytes;
-
-        if (display_lock()) {
-            if (amiga_copy)
-                (void)sys(__NR_munmap, amiga_copy, amiga_bytes);
-            return;
-        }
-        palette = display->palette;
-        mode = display->mode;
-        display_unlock();
-        if (!picture_mode_valid(&mode)) {
-            if (amiga_copy)
-                (void)sys(__NR_munmap, amiga_copy, amiga_bytes);
-            amiga_copy = 0;
-            settled = 1;
-            break;
-        }
-        size = mode.bpp / 8;
-        bytes = (unsigned long)mode.xres * mode.yres * size;
-        if (bytes != amiga_bytes) {
-            if (amiga_copy)
-                (void)sys(__NR_munmap, amiga_copy, amiga_bytes);
-            amiga_bytes = bytes;
-            amiga_copy = picture_memory(bytes);
-            if (!amiga_copy) {
-                print("display: no memory for a picture of the screen\n");
-                return;
-            }
-        }
-        for (__u32 y = 0; y < mode.yres; ++y)
-            picture_copy(amiga_copy + (unsigned long)y * mode.xres * size,
-                         (const __u8 *)video_memory +
-                             ((unsigned long)(mode.yoffset + y) * mode.xres_virtual + mode.xoffset) * size,
-                         mode.xres * size);
-        if (display_lock())
-            break;
-        settled = same_bytes(&mode, &display->mode, sizeof(mode)) &&
-                  (size != 1 || same_bytes(&palette, &display->palette, sizeof(palette)));
-        display_unlock();
-    }
-    if (amiga_copy) {
-        for (unsigned int i = 0; i < 256; ++i)
-            colours[i] = (__u32)(palette.rgb[i][0] >> 8) << 16 | (__u32)(palette.rgb[i][1] >> 8) << 8 |
-                         (__u32)(palette.rgb[i][2] >> 8);
-        amiga.rows = amiga_copy;
-        amiga.width = mode.xres;
-        amiga.height = mode.yres;
-        amiga.stride = mode.xres * (mode.bpp / 8);
-        amiga.bpp = mode.bpp;
-        amiga.colours = colours;
-    }
-
-    /* The surface, as this process last drew it. */
-    screen_bytes = (unsigned long)scanout->width * 4 * scanout->height;
-    screen_copy = picture_memory(screen_bytes);
-    if (!screen_copy) {
-        print("display: no memory for a picture of the screen\n");
-        if (amiga_copy)
-            (void)sys(__NR_munmap, amiga_copy, amiga_bytes);
-        return;
-    }
-    for (__u32 y = 0; y < scanout->height; ++y)
-        picture_copy(screen_copy + (unsigned long)y * scanout->width * 4,
-                     (const __u8 *)scanout->view + (unsigned long)y * scanout->pitch, (unsigned long)scanout->width * 4);
-    screen.rows = screen_copy;
-    screen.width = scanout->width;
-    screen.height = scanout->height;
-    screen.stride = scanout->width * 4;
-    screen.bpp = 32;
-
-    /* The child has the copies as they are now; here they are let go. */
-    pid = sys(__NR_fork);
-    if (pid == 0)
-        picture_child(card, &amiga, &mode, &screen, settled, began, monotonic_ns() - began);
-    if (pid < 0)
-        print("display: no process to write the picture of the screen (error %ld)\n", -pid);
-    else
-        picture_pid = pid;
-    if (amiga_copy)
-        (void)sys(__NR_munmap, amiga_copy, amiga_bytes);
-    (void)sys(__NR_munmap, screen_copy, screen_bytes);
-}
-
-/* Has the writing child finished? */
-static void picture_reap(void)
-{
-    int status;
-
-    if (picture_pid > 0 && sys(__NR_wait4, picture_pid, &status, WNOHANG, 0) != 0)
-        picture_pid = -1;
-}
+/* Pictures of the screen, for the Print Screen key: between two frames. */
+#include "picture_take.h"
 
 /* The presenter process. Returns its exit status. */
 /* The mouse pointer as a KMS cursor, when the emulator hands it to
@@ -1398,7 +1172,8 @@ static int presenter_main(long parent)
         __atomic_store_n(&display->ready, 1, __ATOMIC_RELEASE);
         picture_reap();
         if (signal_wait(SIGNAL_BIT(PICTURE_SIGNAL), 0, 0) == PICTURE_SIGNAL)
-            picture_take(card, &scanout);
+            picture_take(card, &(struct picture_pixels){.rows = (const __u8 *)scanout.view, .width = scanout.width,
+                                                        .height = scanout.height, .stride = scanout.pitch, .bpp = 32});
         /* After a frame, the cursor follows the picture's new place. */
         pointer_update(card, output.crtc, &pointer, &layout, &shown);
         if (pointer_pause(card, output.crtc, &pointer, &layout, &shown))
@@ -1428,39 +1203,67 @@ static int fd_as(long from, long to)
     return sys(__NR_dup2, from, to) == to ? 0 : -1;
 }
 
-/* In the presenter's process: becomes the GPU presenter. Returns only if
- * that cannot be started. */
-static void presenter_exec_gl(void)
+/* In the presenter's process: becomes the GPU presenter; in the renderer's
+ * (alone): the 3D renderer without a screen, on Mesa's software renderer.
+ * Returns only if that cannot be started. */
+static void presenter_exec_gl(int alone)
 {
-    static const char *const argv[] = {GL_LOADER, "--library-path", "/gl/lib", GL_PROGRAM, PRESENTER_CARD, 0};
-    static const char *const environment[] = {
+    const char *const argv[] = {GL_LOADER, "--library-path", "/gl/lib", GL_PROGRAM,
+                                alone ? "--3d-only" : PRESENTER_CARD, 0};
+    const char *const environment[] = {
         "LD_LIBRARY_PATH=/gl/lib", "LIBGL_DRIVERS_PATH=/gl/lib/dri", "GBM_BACKENDS_PATH=/gl/lib/gbm",
         "__EGL_VENDOR_LIBRARY_FILENAMES=/gl/share/50_mesa.json", "MESA_SHADER_CACHE_DISABLE=true",
-        "HOME=/tmp", 0};
+        "HOME=/tmp", alone ? "LIBGL_ALWAYS_SOFTWARE=1" : 0, 0};
 
     if (fd_as(display_fd, AMITHLON_DISPLAY_FD) || fd_as(video_memory_fd, AMITHLON_CONTROL_FD))
         return;
     (void)sys(__NR_execve, GL_LOADER, argv, environment);
 }
 
+/* Starts the 3D renderer as a process of its own, beside the CPU presenter:
+ * the GPU presenter would have had it. It is not waited for, as Mesa takes a
+ * while; until it serves /dev/amithlon_3d the Amiga's libraries say that
+ * there is no 3D driver. */
+static void renderer_start(void)
+{
+    char option[8] = "";
+
+    if (boot_option_value("amithlon.3d", option, sizeof(option)) && text_equal(option, "0"))
+        return;
+    renderer_pid = sys(__NR_fork);
+    if (renderer_pid)
+        return;
+    (void)sys(__NR_prctl, PR_SET_NAME, "render3d");
+    (void)sys(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
+    presenter_exec_gl(1);
+    print("display: %s cannot be started: no 3D\n", GL_PROGRAM);
+    (void)sys(__NR_exit, 1);
+    __builtin_unreachable();
+}
+
 /* Starts the presenter and waits for its first frame: the GPU presenter if
  * the image has it and the video memory is amithlon_fb's (unless
  * amithlon.presenter=cpu), and the supervisor's own if not or if that
- * gives up. */
+ * gives up. With its own, the 3D renderer is started on the side. */
+static int presenter_gl_failed;     /* it died while it showed the screen: not again */
+
 static int presenter_start(void)
 {
     long parent = sys(__NR_getpid);
-    int status = 0, gl = 0;
+    int status = 0, gl = 0, renderer = 0;
     char option[8] = "";
     struct stat info;
 
     if (video_memory_tracked && sys(__NR_stat, GL_PROGRAM, &info) == 0) {
+        renderer = 1;
         gl = !(boot_option_value("amithlon.presenter", option, sizeof(option)) && text_equal(option, "cpu"));
         if (!gl)
             print("display: amithlon.presenter=cpu: the supervisor draws the screen itself\n");
+        gl = gl && !presenter_gl_failed;
     }
 again:
     __atomic_store_n(&display->ready, 0, __ATOMIC_RELEASE);
+    display->replaceable = 0;
     display->limit_width = display->limit_height = 0;
     presenter_pid = sys(__NR_fork);
     if (presenter_pid < 0)
@@ -1473,7 +1276,7 @@ again:
         (void)sys(__NR_prctl, PR_SET_NAME, "display");
         (void)sys(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
         if (gl) {
-            presenter_exec_gl();
+            presenter_exec_gl(0);
             print("display: %s cannot be started\n", GL_PROGRAM);
             (void)sys(__NR_exit, 1);
         }
@@ -1484,8 +1287,11 @@ again:
     for (unsigned int i = 0; i < (gl ? 2000u : 200u); ++i) {
         __u32 ready = __atomic_load_n(&display->ready, __ATOMIC_ACQUIRE);
 
-        if (ready == 1)
+        if (ready == 1) {
+            if (renderer && !gl)
+                renderer_start();
             return 0;
+        }
         if (ready == 2 || display_pause())
             break;
         /* The GPU presenter ended without a word. */
@@ -1500,6 +1306,23 @@ fall_back:
         goto again;
     }
     return -1;
+}
+
+/* The presenter has died. If it was the GPU's on a graphics driver that is
+ * not trusted yet (it set "replaceable"), the supervisor's own takes over,
+ * with the 3D renderer beside it. The Amiga's 3D libraries have lost theirs
+ * and say so until the Amiga is reset; then they find the new one. Returns 0 if the screen is shown again. Called between two
+ * events of the emulator, so nobody here holds the lock; the dead one may
+ * have. */
+static int presenter_replace(int status)
+{
+    if (!display->replaceable)
+        return -1;
+    print("supervisor: the GPU presenter has died (status 0x%x); the supervisor draws the screen itself now. "
+          "3D works again after a reset of the Amiga. amithlon.gl21=0 leaves this graphics driver out\n", status);
+    presenter_gl_failed = 1;
+    __atomic_store_n(&display->lock, 0, __ATOMIC_RELEASE);
+    return presenter_start();
 }
 
 /* Asks the presenter to finish and waits for it, so that it gives the

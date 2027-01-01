@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -49,14 +50,20 @@ static int memory_read(void *self, uint32_t address, void *to, size_t bytes)
 }
 
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+static int memory_lock_file = -1;   /* --3d-only: the presenter is another process */
 
 void render3d_memory_lock(void)
 {
     pthread_mutex_lock(&memory_lock);
+    if (memory_lock_file >= 0)
+        while (flock(memory_lock_file, LOCK_EX) && errno == EINTR)
+            ;
 }
 
 void render3d_memory_unlock(void)
 {
+    if (memory_lock_file >= 0)
+        flock(memory_lock_file, LOCK_UN);
     pthread_mutex_unlock(&memory_lock);
 }
 
@@ -190,19 +197,26 @@ static void *serve(void *argument)
     return 0;
 }
 
+static int serve_open(struct server *s, EGLDisplay display)
+{
+    s->display = display;
+    s->memory = -1;
+    s->doorbell = open("/dev/amithlon_3d", O_RDWR | O_CLOEXEC);
+    if (s->doorbell < 0) {
+        render3d_log("3D: /dev/amithlon_3d: %s; no 3D\n", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 int render3d_serve_start(EGLDisplay display)
 {
     static struct server server;
     pthread_t thread;
     pthread_attr_t attributes;
 
-    server.display = display;
-    server.memory = -1;
-    server.doorbell = open("/dev/amithlon_3d", O_RDWR | O_CLOEXEC);
-    if (server.doorbell < 0) {
-        render3d_log("3D: /dev/amithlon_3d: %s; no 3D\n", strerror(errno));
+    if (serve_open(&server, display))
         return -1;
-    }
     pthread_attr_init(&attributes);
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&thread, &attributes, serve, &server)) {
@@ -210,4 +224,21 @@ int render3d_serve_start(EGLDisplay display)
         return -1;
     }
     return 0;
+}
+
+int render3d_serve_alone(EGLDisplay display, const char *lock_file)
+{
+    static struct server server;
+
+    /* Opened here and not inherited: a flock() belongs to the open file, and
+     * with the presenter's own one the two would hold it together. */
+    memory_lock_file = open(lock_file, O_RDWR | O_CLOEXEC);
+    if (memory_lock_file < 0) {
+        render3d_log("3D: %s: %s; no 3D\n", lock_file, strerror(errno));
+        return -1;
+    }
+    if (serve_open(&server, display))
+        return -1;
+    serve(&server);
+    return -1;      /* it only comes back when it cannot go on */
 }

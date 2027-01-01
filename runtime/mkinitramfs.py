@@ -119,14 +119,14 @@ GPU_DRIVERS = ['amdgpu', 'radeon', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu'
 # gets the whole directory: 29 MB as Arch ships it (compressed), 38 MB on
 # the stick, where the links among its files become copies; which works for every AMD chip the driver knows; mkusb.py
 # --amdgpu-firmware none leaves it out.
-# i915 shows a picture without any firmware. Of the files it names, the
-# display's own (DMC, i915/*_dmc*.bin, one for each generation since
-# Skylake) are for the power saving states of the display; without the
-# right one the driver says so and keeps the display fully powered. Each is
-# named exactly as the driver asks for it, so these are taken from i915.ko
-# itself (DMC_FIRMWARE below): 18 files, 140 KB, in Linux 7.2.7. The rest
-# (GuC, HuC, GSC: 41 names) is for the GPU's engines, for drawing and
-# video, which nothing here uses.
+# i915 shows a picture without any firmware. The display's own files (DMC,
+# i915/*_dmc*.bin, one for each generation since Skylake) are for the power
+# saving states of the display; without the right one the driver says so and
+# keeps the display fully powered. The others (GuC, HuC, GSC) are for the
+# GPU's engines: from Alder Lake P on those do not start without the GuC's,
+# and the 3D and the GPU presenter need them. Each file is named exactly as
+# the driver asks for it, so all are taken from i915.ko itself: 47 names in
+# Linux 7.2.7.
 # gma500_gfx names no firmware.
 # nouveau names its files exactly too, and the stick gets those it names,
 # with two kinds left out. NVIDIA's own firmware for the chip's processor
@@ -139,9 +139,9 @@ GPU_DRIVERS = ['amdgpu', 'radeon', 'i915', 'gma500_gfx', 'nouveau', 'virtio_gpu'
 # chips that are part of a Tegra system, never on a PCI card.
 # radeon asks for few files (radeon/, 2 MB in all), and gets them all.
 GPU_FIRMWARE = {'amdgpu': ['amdgpu/*'], 'radeon': ['radeon/*'], 'i915': [], 'gma500_gfx': [], 'nouveau': [], 'virtio_gpu': []}
-DMC_FIRMWARE = re.compile(r'i915/[a-z0-9_]+_dmc[a-z0-9_.]*\.bin$')
+INTEL_FIRMWARE = re.compile(r'i915/')
 NVIDIA_FIRMWARE = re.compile(r'nvidia/(?!gk20a/|gm20b/|gp10b/|ga10b/|tegra)(?!.*-535\.113\.01\.bin$)')
-NAMED_FIRMWARE = {'i915': DMC_FIRMWARE, 'nouveau': NVIDIA_FIRMWARE}
+NAMED_FIRMWARE = {'i915': INTEL_FIRMWARE, 'nouveau': NVIDIA_FIRMWARE}
 
 # The network drivers built into the kernel whose firmware the stick gets:
 # all the files they name, 29 for r8169, 9 for r8152, 4 for tg3, about

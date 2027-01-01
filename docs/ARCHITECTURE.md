@@ -880,6 +880,13 @@ What that surface is depends on the graphics device:
   LVDS, DSI) is taken if it is connected, otherwise the first other
   connected one, with the display controller that already drives it.
 
+**With the 3D parts in the image** (`make GL=1`) another program shows the
+screen first: `amithlon-gl`, through the graphics chip. The presenter
+described here takes over if that cannot start, and the renderer of the 3D
+libraries then runs beside it as a process of its own, on the CPU. Which
+chips that concerns, and the way they are used before that (OpenGL 2.1), is in
+[readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor).
+
 **amdgpu.** *Known from: read (the driver in Linux 7.2.7,
 `drivers/acpi/video_detect.c`); ran in QEMU only as far as "it loads and
 is skipped": QEMU has no AMD graphics chip, and no real machine has run it
@@ -958,11 +965,12 @@ image grows by 16 KB, the initramfs by 1.7 MB
 ([REAL_HARDWARE, section 17](REAL_HARDWARE.md#17-the-intel-graphics-driver)).
 It needs no firmware for a picture. Its display firmware (DMC,
 `i915/*_dmc*.bin`), from Skylake on, lets the display go into its power
-saving states; the stick has every DMC file `i915.ko` names, 18 files,
-140 KB.
+saving states.
 Without the right one the driver says so and keeps the display powered.
 The firmware for the GPU's engines (GuC, HuC, GSC) is for drawing and
-video and is not on the stick. Panel self refresh stays as the driver
+video. From Alder Lake P on the engines do not start without the GuC's, and
+there is no 3D on the GPU then. The stick has every file `i915.ko` names
+(up to 0.1.2 a stick had at most the DMC files). Panel self refresh stays as the driver
 sets it: `i915` takes the presenter's `DRM_IOCTL_MODE_DIRTYFB`
 (`intel_user_framebuffer_dirty()` flushes the surface for the display
 and tells panel self refresh and frame buffer compression that the
@@ -1121,6 +1129,12 @@ How it goes:
 - `amithlon_ps2` keeps the key from the emulator, like the volume keys,
   and `/hotkeys` gets it ([3.5](#35-keyboard-and-mouse)). `/hotkeys` finds
   the presenter by its name, `display`, in `/proc`, and sends it `SIGUSR1`.
+  `amithlon-gl`, which shows the screen in an image with the 3D parts, has
+  the same name and the same code (`supervisor/picture_take.h`, through
+  `gl/picture_gl.h`); its `-screen.png` is the frame the graphics chip drew,
+  read back before it is shown. (In 0.1.2 and before it had neither, and
+  the key did nothing but log a line.) The mouse pointer is in neither
+  file when it is the graphics card's cursor.
 - The presenter has that signal blocked and looks for it after each frame
   (`rt_sigtimedwait` with no wait), so a press never cuts into a frame. It
   reads the mode and palette under `display_lock`, copies the visible
@@ -1156,8 +1170,8 @@ How it goes:
 *(test `picture`, both machines: Print Screen, SysRq and F13 on Linux's
 PS/2 keyboard; the files are on the stick, decode, have the right sizes
 and the same pixels as each other and as QEMU's own screenshot. Test
-`picturedeep`: the same with the Workbench in 16 bits at 1920x1080 and in
-32 bits at 800x600, enlarged 1.6 times on the hw machine; the screen's
+`picturedeep`: the same with the Workbench in 16 bits at 1920x1080, and in
+32 bits and in 16 bits of the Amiga's byte order at 800x600, enlarged 1.6 times on the hw machine; the screen's
 picture is the Amiga's as the presenter enlarges it, pixel for pixel, and
 the colours are the Workbench's.)*
 

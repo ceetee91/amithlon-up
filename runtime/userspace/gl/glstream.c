@@ -59,6 +59,7 @@ struct glstream {
     unsigned long calls, unknown;
     unsigned char seen[(GLF_COUNT + 7) / 8];    /* functions logged once */
     int image_logs;
+    int said_es30;
 };
 
 static void arena_reset(struct glstream *gs);
@@ -267,7 +268,9 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
 {
     struct glcontext *c, *share = 0;
     EGLint compat[] = {EGL_NONE};
-    EGLint es3[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
+    /* ES 2 programs too: ES 3 has all of ES 2 */
+    EGLint es31[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
+    EGLint es30[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE};
 
     if (k->id == 0 || k->id >= CONTEXTS)
         return -1;
@@ -280,6 +283,10 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
     }
     if (c->egl)
         context_end(gs, c);
+    if (k->api != R3D_GL_API_COMPAT && k->api != R3D_GL_API_ES2 && k->api != R3D_GL_API_ES3) {
+        render3d_log("GL: there is no API %u\n", k->api);
+        return -1;
+    }
     if (k->share && k->share < CONTEXTS && gs->contexts[k->share].egl)
         share = &gs->contexts[k->share];
     if (!eglBindAPI(k->api == R3D_GL_API_COMPAT ? EGL_OPENGL_API : EGL_OPENGL_ES_API)) {
@@ -287,7 +294,14 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
         return -1;
     }
     c->egl = eglCreateContext(gs->display, EGL_NO_CONFIG_KHR, share ? share->egl : EGL_NO_CONTEXT,
-                              k->api == R3D_GL_API_COMPAT ? compat : es3);    /* ES 2 programs too: ES 3 has all of ES 2 */
+                              k->api == R3D_GL_API_COMPAT ? compat : es31);
+    if (!c->egl && k->api != R3D_GL_API_COMPAT) {
+        /* a chip with ES 3.0 only (Intel's Sandy Bridge); ogles3.library asks
+         * the context for its version before it promises 3.1 */
+        c->egl = eglCreateContext(gs->display, EGL_NO_CONFIG_KHR, share ? share->egl : EGL_NO_CONTEXT, es30);
+        if (c->egl && !gs->said_es30++)
+            render3d_log("GL: no OpenGL ES 3.1 here; 3.0 it is\n");
+    }
     eglBindAPI(EGL_OPENGL_ES_API);  /* as the Warp3D renderer has it */
     if (!c->egl) {
         render3d_log("GL: no context for API %u (0x%x)\n", k->api, eglGetError());
@@ -359,8 +373,10 @@ static int current_command(struct glstream *gs, const struct r3d_gl_current *k)
         gs->current = 0;
         return 0;
     }
-    if (k->id >= CONTEXTS || !gs->contexts[k->id].egl)
+    if (k->id >= CONTEXTS || !gs->contexts[k->id].egl) {
+        gs->current = 0;    /* one that could not be made: its calls are not for the context before */
         return -1;
+    }
     c = &gs->contexts[k->id];
     if (enter(gs, c))
         return -1;
@@ -392,7 +408,7 @@ static int swap_command(struct glstream *gs, const struct r3d_memory *memory, co
     uint8_t *rgba, *row;
     unsigned int bpp;
     uint32_t rows;
-    GLint read_framebuffer;
+    GLint read_framebuffer = c ? (GLint)c->framebuffer : 0;
 
     if (!c || !c->framebuffer || !k->width || !k->height)
         return -1;
@@ -1459,8 +1475,15 @@ static int call_command(struct glstream *gs, const struct r3d_memory *memory, co
     if (bytes < sizeof(k))
         return -1;
     memcpy(&k, body, sizeof(k));
-    if (!c)
+    if (!c) {
+        /* no context: what is asked is answered with zeros, not with what
+         * the reply area has from an earlier call */
+        static const uint8_t zeros[64];
+
+        if (k.reply)
+            memory->write(memory->self, k.reply, zeros, sizeof(zeros));
         return 0;
+    }
     s.gs = gs;
     s.memory = memory;
     s.reply = k.reply;

@@ -23,10 +23,19 @@ struct r3d_memory {
 
 struct render3d;
 
+/* Set by the program before render3d_new: draw with desktop OpenGL 2.1
+ * instead, for a graphics chip without OpenGL ES 3. */
+extern int render3d_gl21;
+
 /* Makes a context on this display and makes it current in the calling
  * thread, which is the one that executes commands from then on. NULL, with
  * the reason in "why", if that cannot be done. */
 struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size);
+
+/* Makes a renderer, has it draw a small picture and compares that, and ends
+ * it: 0, or -1 with the reason in "why". For graphics drivers that nobody
+ * has tried. No context is current afterwards. */
+int render3d_check(EGLDisplay display, char *why, size_t why_size);
 
 /* A new ring: every context and texture goes away. */
 void render3d_reset(struct render3d *renderer);
@@ -84,6 +93,12 @@ void render3d_log(const char *format, ...) __attribute__((format(printf, 1, 2)))
 /* Serving the doorbell (render3d_serve.c): starts a thread that serves
  * /dev/amithlon_3d with a renderer on this display. 0 if it started. */
 int render3d_serve_start(EGLDisplay display);
+
+/* The same in the calling thread, for a program that only does this
+ * (amithlon-gl --3d-only): returns when the serving is over. lock_file: the
+ * page shared with the supervisor; its presenter, another process then,
+ * takes a flock() of it where a presenter in this one takes the lock below. */
+int render3d_serve_alone(EGLDisplay display, const char *lock_file);
 
 /* Held by the serving thread while it writes into the emulator's memory,
  * and by the presenter while it collects the written pages. Such a write

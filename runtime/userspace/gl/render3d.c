@@ -77,13 +77,29 @@ struct batch {
     uint32_t count;
 };
 
+/* Where a program has its uniforms; -1, which GL ignores, for one that it
+ * does not have. */
+struct uniforms {
+    GLint target_size, perspective, depth_test, texture_size, point_size, texturing, kind, env, env_color, gouraud,
+        specular, alpha_function, alpha_reference, fog_mode, fog, fog_color, chroma, chroma_low, chroma_high, sampler;
+};
+
+struct variant {
+    uint32_t key;
+    GLuint program;             /* 0: the chip takes none, nothing is drawn */
+    struct uniforms u;
+    struct variant *next;
+};
+
 struct render3d {
     EGLDisplay display;
     EGLContext egl;
     GLuint program, vertex_array, vertex_buffer;
-    GLint u_target_size, u_perspective, u_depth_test, u_texture_size, u_point_size, u_texturing, u_kind, u_env,
-        u_env_color, u_gouraud, u_specular, u_alpha_function, u_alpha_reference, u_fog_mode, u_fog,
-        u_fog_color, u_chroma, u_chroma_low, u_chroma_high, u_sampler;
+    struct uniforms u;          /* of the program in use */
+    /* OpenGL 2.1 (render3d_gl21): a program for each way of drawing */
+    int gl21;
+    struct variant *variants;
+    const struct variant *variant;  /* in use, its uniforms set; 0 after apply() */
     /* reading and writing depth and stencil values */
     GLuint depth_program, write_program, plain_program, probe_framebuffer, probe_color;
     GLint u_depth_sampler, u_depth_origin, u_write_size, u_plain_color, u_plain_size;
@@ -280,6 +296,289 @@ static GLuint program(const char *vertex, const char *fragment, char *why, size_
     return name;
 }
 
+static void uniforms_find(GLuint name, struct uniforms *u)
+{
+#define UNIFORM(field) u->field = glGetUniformLocation(name, #field)
+    UNIFORM(target_size);
+    UNIFORM(perspective);
+    UNIFORM(depth_test);
+    UNIFORM(texture_size);
+    UNIFORM(point_size);
+    UNIFORM(texturing);
+    UNIFORM(kind);
+    UNIFORM(env);
+    UNIFORM(env_color);
+    UNIFORM(gouraud);
+    UNIFORM(specular);
+    UNIFORM(alpha_function);
+    UNIFORM(alpha_reference);
+    UNIFORM(fog_mode);
+    UNIFORM(fog);
+    UNIFORM(fog_color);
+    UNIFORM(chroma);
+    UNIFORM(chroma_low);
+    UNIFORM(chroma_high);
+    UNIFORM(sampler);
+#undef UNIFORM
+}
+
+/* ---- OpenGL 2.1 --------------------------------------------------------------
+ *
+ * For graphics chips without OpenGL ES 3 whose Mesa driver has desktop
+ * OpenGL 2.1 (Intel before Sandy Bridge, GeForce FX to 7, Radeon before the
+ * HD 2000). The same drawing, with these differences:
+ * - instead of the one program with a uniform for each state, a small one
+ *   for each way of drawing that occurs: the oldest chips take about 64
+ *   instructions and no branches;
+ * - no vertex array objects, no glTexStorage2D;
+ * - Z and stencil values are read with glReadPixels, which OpenGL ES cannot,
+ *   and written by clearing single pixels. */
+
+int render3d_gl21;
+
+/* What OpenGL ES does not have, so that libGLESv2 does not either. */
+static struct {
+    void (*ShadeModel)(GLenum);
+    void (*ClearDepth)(double);
+} desktop;
+
+#define GL21_FLAT 0x1D00
+#define GL21_SMOOTH 0x1D01
+#define GL21_VERTEX_PROGRAM_POINT_SIZE 0x8642
+#define GL21_STENCIL_INDEX 0x1901
+#define GL21_SAMPLES_PASSED 0x8914
+
+#define KEY_TEXTURE 1u
+#define KEY_SPECULAR 2u
+#define KEY_FLAT 4u
+#define KEY_KIND(k) ((uint32_t)(k) << 4)
+#define KEY_ENV(e) ((uint32_t)(e) << 8)
+#define KEY_ALPHA(a) ((uint32_t)(a) << 12)
+#define KEY_FOG(f) ((uint32_t)(f) << 16)
+#define KEY_CHROMA(c) ((uint32_t)(c) << 20)
+
+static const char vertex_source_21[] =
+    "attribute vec4 position;\n"
+    "attribute vec2 texcoord;\n"
+    "attribute vec4 color;\n"
+    "attribute vec3 specular_color;\n"
+    "uniform vec2 target_size, texture_size;\n"
+    "uniform bool perspective, depth_test;\n"
+    "uniform float point_size;\n"
+    "varying vec2 uv;\n"
+    "varying vec4 shade;\n"
+    "varying vec4 highlight;\n"                     /* and the distance, for the fog */
+    "void main() {\n"
+    "    float q = perspective && position.w > 0.0 ? 1.0 / position.w : 1.0;\n"
+    "    vec2 ndc = position.xy / target_size * 2.0 - 1.0;\n"
+    "    gl_Position = vec4(ndc * q, depth_test ? (position.z * 2.0 - 1.0) * q : 0.0, q);\n"
+    "    uv = texcoord / texture_size;\n"
+    "    shade = color;\n"
+    "    gl_FrontColor = color;\n"                 /* flat with glShadeModel(GL_FLAT) */
+    "    gl_BackColor = color;\n"
+    "    highlight = vec4(specular_color, position.w > 0.0 ? 1.0 / position.w : position.z);\n"
+    "    gl_PointSize = point_size;\n"
+    "}\n";
+
+/* fragment_source's text, with what the key says decided by the
+ * preprocessor. Keep the two alike. */
+static const char fragment_source_21[] =
+    "varying vec2 uv;\n"
+    "varying vec4 shade;\n"
+    "varying vec4 highlight;\n"
+    "uniform sampler2D sampler;\n"
+    "uniform vec4 env_color;\n"
+    "uniform float alpha_reference;\n"
+    "uniform vec3 fog, fog_color;\n"
+    "uniform vec3 chroma_low, chroma_high;\n"
+    "void main() {\n"
+    "#if FLAT\n"
+    "    vec4 c = gl_Color;\n"
+    "#else\n"
+    "    vec4 c = shade;\n"
+    "#endif\n"
+    "#if TEXTURE\n"
+    "    vec4 t = texture2D(sampler, uv);\n"
+    "#if CHROMA > 1\n"
+    "    bool inside = all(greaterThanEqual(t.rgb, chroma_low)) && all(lessThanEqual(t.rgb, chroma_high));\n"
+    "    if (inside != (CHROMA == 2)) discard;\n"
+    "#endif\n"
+    "#define HAS_COLOR (KIND != 2)\n"
+    "#define HAS_ALPHA (KIND == 1 || KIND == 2 || KIND == 4 || KIND == 5)\n"
+    "#if ENV == 1\n"                                /* REPLACE */
+    "    c = vec4(HAS_COLOR ? t.rgb : c.rgb, HAS_ALPHA ? t.a : c.a);\n"
+    "#elif ENV == 2\n"                              /* DECAL */
+    "    c.rgb = KIND == 1 ? mix(c.rgb, t.rgb, t.a) : HAS_COLOR ? t.rgb : c.rgb;\n"
+    "#elif ENV == 4\n"                              /* BLEND */
+    "    if (HAS_COLOR) c.rgb = mix(c.rgb, env_color.rgb, t.rgb);\n"
+    "    c.a = KIND == 5 ? mix(c.a, env_color.a, t.a) : HAS_ALPHA ? c.a * t.a : c.a;\n"
+    "#else\n"                                       /* MODULATE */
+    "    c = vec4(HAS_COLOR ? c.rgb * t.rgb : c.rgb, HAS_ALPHA ? c.a * t.a : c.a);\n"
+    "#endif\n"
+    "#endif\n"
+    "#if SPECULAR\n"
+    "    c.rgb = min(c.rgb + highlight.rgb, vec3(1.0));\n"
+    "#endif\n"
+    "#if FOG\n"
+    "    float d = highlight.a;\n"
+    "#if FOG == 2\n"
+    "    float f = exp(-fog.z * d);\n"
+    "#elif FOG == 3\n"
+    "    float f = exp(-(fog.z * d) * (fog.z * d));\n"
+    "#else\n"
+    "    float f = (fog.y - d) / max(fog.y - fog.x, 1e-6);\n"
+    "#endif\n"
+    "    c.rgb = mix(fog_color, c.rgb, clamp(f, 0.0, 1.0));\n"
+    "#endif\n"
+    "#if ALPHA == 1\n"
+    "    discard;\n"
+    "#elif ALPHA == 2\n"
+    "    if (!(c.a < alpha_reference)) discard;\n"
+    "#elif ALPHA == 3\n"
+    "    if (!(c.a >= alpha_reference)) discard;\n"
+    "#elif ALPHA == 4\n"
+    "    if (!(c.a <= alpha_reference)) discard;\n"
+    "#elif ALPHA == 5\n"
+    "    if (!(c.a > alpha_reference)) discard;\n"
+    "#elif ALPHA == 6\n"
+    "    if (c.a == alpha_reference) discard;\n"
+    "#elif ALPHA == 7\n"
+    "    if (c.a != alpha_reference) discard;\n"
+    "#endif\n"
+    "    gl_FragColor = c;\n"
+    "}\n";
+
+static GLuint variant_program(uint32_t key, char *why, size_t why_size)
+{
+    static const char *const attributes[] = {"position", "texcoord", "color", "specular_color"};
+    char head[256], *source;
+    GLuint name = 0, v, f = 0;
+    GLint ok = 0;
+
+    snprintf(head, sizeof(head),
+             "#version 120\n#define TEXTURE %u\n#define SPECULAR %u\n#define FLAT %u\n#define KIND %u\n"
+             "#define ENV %u\n#define ALPHA %u\n#define FOG %u\n#define CHROMA %u\n",
+             key & 1, key >> 1 & 1, key >> 2 & 1, key >> 4 & 15, key >> 8 & 15, key >> 12 & 15, key >> 16 & 15,
+             key >> 20 & 15);
+    source = malloc(sizeof(head) + sizeof(vertex_source_21) + sizeof(fragment_source_21));
+    if (!source) {
+        snprintf(why, why_size, "no memory");
+        return 0;
+    }
+    sprintf(source, "%s%s", head, vertex_source_21);
+    v = shader(GL_VERTEX_SHADER, source, why, why_size);
+    if (v) {
+        sprintf(source, "%s%s", head, fragment_source_21);
+        f = shader(GL_FRAGMENT_SHADER, source, why, why_size);
+    }
+    free(source);
+    if (v && f) {
+        name = glCreateProgram();
+        for (GLuint i = 0; i < 4; ++i)
+            glBindAttribLocation(name, i, attributes[i]);
+        glAttachShader(name, v);
+        glAttachShader(name, f);
+        glLinkProgram(name);
+        glGetProgramiv(name, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            char log[512] = "";
+
+            glGetProgramInfoLog(name, sizeof(log), 0, log);
+            snprintf(why, why_size, "%s", log);
+            glDeleteProgram(name);
+            name = 0;
+        }
+    }
+    glDeleteShader(v);      /* 0 is ignored */
+    glDeleteShader(f);
+    return name;
+}
+
+static const struct variant *variant_find(struct render3d *r, uint32_t key)
+{
+    struct variant *v;
+    char why[600] = "";
+
+    for (v = r->variants; v; v = v->next)
+        if (v->key == key)
+            return v;
+    v = calloc(1, sizeof(*v));
+    if (!v)
+        return 0;
+    v->key = key;
+    v->next = r->variants;
+    r->variants = v;
+    v->program = variant_program(key, why, sizeof(why));
+    if (!v->program) {
+        /* too long for the chip, most likely: without fog and highlights */
+        uint32_t less = key & ~(KEY_FOG(15) | KEY_SPECULAR);
+
+        render3d_log("3D: the graphics chip does not take the shader 0x%x (%s)%s\n", key, why,
+                     less != key ? "; without fog and highlights then" : ": not drawn");
+        if (less != key)
+            v->program = variant_program(less, why, sizeof(why));
+    }
+    if (v->program)
+        uniforms_find(v->program, &v->u);
+    return v;
+}
+
+static void *desktop_function(const char *name)
+{
+    return (void *)eglGetProcAddress(name);
+}
+
+/* 0 if the current context, a desktop one, has what is needed. */
+static int desktop_start(char *why, size_t why_size)
+{
+    const char *version = (const char *)glGetString(GL_VERSION), *extensions = (const char *)glGetString(GL_EXTENSIONS);
+    int major = 0, minor = 0;
+
+    if (!version || sscanf(version, "%d.%d", &major, &minor) != 2 || major * 10 + minor < 21) {
+        snprintf(why, why_size, "OpenGL %s is less than 2.1", version ? version : "(none)");
+        return -1;
+    }
+    if (!extensions || !strstr(extensions, "_framebuffer_object") || !strstr(extensions, "GL_EXT_packed_depth_stencil")) {
+        snprintf(why, why_size, "OpenGL without framebuffer objects or packed depth and stencil buffers");
+        return -1;
+    }
+    desktop.ShadeModel = (void (*)(GLenum))desktop_function("glShadeModel");
+    desktop.ClearDepth = (void (*)(double))desktop_function("glClearDepth");
+    if (!desktop.ShadeModel || !desktop.ClearDepth) {
+        snprintf(why, why_size, "OpenGL without glShadeModel and glClearDepth");
+        return -1;
+    }
+    glEnable(GL21_VERTEX_PROGRAM_POINT_SIZE);
+    return 0;
+}
+
+/* The calls that the two have by different names. */
+static void clear_depth(const struct render3d *r, float depth)
+{
+    if (r->gl21)
+        desktop.ClearDepth(depth);
+    else
+        glClearDepthf(depth);
+}
+
+/* Memory for the bound texture, RGBA8 or depth and stencil, one level. */
+static void texture_storage(const struct render3d *r, GLenum format, GLsizei width, GLsizei height)
+{
+    if (!r->gl21) {
+        glTexStorage2D(GL_TEXTURE_2D, 1, format, width, height);
+        return;
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (format == GL_DEPTH24_STENCIL8)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL,
+                     GL_UNSIGNED_INT_24_8, 0);
+    else
+        glTexImage2D(GL_TEXTURE_2D, 0, (GLint)format, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+}
+
 /* ---- the context ------------------------------------------------------------ */
 
 struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
@@ -287,6 +586,8 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
     static const EGLint config_attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
     static const EGLint context_attributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
     struct render3d *r = calloc(1, sizeof(*r));
+    static const EGLint desktop_attributes[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    static const EGLint none[] = {EGL_NONE};
     EGLConfig config = 0;
     EGLint count = 0;
     const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
@@ -296,8 +597,9 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
         return 0;
     }
     r->display = display;
-    if (!eglBindAPI(EGL_OPENGL_ES_API)) {
-        snprintf(why, why_size, "EGL has no OpenGL ES");
+    r->gl21 = render3d_gl21;
+    if (!eglBindAPI(r->gl21 ? EGL_OPENGL_API : EGL_OPENGL_ES_API)) {
+        snprintf(why, why_size, "EGL has no OpenGL%s", r->gl21 ? "" : " ES");
         goto fail;
     }
     /* Without a surface: the configless and surfaceless extensions, or any
@@ -307,15 +609,23 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
         goto fail;
     }
     if (!strstr(extensions, "EGL_KHR_no_config_context") && !strstr(extensions, "EGL_MESA_configless_context")) {
-        if (!eglChooseConfig(display, config_attributes, &config, 1, &count) || count < 1) {
-            snprintf(why, why_size, "EGL has no OpenGL ES 3 configuration");
+        if (!eglChooseConfig(display, r->gl21 ? desktop_attributes : config_attributes, &config, 1, &count) ||
+            count < 1) {
+            snprintf(why, why_size, "EGL has no OpenGL%s configuration", r->gl21 ? "" : " ES 3");
             goto fail;
         }
     }
-    r->egl = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attributes);
+    r->egl = eglCreateContext(display, config, EGL_NO_CONTEXT, r->gl21 ? none : context_attributes);
+    if (r->gl21)
+        eglBindAPI(EGL_OPENGL_ES_API);  /* glstream.c counts on it */
     if (r->egl == EGL_NO_CONTEXT || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, r->egl)) {
-        snprintf(why, why_size, "no OpenGL ES 3 context (EGL error 0x%x)", eglGetError());
+        snprintf(why, why_size, "no OpenGL %s context (EGL error 0x%x)", r->gl21 ? "2.1" : "ES 3", eglGetError());
         goto fail;
+    }
+    if (r->gl21) {
+        if (desktop_start(why, why_size))
+            goto fail;
+        goto made;
     }
     r->program = program(vertex_source, fragment_source, why, why_size);
     r->depth_program = r->program ? program(depth_vertex_source, depth_fragment_source, why, why_size) : 0;
@@ -323,34 +633,14 @@ struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size)
     r->plain_program = r->write_program ? program(depth_vertex_source, plain_fragment_source, why, why_size) : 0;
     if (!r->plain_program)
         goto fail;
-#define UNIFORM(field, name) r->field = glGetUniformLocation(r->program, name)
-    UNIFORM(u_target_size, "target_size");
-    UNIFORM(u_perspective, "perspective");
-    UNIFORM(u_depth_test, "depth_test");
-    UNIFORM(u_texture_size, "texture_size");
-    UNIFORM(u_point_size, "point_size");
-    UNIFORM(u_texturing, "texturing");
-    UNIFORM(u_kind, "kind");
-    UNIFORM(u_env, "env");
-    UNIFORM(u_env_color, "env_color");
-    UNIFORM(u_gouraud, "gouraud");
-    UNIFORM(u_specular, "specular");
-    UNIFORM(u_alpha_function, "alpha_function");
-    UNIFORM(u_alpha_reference, "alpha_reference");
-    UNIFORM(u_fog_mode, "fog_mode");
-    UNIFORM(u_fog, "fog");
-    UNIFORM(u_fog_color, "fog_color");
-    UNIFORM(u_chroma, "chroma");
-    UNIFORM(u_chroma_low, "chroma_low");
-    UNIFORM(u_chroma_high, "chroma_high");
-    UNIFORM(u_sampler, "sampler");
-#undef UNIFORM
+    uniforms_find(r->program, &r->u);
     r->u_depth_sampler = glGetUniformLocation(r->depth_program, "depth");
     r->u_depth_origin = glGetUniformLocation(r->depth_program, "origin");
     r->u_write_size = glGetUniformLocation(r->write_program, "size");
     r->u_plain_color = glGetUniformLocation(r->plain_program, "color");
 
     glGenVertexArrays(1, &r->vertex_array);
+made:
     glGenBuffers(1, &r->vertex_buffer);
     glGenFramebuffers(1, &r->probe_framebuffer);
     glGenTextures(1, &r->probe_color);
@@ -633,7 +923,7 @@ static int context_storage(struct render3d *r, struct context *c)
         c->depth_stencil = 0;
         glGenTextures(1, &c->color);
         glBindTexture(GL_TEXTURE_2D, c->color);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+        texture_storage(r, GL_RGBA8, width, height);
         framebuffer_bind(r, c, c->framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c->color, 0);
         c->width = width;
@@ -644,7 +934,7 @@ static int context_storage(struct render3d *r, struct context *c)
     if ((c->have_depth || c->have_stencil) && !c->depth_stencil) {
         glGenTextures(1, &c->depth_stencil);
         glBindTexture(GL_TEXTURE_2D, c->depth_stencil);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH24_STENCIL8, width, height);
+        texture_storage(r, GL_DEPTH24_STENCIL8, width, height);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         /* a new buffer starts cleared */
@@ -652,7 +942,7 @@ static int context_storage(struct render3d *r, struct context *c)
         glDepthMask(GL_TRUE);
         glStencilMask(0xff);
         glDisable(GL_SCISSOR_TEST);
-        glClearDepthf(1.0f);
+        clear_depth(r, 1.0f);
         glClearStencil(0);
         glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         r->applied = 0;
@@ -933,22 +1223,21 @@ static void scissor(struct context *c)
     }
 }
 
-/* The context's state into GL, for drawing. */
-static void apply(struct render3d *r, struct context *c)
+/* The context's state into the uniforms of the program in use. */
+static void uniforms_apply(struct render3d *r, const struct context *c)
 {
     const struct r3d_state *s = &c->state;
     uint32_t e = c->have_state ? s->enable : W3D_GOURAUD;
 
-    glUseProgram(r->program);
-    glUniform2f(r->u_target_size, (float)c->width, (float)c->height);
-    glUniform1i(r->u_perspective, (e & W3D_PERSPECTIVE) != 0);
-    glUniform1i(r->u_gouraud, (e & W3D_GOURAUD) != 0);
-    glUniform1i(r->u_specular, (e & W3D_SPECULAR) != 0);
-    glUniform1i(r->u_env, (int)s->texture_env);
-    glUniform4fv(r->u_env_color, 1, s->env_color);
-    glUniform1i(r->u_alpha_function, (e & W3D_ALPHATEST) ? (int)s->alpha_function : 0);
-    glUniform1f(r->u_alpha_reference, s->alpha_reference);
-    glUniform1i(r->u_fog_mode, (e & W3D_FOGGING) ? (int)(s->fog_mode == W3D_FOG_INTERPOLATED ? W3D_FOG_LINEAR
+    glUniform2f(r->u.target_size, (float)c->width, (float)c->height);
+    glUniform1i(r->u.perspective, (e & W3D_PERSPECTIVE) != 0);
+    glUniform1i(r->u.gouraud, (e & W3D_GOURAUD) != 0);
+    glUniform1i(r->u.specular, (e & W3D_SPECULAR) != 0);
+    glUniform1i(r->u.env, (int)s->texture_env);
+    glUniform4fv(r->u.env_color, 1, s->env_color);
+    glUniform1i(r->u.alpha_function, (e & W3D_ALPHATEST) ? (int)s->alpha_function : 0);
+    glUniform1f(r->u.alpha_reference, s->alpha_reference);
+    glUniform1i(r->u.fog_mode, (e & W3D_FOGGING) ? (int)(s->fog_mode == W3D_FOG_INTERPOLATED ? W3D_FOG_LINEAR
                                                                                               : s->fog_mode)
                                                  : 0);
     /* fog_start and fog_end are W (1/z) values, start > end: the drivers
@@ -958,16 +1247,66 @@ static void apply(struct render3d *r, struct context *c)
      * with white fog; taken as distances everything came out white.
      * A negative start is a distance behind the eye, as the ViRGE driver
      * and OpenGL take it (New Age: -0.4 and 0.83, fog from -2.5 to 1.2). */
-    glUniform3f(r->u_fog, s->fog_start != 0.0f ? 1.0f / s->fog_start : 0.0f,
+    glUniform3f(r->u.fog, s->fog_start != 0.0f ? 1.0f / s->fog_start : 0.0f,
                 s->fog_end > 0.0f ? 1.0f / s->fog_end : 1e30f, s->fog_density);
-    glUniform3fv(r->u_fog_color, 1, s->fog_color);
-    glUniform1i(r->u_chroma, (e & W3D_CHROMATEST) ? (int)s->chroma_mode : 0);
-    glUniform3f(r->u_chroma_low, (float)(s->chroma_low >> 16 & 255) / 255.0f,
+    glUniform3fv(r->u.fog_color, 1, s->fog_color);
+    glUniform1i(r->u.chroma, (e & W3D_CHROMATEST) ? (int)s->chroma_mode : 0);
+    glUniform3f(r->u.chroma_low, (float)(s->chroma_low >> 16 & 255) / 255.0f,
                 (float)(s->chroma_low >> 8 & 255) / 255.0f, (float)(s->chroma_low & 255) / 255.0f);
-    glUniform3f(r->u_chroma_high, (float)(s->chroma_high >> 16 & 255) / 255.0f,
+    glUniform3f(r->u.chroma_high, (float)(s->chroma_high >> 16 & 255) / 255.0f,
                 (float)(s->chroma_high >> 8 & 255) / 255.0f, (float)(s->chroma_high & 255) / 255.0f);
-    glUniform1i(r->u_sampler, 0);
+    glUniform1i(r->u.sampler, 0);
+    glUniform1i(r->u.depth_test, (e & W3D_ZBUFFER) && c->have_depth);
+}
 
+/* OpenGL 2.1: the program for the context's state and this texture, with
+ * its uniforms set. 0 if the chip takes it. */
+static int variant_use(struct render3d *r, const struct context *c, const struct texture *t)
+{
+    const struct r3d_state *s = &c->state;
+    uint32_t e = c->have_state ? s->enable : W3D_GOURAUD, key = 0;
+    const struct variant *v;
+
+    if (t) {
+        key |= KEY_TEXTURE | KEY_KIND(t->kind);
+        /* as the shader of the other way: what it does not know is MODULATE */
+        key |= KEY_ENV(s->texture_env == 1 || s->texture_env == 2 || s->texture_env == 4 ? s->texture_env : 3);
+        if ((e & W3D_CHROMATEST) && s->chroma_mode > 1)
+            key |= KEY_CHROMA(s->chroma_mode == 2 ? 2 : 3);
+    }
+    if (e & W3D_SPECULAR)
+        key |= KEY_SPECULAR;
+    if (!(e & W3D_GOURAUD))
+        key |= KEY_FLAT;
+    if ((e & W3D_ALPHATEST) && s->alpha_function >= 1 && s->alpha_function <= 7)
+        key |= KEY_ALPHA(s->alpha_function);
+    if ((e & W3D_FOGGING) && s->fog_mode)
+        key |= KEY_FOG(s->fog_mode == 2 || s->fog_mode == 3 ? s->fog_mode : 1);
+    if (r->variant && r->variant->key == key)
+        return 0;
+    v = variant_find(r, key);
+    if (!v || !v->program)
+        return -1;
+    r->variant = v;
+    r->u = v->u;
+    glUseProgram(v->program);
+    desktop.ShadeModel(key & KEY_FLAT ? GL21_FLAT : GL21_SMOOTH);
+    uniforms_apply(r, c);
+    return 0;
+}
+
+/* The context's state into GL, for drawing. */
+static void apply(struct render3d *r, struct context *c)
+{
+    const struct r3d_state *s = &c->state;
+    uint32_t e = c->have_state ? s->enable : W3D_GOURAUD;
+
+    if (r->gl21) {
+        r->variant = 0;     /* batch_draw() knows the texture too */
+    } else {
+        glUseProgram(r->program);
+        uniforms_apply(r, c);
+    }
     if (e & W3D_BLENDING) {
         glEnable(GL_BLEND);
         glBlendFunc(blend_factor(s->blend_source), blend_factor(s->blend_destination));
@@ -978,14 +1317,12 @@ static void apply(struct render3d *r, struct context *c)
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(compare(s->depth_function));
         glDepthMask((e & W3D_ZBUFFERUPDATE) ? GL_TRUE : GL_FALSE);
-        glUniform1i(r->u_depth_test, 1);
     } else {
         /* Without the Z test nothing looks at Z, and programs leave
          * anything in it: StormMESA's clipper gives the vertices it makes
          * no Z then (3.5e18 and the like), and OpenGL clipped those
          * polygons away whole. The backgrounds of Plus and New Age lost
          * every tile that touches the edge of the picture. */
-        glUniform1i(r->u_depth_test, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
     }
@@ -1311,20 +1648,25 @@ static void batch_draw(struct render3d *r)
         apply(r, c);
     if (render3d_trace_states)
         trace_state(c, t, enable);
-    glUniform1i(r->u_texturing, t != 0);
+    if (r->gl21 && variant_use(r, c, t)) {
+        b->count = 0;
+        return;
+    }
+    glUniform1i(r->u.texturing, t != 0);
     if (t) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, t->name);
-        glUniform2f(r->u_texture_size, (float)t->width, (float)t->height);
-        glUniform1i(r->u_kind, (int)t->kind);
+        glUniform2f(r->u.texture_size, (float)t->width, (float)t->height);
+        glUniform1i(r->u.kind, (int)t->kind);
     } else {
-        glUniform2f(r->u_texture_size, 1.0f, 1.0f);
+        glUniform2f(r->u.texture_size, 1.0f, 1.0f);
     }
-    glUniform1f(r->u_point_size, b->size > 0 ? b->size : 1.0f);
+    glUniform1f(r->u.point_size, b->size > 0 ? b->size : 1.0f);
     if (b->primitive >= R3D_LINES && b->primitive <= R3D_LINE_LOOP)
         glLineWidth(b->size > 0 ? b->size : 1.0f);
 
-    glBindVertexArray(r->vertex_array);
+    if (!r->gl21)
+        glBindVertexArray(r->vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(b->count * sizeof(struct r3d_vertex)), r->vertices, GL_STREAM_DRAW);
     glEnableVertexAttribArray(0);
@@ -1370,9 +1712,9 @@ static void batch_draw(struct render3d *r)
                 else
                     glDisable(GL_SCISSOR_TEST);
             }
-            glBeginQuery(GL_ANY_SAMPLES_PASSED, query);
+            glBeginQuery(r->gl21 ? GL21_SAMPLES_PASSED : GL_ANY_SAMPLES_PASSED, query);
             glDrawArrays(modes[b->primitive], 0, (GLsizei)b->count);
-            glEndQuery(GL_ANY_SAMPLES_PASSED);
+            glEndQuery(r->gl21 ? GL21_SAMPLES_PASSED : GL_ANY_SAMPLES_PASSED);
             glGetQueryObjectuiv(query, GL_QUERY_RESULT, &passed[pass]);
             if (passed[0])
                 break;
@@ -1475,7 +1817,7 @@ static int clear(struct render3d *r, const struct r3d_memory *memory, const stru
             render3d_log("3D: Z clear %u to %g, scissor %s %d,%d %dx%d\n", trace_depth_clears, k->depth,
                          scissored ? "on" : "off", s->scissor_x, s->scissor_y, s->scissor_width, s->scissor_height);
         glDepthMask(GL_TRUE);
-        glClearDepthf(k->depth);
+        clear_depth(r, k->depth);
         bits |= GL_DEPTH_BUFFER_BIT;
         render3d_counts.depth_clears++;
     }
@@ -1534,6 +1876,21 @@ static int span_read(struct render3d *r, const struct r3d_memory *memory, const 
     if (!pixels)
         return -1;
     values = (uint32_t *)(void *)(pixels + (size_t)s->count * 4);
+    if (r->gl21) {
+        if (s->buffer == R3D_SPAN_DEPTH ? !c->have_depth : s->buffer != R3D_SPAN_STENCIL || !c->have_stencil)
+            return -1;
+        if (s->buffer == R3D_SPAN_DEPTH) {
+            /* the 24 bits, as the other way has them, not GL's own floats */
+            glReadPixels(s->x, s->y, (GLsizei)s->count, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, values);
+            for (uint32_t i = 0; i < s->count; ++i) {
+                float d = (float)(values[i] >> 8) / 16777215.0f;
+
+                memcpy(&values[i], &d, 4);
+            }
+        } else
+            glReadPixels(s->x, s->y, (GLsizei)s->count, 1, GL21_STENCIL_INDEX, GL_UNSIGNED_BYTE, values);
+        return memory->write(memory->self, s->reply, values, (size_t)s->count * (s->buffer == R3D_SPAN_DEPTH ? 4 : 1));
+    }
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -1610,6 +1967,22 @@ static int span_write(struct render3d *r, const struct r3d_span *s, const uint8_
 
         if (!c->have_depth)
             return -1;
+        if (r->gl21) {
+            glEnable(GL_SCISSOR_TEST);
+            glDepthMask(GL_TRUE);
+            for (uint32_t i = 0; i < s->count; ++i) {
+                float depth;
+
+                if (mask && !mask[i])
+                    continue;
+                memcpy(&depth, data + 4 * i, 4);
+                glScissor(s->x + (int)i, s->y, 1, 1);
+                clear_depth(r, depth);
+                glClear(GL_DEPTH_BUFFER_BIT);
+            }
+            glDisable(GL_SCISSOR_TEST);
+            return 0;
+        }
         points = (float *)(void *)scratch(r, (size_t)s->count * 12);
         if (!points)
             return -1;
@@ -1845,4 +2218,145 @@ malformed:
                  (unsigned int)(at - (const uint8_t *)commands), (unsigned int)bytes);
     r->batch.count = 0;
     return -1;
+}
+
+/* ---- the self-test of the OpenGL 2.1 side --------------------------------------------- */
+
+#define CHECK_SIZE 32
+#define CHECK_AT 0x1000u        /* the "Amiga address" of its bitmap; then what is read back */
+
+struct check {
+    uint8_t memory[CHECK_SIZE * CHECK_SIZE * 4 + 8];
+    union {
+        uint64_t align;
+        uint8_t bytes[4096];
+    } commands;
+    size_t used;
+};
+
+static int check_read(void *self, uint32_t address, void *to, size_t bytes)
+{
+    struct check *k = self;
+
+    if (address < CHECK_AT || address - CHECK_AT + bytes > sizeof(k->memory))
+        return -1;
+    memcpy(to, k->memory + (address - CHECK_AT), bytes);
+    return 0;
+}
+
+static int check_write(void *self, uint32_t address, const void *from, size_t bytes)
+{
+    struct check *k = self;
+
+    if (address < CHECK_AT || address - CHECK_AT + bytes > sizeof(k->memory))
+        return -1;
+    memcpy(k->memory + (address - CHECK_AT), from, bytes);
+    return 0;
+}
+
+static void *check_command(struct check *k, enum r3d_op op, size_t body)
+{
+    struct r3d_header *h = (struct r3d_header *)(void *)(k->commands.bytes + k->used);
+
+    h->op = (uint16_t)op;
+    h->bytes = (uint32_t)R3D_ALIGN(sizeof(*h) + body);
+    k->used += h->bytes;
+    return h + 1;
+}
+
+/* A rectangle from x0, y0 to x1, y1 at depth z. */
+static void check_quad(struct check *k, uint32_t texture, float x0, float y0, float x1, float y1, float z, float red,
+                       float green)
+{
+    struct r3d_draw *d = check_command(k, R3D_DRAW, sizeof(*d) + 4 * sizeof(struct r3d_vertex));
+    struct r3d_vertex *v = (struct r3d_vertex *)(void *)(d + 1);
+
+    d->primitive = R3D_TRIANGLE_STRIP;
+    d->texture = texture;
+    d->count = 4;
+    for (int i = 0; i < 4; ++i)
+        v[i] = (struct r3d_vertex){.x = i & 1 ? x1 : x0, .y = i & 2 ? y1 : y0, .z = z, .w = 1, .u = i & 1 ? 2 : 0,
+                                   .v = i & 2 ? 2 : 0, .r = red, .g = green, .a = 1};
+}
+
+/* Two rectangles of which the Z buffer hides a part, half-transparent
+ * texels over their upper half, a Z value read back: 0 if they come out as
+ * they should. */
+static int check_pictures(struct render3d *r, char *why, size_t why_size)
+{
+    static const struct {
+        int x, y, rgb[3];
+    } wanted[] = {{8, 24, {255, 0, 0}}, {24, 24, {0, 255, 0}}, {8, 8, {255, 128, 128}}, {24, 8, {128, 255, 128}}};
+    struct check k = {.used = 0};
+    struct r3d_memory memory = {check_read, check_write, &k};
+    struct r3d_state state = {.enable = W3D_GOURAUD | W3D_ZBUFFER | W3D_ZBUFFERUPDATE,
+                              .blend_source = W3D_SRC_ALPHA, .blend_destination = W3D_ONE_MINUS_SRC_ALPHA,
+                              .depth_function = W3D_Z_LESS, .color_mask = 15, .texture_env = W3D_REPLACE,
+                              .logic_op = W3D_LO_COPY};
+    struct r3d_texture *t;
+    uint32_t side = CHECK_SIZE;
+    float depth;
+
+    *(struct r3d_context *)check_command(&k, R3D_CONTEXT, sizeof(struct r3d_context)) = (struct r3d_context){1, 0};
+    *(struct r3d_target *)check_command(&k, R3D_TARGET, sizeof(struct r3d_target)) =
+        (struct r3d_target){CHECK_AT, side * 4, side, side, W3D_FMT_A8R8G8B8, 0};
+    *(struct r3d_buffers *)check_command(&k, R3D_BUFFERS, sizeof(struct r3d_buffers)) = (struct r3d_buffers){1, 1};
+    *(struct r3d_state *)check_command(&k, R3D_STATE, sizeof(state)) = state;
+    *(struct r3d_clear *)check_command(&k, R3D_CLEAR, sizeof(struct r3d_clear)) =
+        (struct r3d_clear){R3D_CLEAR_COLOR | R3D_CLEAR_DEPTH | R3D_CLEAR_STENCIL, 0xff0000ffu, 1.0f, 0};
+    check_quad(&k, 0, 0, 0, 16, 32, 0.5f, 1, 0);
+    check_quad(&k, 0, 0, 0, 32, 32, 0.75f, 0, 1);
+    t = check_command(&k, R3D_TEXTURE, sizeof(*t) + 16);
+    *t = (struct r3d_texture){.id = 1, .format = W3D_A8R8G8B8, .width = 2, .height = 2, .inline_data = 1};
+    for (int i = 0; i < 4; ++i)
+        memcpy((uint8_t *)(t + 1) + 4 * i, "\x80\xff\xff\xff", 4);
+    state.enable |= W3D_TEXMAPPING | W3D_BLENDING;
+    *(struct r3d_state *)check_command(&k, R3D_STATE, sizeof(state)) = state;
+    check_quad(&k, 1, 0, 0, 32, 16, 0.25f, 0, 0);
+    check_command(&k, R3D_FLUSH, 0);
+    *(struct r3d_span *)check_command(&k, R3D_READ, sizeof(struct r3d_span)) =
+        (struct r3d_span){.buffer = R3D_SPAN_DEPTH, .x = 8, .y = 24, .count = 1, .reply = CHECK_AT + side * side * 4};
+    if (render3d_execute(r, &memory, k.commands.bytes, k.used)) {
+        snprintf(why, why_size, "it does not take the test's commands");
+        return -1;
+    }
+    for (unsigned int i = 0; i < sizeof(wanted) / sizeof(wanted[0]); ++i) {
+        const uint8_t *p = k.memory + ((size_t)wanted[i].y * side + (size_t)wanted[i].x) * 4;
+
+        for (int c = 0; c < 3; ++c)
+            if (abs(p[1 + c] - wanted[i].rgb[c]) > 4) {
+                snprintf(why, why_size, "at %d,%d it drew %02x%02x%02x and not %02x%02x%02x", wanted[i].x, wanted[i].y,
+                         p[1], p[2], p[3], (unsigned int)wanted[i].rgb[0], (unsigned int)wanted[i].rgb[1],
+                         (unsigned int)wanted[i].rgb[2]);
+                return -1;
+            }
+    }
+    memcpy(&depth, k.memory + side * side * 4, 4);
+    if (!(fabsf(depth - 0.5f) < 0.001f)) {
+        snprintf(why, why_size, "a Z value of 0.5 came back as %g", (double)depth);
+        return -1;
+    }
+    return 0;
+}
+
+int render3d_check(EGLDisplay display, char *why, size_t why_size)
+{
+    struct render3d *r = render3d_new(display, why, why_size);
+    int result;
+
+    if (!r)
+        return -1;
+    result = check_pictures(r, why, why_size);
+    render3d_reset(r);
+    glstream_free(r->gl);
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(display, r->egl);     /* with its programs and buffers */
+    for (struct variant *v = r->variants, *next; v; v = next) {
+        next = v->next;
+        free(v);
+    }
+    free(r->vertices);
+    free(r->pixels);
+    free(r);
+    return result;
 }

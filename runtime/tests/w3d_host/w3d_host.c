@@ -281,6 +281,8 @@ int main(void)
         printf("w3d_host: no surfaceless EGL display\n");
         return 2;
     }
+    render3d_gl21 = getenv("R3D_GL21") != 0;    /* the renderer's OpenGL 2.1 side */
+    CHECK("the renderer's self-test", render3d_check(display, why, sizeof(why)) == 0);
     server.renderer = render3d_new(display, why, sizeof(why));
     if (!server.renderer) {
         printf("w3d_host: no renderer: %s\n", why);

@@ -19,6 +19,11 @@
  *      stretch); and shown with a page flip at the next vertical blank.
  *
  * The mouse pointer is the KMS cursor, as in the CPU presenter.
+ *
+ * It also has the renderer of the Amiga's 3D libraries, in a thread
+ * (render3d_serve.c). As "amithlon-gl --3d-only" it is nothing but that, in
+ * a process beside the CPU presenter, for a PC whose graphics chip cannot do
+ * the above: no screen, no graphics card, Mesa's software renderer.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -33,6 +38,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -108,6 +114,25 @@ static int boot_option(const char *name, char *value, size_t size)
     return 0;
 }
 
+#ifdef AMITHLON_TEST_MESA
+/* Only in test builds: amithlon.test_mesa=NAME=VALUE,NAME=VALUE sets
+ * variables for Mesa, e.g. MESA_GLES_VERSION_OVERRIDE=2.0 for a chip
+ * without OpenGL ES 3. */
+static void test_mesa(void)
+{
+    char list[512], *rest, *value;
+
+    if (!boot_option("amithlon.test_mesa", list, sizeof(list)))
+        return;
+    for (char *one = strtok_r(list, ",", &rest); one; one = strtok_r(0, ",", &rest))
+        if ((value = strchr(one, '='))) {
+            *value++ = 0;
+            setenv(one, value, 1);
+            say("TEST BUILD: %s=%s\n", one, value);
+        }
+}
+#endif
+
 static int display_lock(void)
 {
     for (int i = 0; i < 10000; ++i) {
@@ -122,6 +147,8 @@ static void display_unlock(void)
 {
     __atomic_store_n(&display->lock, 0, __ATOMIC_RELEASE);
 }
+
+#include "picture_gl.h"
 
 /* ---- KMS ---------------------------------------------------------------- */
 
@@ -203,9 +230,68 @@ struct gpu {
     struct gbm_bo *shown_bo;
     uint32_t shown_fb;
     int flip_pending, mode_set;
+    int gl21;                   /* desktop OpenGL 2.1 and not OpenGL ES 3 */
 };
 
-static int gpu_start(struct gpu *gpu, struct output *output)
+/* The same screen with desktop OpenGL 2.1, for a graphics chip without
+ * OpenGL ES 3 (unless amithlon.gl21=0). 0 if the chip can do it. */
+static int gpu_start_21(struct gpu *gpu, const struct output *output)
+{
+    static const EGLint config_wanted[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    static const EGLint none[] = {EGL_NONE};
+    EGLConfig configs[64], chosen = 0;
+    EGLint count = 0;
+    GLint largest = 0;
+    const char *name;
+    char why[512] = "";
+
+    if (gpu->egl == EGL_NO_DISPLAY || !eglBindAPI(EGL_OPENGL_API) ||
+        !eglChooseConfig(gpu->egl, config_wanted, configs, 64, &count))
+        return -1;
+    for (EGLint i = 0; i < count && !chosen; ++i) {
+        EGLint visual = 0;
+
+        if (eglGetConfigAttrib(gpu->egl, configs[i], EGL_NATIVE_VISUAL_ID, &visual) &&
+            (uint32_t)visual == GBM_FORMAT_XRGB8888)
+            chosen = configs[i];
+    }
+    if (!chosen)
+        return -1;
+    gpu->context = eglCreateContext(gpu->egl, chosen, EGL_NO_CONTEXT, none);
+    if (gpu->context == EGL_NO_CONTEXT)
+        return -1;
+    gpu->window = eglCreateWindowSurface(gpu->egl, chosen, (EGLNativeWindowType)gpu->surface, 0);
+    /* Made current for its name, then the 3D renderer tries itself. */
+    if (gpu->window == EGL_NO_SURFACE || !eglMakeCurrent(gpu->egl, gpu->window, gpu->window, gpu->context))
+        return -1;
+    name = (const char *)glGetString(GL_RENDERER);
+    if (!name || strstr(name, "llvmpipe") || strstr(name, "softpipe")) {
+        /* drawn by the CPU all the same: then rather by the supervisor */
+#ifdef AMITHLON_TEST_MESA
+        say("TEST BUILD: a software renderer is taken for a graphics chip\n");
+#else
+        return -1;
+#endif
+    }
+    /* An Amiga screen may be as large as the monitor, and is one texture:
+     * Radeons of the 9500 to the X850 and Intel's of that time end at 2048. */
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+    if (largest < output->mode.hdisplay || largest < output->mode.vdisplay) {
+        say("GPU presenter: OpenGL 2.1 of %s has textures up to %d, the screen is %ux%u\n", name ? name : "(no name)",
+            largest, output->mode.hdisplay, output->mode.vdisplay);
+        return -1;
+    }
+    render3d_gl21 = 1;
+    if (render3d_check(gpu->egl, why, sizeof(why))) {
+        say("GPU presenter: OpenGL 2.1 of %s does not pass the test: %s\n", name ? name : "(no name)", why);
+        return -1;
+    }
+    return eglBindAPI(EGL_OPENGL_API) && eglMakeCurrent(gpu->egl, gpu->window, gpu->window, gpu->context) ? 0 : -1;
+}
+
+static int gpu_start_es3(struct gpu *gpu, struct output *output)
 {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
@@ -244,8 +330,26 @@ static int gpu_start(struct gpu *gpu, struct output *output)
     gpu->window = eglCreateWindowSurface(gpu->egl, chosen, (EGLNativeWindowType)gpu->surface, 0);
     if (gpu->window == EGL_NO_SURFACE || !eglMakeCurrent(gpu->egl, gpu->window, gpu->window, gpu->context))
         return -1;
-    say("GPU presenter: %s, %s (EGL %d.%d), %ux%u@%u on the screen\n", glGetString(GL_RENDERER),
-        glGetString(GL_VERSION), major, minor, output->mode.hdisplay, output->mode.vdisplay,
+    return 0;
+}
+
+static int gpu_start(struct gpu *gpu, struct output *output)
+{
+    char option[8];
+
+    if (gpu_start_es3(gpu, output)) {
+        if (boot_option("amithlon.gl21", option, sizeof(option)) && !strcmp(option, "0")) {
+            if (gpu->egl != EGL_NO_DISPLAY && eglQueryString(gpu->egl, EGL_VERSION))
+                say("GPU presenter: no OpenGL ES 3, and amithlon.gl21=0: OpenGL 2.1 is not tried\n");
+            return -1;
+        }
+        if (gpu_start_21(gpu, output))
+            return -1;
+        gpu->gl21 = 1;
+        display->replaceable = 1;
+    }
+    say("GPU presenter: %s, %s (EGL %s), %ux%u@%u on the screen\n", glGetString(GL_RENDERER),
+        glGetString(GL_VERSION), eglQueryString(gpu->egl, EGL_VERSION), output->mode.hdisplay, output->mode.vdisplay,
         output->mode.vrefresh);
     return 0;
 }
@@ -396,12 +500,74 @@ static const char *scale_source =
     "    colour = texture(picture, uv);\n"
     "}\n";
 
-static GLuint shader(GLenum kind, const char *source)
+/* The same for OpenGL 2.1 (GLSL 1.20, without whole numbers and bits). The
+ * conversion is one program for each kind of screen: MODE is 0 for 8 bits,
+ * 1 for XRGB8888, 2 for ARGB, 3 for 5:6:5, and for the 16-bit formats that
+ * come as two bytes each, 4 for 1:5:5:5, 5 for big-endian 5:6:5, 6 for
+ * big-endian 1:5:5:5. */
+static const char *vertex_source_21 =
+    "attribute vec2 corner;\n"
+    "varying vec2 at;\n"
+    "void main() {\n"
+    "    at = corner;\n"
+    "    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+static const char *convert_source_21 =
+    "uniform sampler2D frame, palette;\n"
+    "varying vec2 at;\n"
+    "void main() {\n"
+    "    vec4 v = texture2D(frame, at);\n"     /* nearest, one to one: the middle of its texel */
+    "#if MODE == 0\n"
+    "    gl_FragColor = texture2D(palette, vec2((v.r * 255.0 + 0.5) / 256.0, 0.5));\n"
+    "#elif MODE == 1\n"
+    "    gl_FragColor = vec4(v.b, v.g, v.r, 1.0);\n"
+    "#elif MODE == 2\n"
+    "    gl_FragColor = vec4(v.g, v.b, v.a, 1.0);\n"
+    "#elif MODE == 3\n"
+    "    gl_FragColor = vec4(v.rgb, 1.0);\n"
+    "#else\n"
+    "#if MODE == 4\n"                          /* the high byte, then the low one */
+    "    vec2 b = floor(v.ar * 255.0 + 0.5);\n"
+    "#else\n"
+    "    vec2 b = floor(v.ra * 255.0 + 0.5);\n"
+    "#endif\n"
+    "    float low = floor(b.y / 32.0);\n"     /* green's bits in the low byte */
+    "    float blue = b.y - low * 32.0;\n"
+    "#if MODE == 5\n"
+    "    float red = floor(b.x / 8.0);\n"
+    "    gl_FragColor = vec4(red / 31.0, ((b.x - red * 8.0) * 8.0 + low) / 63.0, blue / 31.0, 1.0);\n"
+    "#else\n"
+    "    float red = floor(b.x / 4.0);\n"
+    "    float green = (b.x - red * 4.0) * 8.0 + low;\n"
+    "    gl_FragColor = vec4((red - floor(red / 32.0) * 32.0) / 31.0, green / 31.0, blue / 31.0, 1.0);\n"
+    "#endif\n"
+    "#endif\n"
+    "}\n";
+#define MODES_21 7
+
+static const char *scale_source_21 =
+    "uniform sampler2D picture;\n"
+    "uniform vec2 size, factor;\n"
+    "uniform int sharp;\n"
+    "varying vec2 at;\n"
+    "void main() {\n"
+    "    vec2 uv = vec2(at.x, 1.0 - at.y);\n"
+    "    if (sharp == 1) {\n"
+    "        vec2 t = uv * size - 0.5;\n"
+    "        vec2 whole = floor(t);\n"
+    "        uv = (whole + clamp((t - whole - 0.5) * factor + 0.5, 0.0, 1.0) + 0.5) / size;\n"
+    "    }\n"
+    "    gl_FragColor = texture2D(picture, uv);\n"
+    "}\n";
+
+static GLuint shader(GLenum kind, const char *head, const char *source)
 {
     GLuint s = glCreateShader(kind);
     GLint ok = 0;
+    const char *parts[2] = {head, source};
 
-    glShaderSource(s, 1, &source, 0);
+    glShaderSource(s, 2, parts, 0);
     glCompileShader(s);
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) {
@@ -414,14 +580,18 @@ static GLuint shader(GLenum kind, const char *source)
     return s;
 }
 
-static GLuint program(const char *fragment)
+/* head: for OpenGL 2.1 the lines before both shaders, else 0 */
+static GLuint program(const char *head, const char *fragment)
 {
-    GLuint v = shader(GL_VERTEX_SHADER, vertex_source), f = shader(GL_FRAGMENT_SHADER, fragment), p;
+    GLuint v = shader(GL_VERTEX_SHADER, head ? head : "", head ? vertex_source_21 : vertex_source),
+           f = shader(GL_FRAGMENT_SHADER, head ? head : "", fragment), p;
     GLint ok = 0;
 
     if (!v || !f)
         return 0;
     p = glCreateProgram();
+    if (head)
+        glBindAttribLocation(p, 0, "corner");
     glAttachShader(p, v);
     glAttachShader(p, f);
     glLinkProgram(p);
@@ -432,6 +602,8 @@ static GLuint program(const char *fragment)
 /* ---- The picture -------------------------------------------------------- */
 
 struct picture {
+    int gl21;
+    GLuint converts[MODES_21];  /* OpenGL 2.1: the program of each kind of screen, once it was needed */
     GLuint convert, scale, frame, palette, colours, framebuffer, vertices;
     struct screen_mode mode;    /* what the textures are made for */
     struct palette shown_palette;
@@ -448,34 +620,95 @@ static void texture_parameters(GLint filter)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-static int picture_start(struct picture *p)
+static int mode_21(const struct screen_mode *mode)
 {
-    p->convert = program(convert_source);
-    p->scale = program(scale_source);
-    if (!p->convert || !p->scale)
+    if (mode->bpp == 8)
+        return 0;
+    if (mode->bpp == 32)
+        return mode->format == 6 ? 2 : 1;
+    return mode->format == 5 ? 4 : mode->format == 10 ? 5 : mode->format == 11 ? 6 : 3;
+}
+
+/* The texture of the Amiga's picture as it is in video memory. */
+static void frame_format(const struct picture *p, const struct screen_mode *mode, GLint *inside, GLenum *format,
+                         GLenum *type)
+{
+    *type = GL_UNSIGNED_BYTE;
+    if (mode->bpp == 32) {
+        *inside = GL_RGBA8, *format = GL_RGBA;
+    } else if (mode->bpp == 16 && (!p->gl21 || mode_21(mode) == 3)) {
+        *inside = GL_RGB565, *format = GL_RGB, *type = GL_UNSIGNED_SHORT_5_6_5;
+        if (p->gl21)
+            *inside = GL_RGB;   /* GL_RGB565 is OpenGL ES's */
+    } else if (mode->bpp == 16) {
+        *inside = 0x8045, *format = GL_LUMINANCE_ALPHA;     /* GL_LUMINANCE8_ALPHA8 */
+    } else if (p->gl21) {
+        *inside = 0x8040, *format = GL_LUMINANCE;           /* GL_LUMINANCE8 */
+    } else {
+        *inside = GL_R8, *format = GL_RED;
+    }
+}
+
+/* The four corners, with the program in use. */
+static void picture_quad(const struct picture *p)
+{
+    static const GLfloat corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
+
+    if (p->gl21) {
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+        glEnableVertexAttribArray(0);
+    } else {
+        glBindVertexArray(p->vertices);
+    }
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static int picture_start(struct picture *p, int gl21)
+{
+    p->gl21 = gl21;
+    if (gl21) {
+        /* all of them now: one that the chip does not take is known before
+         * the first picture */
+        for (int i = 0; i < MODES_21; ++i) {
+            char head[48];
+
+            snprintf(head, sizeof(head), "#version 120\n#define MODE %d\n", i);
+            p->converts[i] = program(head, convert_source_21);
+            if (!p->converts[i])
+                return -1;
+        }
+        p->scale = program("#version 120\n", scale_source_21);
+    } else {
+        p->convert = program(0, convert_source);
+        p->scale = program(0, scale_source);
+    }
+    if ((!gl21 && !p->convert) || !p->scale)
         return -1;
     glGenTextures(1, &p->frame);
     glGenTextures(1, &p->palette);
     glGenTextures(1, &p->colours);
     glGenFramebuffers(1, &p->framebuffer);
-    glGenVertexArrays(1, &p->vertices);
+    if (!gl21)
+        glGenVertexArrays(1, &p->vertices);
     glBindTexture(GL_TEXTURE_2D, p->palette);
     texture_parameters(GL_NEAREST);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
     return 0;
 }
 
-static void upload_rows(const struct screen_mode *mode, uint32_t first, uint32_t last)
+static void upload_rows(const struct picture *p, const struct screen_mode *mode, uint32_t first, uint32_t last)
 {
     uint32_t size = mode->bpp / 8;
+    GLint inside;
+    GLenum format, type;
     size_t origin = ((size_t)mode->yoffset * mode->xres_virtual + mode->xoffset) * size;
 
+    frame_format(p, mode, &inside, &format, &type);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)mode->xres_virtual);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, (GLint)first, (GLsizei)mode->xres, (GLsizei)(last - first + 1),
-                    mode->bpp == 8 ? GL_RED : mode->bpp == 16 ? GL_RGB : GL_RGBA,
-                    mode->bpp == 16 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE,
-                    video_memory + origin + (size_t)first * mode->xres_virtual * size);
+                    format, type, video_memory + origin + (size_t)first * mode->xres_virtual * size);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
@@ -532,13 +765,14 @@ static int picture_update(struct picture *p, const struct screen_mode *mode, con
     int new_palette = mode->bpp == 8 && (all || memcmp(&p->shown_palette, palette, sizeof(*palette)) != 0);
 
     if (all && (!p->valid || p->mode.xres != mode->xres || p->mode.yres != mode->yres ||
-                p->mode.bpp != mode->bpp)) {
+                p->mode.bpp != mode->bpp || (p->gl21 && p->mode.format != mode->format))) {
+        GLint inside;
+        GLenum format, type;
+
+        frame_format(p, mode, &inside, &format, &type);
         glBindTexture(GL_TEXTURE_2D, p->frame);
         texture_parameters(GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, mode->bpp == 8 ? GL_R8 : mode->bpp == 16 ? GL_RGB565 : GL_RGBA8,
-                     (GLsizei)mode->xres, (GLsizei)mode->yres, 0,
-                     mode->bpp == 8 ? GL_RED : mode->bpp == 16 ? GL_RGB : GL_RGBA,
-                     mode->bpp == 16 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE, 0);
+        glTexImage2D(GL_TEXTURE_2D, 0, inside, (GLsizei)mode->xres, (GLsizei)mode->yres, 0, format, type, 0);
         glBindTexture(GL_TEXTURE_2D, p->colours);
         texture_parameters(GL_LINEAR);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)mode->xres, (GLsizei)mode->yres, 0, GL_RGBA,
@@ -556,7 +790,7 @@ static int picture_update(struct picture *p, const struct screen_mode *mode, con
         return 0;
     if (rows) {
         glBindTexture(GL_TEXTURE_2D, p->frame);
-        upload_rows(mode, first, last);
+        upload_rows(p, mode, first, last);
     }
     if (new_palette) {
         uint8_t rgba[256][4];
@@ -578,6 +812,8 @@ static int picture_update(struct picture *p, const struct screen_mode *mode, con
         glEnable(GL_SCISSOR_TEST);
         glScissor(0, (GLint)first, (GLsizei)mode->xres, (GLsizei)(last - first + 1));
     }
+    if (p->gl21)
+        p->convert = p->converts[mode_21(mode)];
     glUseProgram(p->convert);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, p->frame);
@@ -587,8 +823,7 @@ static int picture_update(struct picture *p, const struct screen_mode *mode, con
     glUniform1i(glGetUniformLocation(p->convert, "palette"), 1);
     glUniform1i(glGetUniformLocation(p->convert, "depth"), (GLint)mode->bpp);
     glUniform1i(glGetUniformLocation(p->convert, "format"), (GLint)mode->format);
-    glBindVertexArray(p->vertices);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    picture_quad(p);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -645,8 +880,7 @@ static void picture_draw(struct picture *p, enum scale scale, const struct place
     glUniform2f(glGetUniformLocation(p->scale, "factor"), (float)at->width / (float)p->mode.xres,
                 (float)at->height / (float)p->mode.yres);
     glUniform1i(glGetUniformLocation(p->scale, "sharp"), scale != SCALE_INTEGER);
-    glBindVertexArray(p->vertices);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    picture_quad(p);
 }
 
 /* ---- The pointer: the KMS cursor ------------------------------------------ */
@@ -768,6 +1002,43 @@ static int give_up(const char *why)
     return 1;
 }
 
+/* The boot options of the 3D renderer. Returns 0 if there is to be none. */
+static int options_3d(void)
+{
+    char option[16];
+
+    render3d_trace_states = boot_option("amithlon.trace3d", option, sizeof(option)) && strcmp(option, "0");
+    if (boot_option("amithlon.count3d", option, sizeof(option)))
+        render3d_count_frames = (unsigned int)strtoul(option, 0, 10);
+    return !boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0");
+}
+
+/* --3d-only: the 3D renderer without a screen. */
+static int only_3d(void)
+{
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get_display =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay egl;
+    EGLint major, minor;
+    char page[32];
+
+    if (!options_3d())
+        return 0;
+#ifdef AMITHLON_TEST_MESA
+    /* amithlon.test_end3d=SECONDS: the renderer dies then */
+    if (boot_option("amithlon.test_end3d", page, sizeof(page)))
+        alarm((unsigned int)strtoul(page, 0, 10));
+#endif
+    egl = get_display ? get_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0) : EGL_NO_DISPLAY;
+    if (egl == EGL_NO_DISPLAY || !eglInitialize(egl, &major, &minor)) {
+        say("3D: Mesa cannot be started without a screen (EGL error 0x%x); no 3D\n", eglGetError());
+        return 1;
+    }
+    snprintf(page, sizeof(page), "/proc/self/fd/%d", AMITHLON_DISPLAY_FD);
+    render3d_serve_alone(egl, page);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     static struct output output;
@@ -781,6 +1052,14 @@ int main(int argc, char **argv)
     uint64_t frames = 0, uploads = 0, since;
 
     signal(SIGPIPE, SIG_IGN);
+    /* The names the supervisor gave these processes went with its execve;
+     * /hotkeys looks for "display" to ask it for a picture. */
+    prctl(PR_SET_NAME, argc > 1 && !strcmp(argv[1], "--3d-only") ? "render3d" : "display");
+    if (argc > 1 && !strcmp(argv[1], "--3d-only"))
+        return only_3d();
+#ifdef AMITHLON_TEST_MESA
+    test_mesa();    /* not for the above: the software renderer is no old chip */
+#endif
     display = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, AMITHLON_DISPLAY_FD, 0);
     if (display == MAP_FAILED) {
         display = 0;
@@ -810,15 +1089,17 @@ int main(int argc, char **argv)
         return give_up("the graphics device has no usable output");
     if (gpu_start(&gpu, &output))
         return give_up("OpenGL ES 3 through Mesa cannot be started on this device");
-    if (picture_start(&picture))
+    if (picture_start(&picture, gpu.gl21))
         return give_up("the shaders cannot be made");
     /* Warp3D's renderer, in a thread of its own with a context of its own:
      * it serves /dev/amithlon_3d (amithlon.3d=0 leaves it out) */
-    render3d_trace_states = boot_option("amithlon.trace3d", option, sizeof(option)) && strcmp(option, "0");
-    if (boot_option("amithlon.count3d", option, sizeof(option)))
-        render3d_count_frames = (unsigned int)strtoul(option, 0, 10);
-    if (!boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0"))
+    if (options_3d())
         render3d_serve_start(gpu.egl);
+#ifdef AMITHLON_TEST_MESA
+    /* amithlon.test_endgl=SECONDS: this process dies then */
+    if (boot_option("amithlon.test_endgl", option, sizeof(option)))
+        alarm((unsigned int)strtoul(option, 0, 10));
+#endif
     display->limit_width = output.mode.hdisplay;
     display->limit_height = output.mode.vdisplay;
     pointer_start(&output, &pointer);
@@ -828,7 +1109,7 @@ int main(int argc, char **argv)
         struct screen_mode mode;
         struct palette palette;
         struct pollfd wait = {.fd = control, .events = POLLIN | POLLPRI};
-        int changed;
+        int changed, wanted;
 
         if (display_lock())
             return give_up("the shared page stays locked");
@@ -847,9 +1128,12 @@ int main(int argc, char **argv)
         changed = picture_update(&picture, &mode, &palette);
         if (changed < 0)
             return give_up("amithlon_fb does not answer");
-        if (changed || redraw) {
+        wanted = picture_wanted();
+        if (changed || redraw || wanted) {
             at = place_picture(scale, &mode, &output.mode);
             picture_draw(&picture, scale, &at, &output.mode);
+            if (wanted)
+                picture_of_frame(output.card, output.mode.hdisplay, output.mode.vdisplay);
             if (gpu_present(&gpu, &output)) {
                 if (!ready)
                     return give_up("the picture cannot be shown");

@@ -44,8 +44,8 @@ system can read and write. On it:
                                   NVIDIA graphics chips (what nouveau names,
                                   about 70 MB), and of
                                   AMD graphics chips (all of amdgpu/, about
-                                  38 MB: firmware()) and the display
-                                  firmware of Intel's (i915/*_dmc*, 0.3 MB),
+                                  38 MB: firmware()) and of Intel's
+                                  (what i915 names, about 10 MB),
                                   which are the makers'
                                   and are copied from the build host
                                   (--firmware-dir), with a list of what was
@@ -344,7 +344,7 @@ FIRMWARE = '''Firmware of network cards and graphics chips
 ===========================================
 
 A wireless card, some wired ones (Realtek, Broadcom), an AMD graphics
-chip and the display part of an Intel one, is handed its own programs by its Linux driver when it is switched
+chip and an Intel one, is handed its own programs by its Linux driver when it is switched
 on, from files that the maker
 publishes. The files here are those files, unchanged, as the Linux
 distribution of the computer
@@ -352,7 +352,8 @@ that built this stick packages them (the "linux-firmware" collection,
 https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
 They are not part of the Amithlon project and not free software: each
 maker allows passing its files on unchanged, on the terms in the LICENCE
-and LICENSE files of that collection.
+and LICENSE files of that collection. On a stick made to be given away they
+are in LICENSES.txt beside this file.
 
 The kernel looks here first for any firmware file a driver asks for
 (firmware_class.path= on the kernel command line), under the name the
@@ -688,9 +689,8 @@ def firmware_wanted(a):
     initramfs may ask for, as mkinitramfs.py recorded them beside it
     (OUTPUT.wifi, OUTPUT.gpu, and OUTPUT.net for the wired network cards):
     (family, name) pairs. A name may end in /*
-    for a whole directory. For amdgpu that is all of amdgpu/, for i915 the
-    display's files (DMC) that i915.ko names: mkinitramfs.py (GPU_FIRMWARE)
-    says why."""
+    for a whole directory. For amdgpu that is all of amdgpu/, for i915 what
+    i915.ko names: mkinitramfs.py (GPU_FIRMWARE) says why."""
     if a.firmware_dir == 'none':
         return []
     wanted = []
@@ -707,6 +707,14 @@ def firmware_wanted(a):
                 found = [(family, name) for family, name in found if family != 'nouveau']
             wanted += found
     return wanted
+
+
+def wanted_wifi(a):
+    """The firmware that the wireless drivers of the initramfs name."""
+    if not os.path.exists(a.initrd + '.wifi'):
+        return []
+    with open(a.initrd + '.wifi') as f:
+        return [line.split()[1:3] for line in f if line.startswith('firmware ')]
 
 
 def firmware_found(directory, name):
@@ -737,6 +745,15 @@ def firmware(a, scratch):
     the list of them first."""
     wanted = firmware_wanted(a)
     files, lines, missing, links, placed = [], [], [], [], {}
+    # Names that differ only in upper and lower case (radeon/hawaii_mc.bin
+    # and radeon/HAWAII_mc.bin, which are different files) are one name to
+    # FAT. The kernel would get the wrong one, so none of them goes on under
+    # its own name: each gets a number, and its name is a link (links.txt).
+    spellings = {}
+    for _, name in wanted:
+        for path in firmware_found(a.firmware_dir, name):
+            name = os.path.relpath(path, a.firmware_dir)
+            spellings.setdefault(name.lower(), set()).add(name)
     for family, name in wanted:
         found = firmware_found(a.firmware_dir, name)
         if not found:
@@ -753,6 +770,11 @@ def firmware(a, scratch):
             if real in placed:
                 links.append((name, placed[real]))
                 continue
+            alike = sorted(spellings[name.lower()])
+            if len(alike) > 1:
+                links.append((name, '%s.case%d' % (name, alike.index(name) + 1)))
+                name = links[-1][1]
+                stick = 'amithlon/firmware/' + name
             placed[real] = name
             with open(path, 'rb') as f:
                 digest = hashlib.sha256(f.read()).hexdigest()
@@ -763,15 +785,29 @@ def firmware(a, scratch):
     text = FIRMWARE % (a.firmware_dir, ', '.join(sorted({family for family, _ in wanted})))
     text += 'SHA-256, and the file as it is named under that directory and here:\n\n' + '\n'.join(lines) + '\n'
     if links:
-        text += ('\n%d more names are the same files as some of those, and are in links.txt: FAT has no '
-                 'links, so each file is here once.\n' % len(links))
+        text += ('\n%d more names stand for some of those files, and are in links.txt: FAT has no links, so '
+                 'each file is here once, and files whose names differ only in upper and lower case have '
+                 '.case1, .case2 added.\n' % len(links))
     if missing:
         text += ('\nNot there, and so not here (a card that needs one of these will say so in '
                  'log.txt):\n\n' + '\n'.join(missing) + '\n')
+    if a.prebuilt:
+        # What is given away has to have the files, and the makers' terms,
+        # which ask to go with them. 0.1.0 to 0.1.2 were built on a machine
+        # without any, and had no wireless network and no AMD or NVIDIA chip.
+        if not files:
+            sys.exit('%s has no firmware for the drivers in %s: name the directory of a linux-firmware '
+                     'collection with --firmware-dir, or "none" for a stick without' % (a.firmware_dir, a.initrd))
+        if not a.firmware_licenses:
+            sys.exit('a stick to be given away with firmware needs its makers\' terms: --firmware-licenses FILE')
+        if not any(family for family, _ in wanted_wifi(a)):
+            sys.exit('%s has no wireless network: run "make wifi" before "make prebuilt"' % a.initrd)
     path = os.path.join(scratch, 'firmware-list')
     with open(path, 'w', newline='\r\n') as f:
         f.write(text)
     extra = [(path, 'amithlon/firmware/README.txt')]
+    if a.firmware_licenses:
+        extra.append((a.firmware_licenses, 'amithlon/firmware/LICENSES.txt'))
     if links:
         path = os.path.join(scratch, 'firmware-links')
         with open(path, 'w', newline='\r\n') as f:
@@ -1545,6 +1581,9 @@ def parser():
                    help='where the firmware files of wireless cards and graphics chips are copied from, for the '
                         'drivers in the initramfs (default %(default)s, which is where a Linux '
                         'distribution has them); "none" to copy none')
+    p.add_argument('--firmware-licenses', metavar='FILE',
+                   help='the makers\' terms for those files, to go beside them as LICENSES.txt: the "copyright" '
+                        'file of Debian\'s firmware packages has them all. Needed with --prebuilt')
     p.add_argument('--wifi-firmware', default='all', metavar='LIST',
                    help='the driver families to copy firmware for, with commas, as in '
                         'mkinitramfs.py --wifi-drivers (default: all that the initramfs has, '

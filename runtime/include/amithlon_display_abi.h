@@ -9,7 +9,10 @@
  *         AMITHLON_FB_GET_CHANGES, the pointer
  *   argv[1]: the KMS device to use
  * and it sets "ready" to 1 after its first frame, or 2 if it cannot show
- * anything; then the supervisor uses its own presenter instead.
+ * anything; then the supervisor uses its own presenter instead. Beside that
+ * one it starts the program once more, as "amithlon-gl --3d-only" with fd 3
+ * alone, for the 3D renderer; the two then take a flock() of the page, each
+ * through an open file of its own, around what they do to video memory.
  */
 #ifndef AMITHLON_DISPLAY_ABI_H
 #define AMITHLON_DISPLAY_ABI_H
@@ -40,6 +43,7 @@ struct display_shared {
     /* presenter, before "ready": the largest Amiga screen the device can
      * show, or 0 if it takes any size */
     __u32 limit_width, limit_height;
+    __u32 replaceable;          /* presenter: if it dies, the supervisor shows the screen itself */
 };
 _Static_assert(sizeof(struct display_shared) <= 4096, "the shared state must fit one page");
 

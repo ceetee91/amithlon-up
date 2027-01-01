@@ -6,7 +6,7 @@ and the PC makes everything else from them the first time the stick starts.
 
 ## For the user
 
-1. Write `amithlon-prebuilt.img.xz` (163 MiB; the stick image is 2.1 GiB,
+1. Write `amithlon-prebuilt.img.xz` (about 280 MiB; the stick image is 2.4 GiB,
    mostly empty) to a USB stick of 4 GB or more. balenaEtcher, Raspberry Pi
    Imager, GNOME Disks and Rufus write it as it is; elsewhere
    `xz -dc amithlon-prebuilt.img.xz | dd of=/dev/sdX bs=4M` (docs/REAL_HARDWARE.md). Its first partition, `AMITHLON`, is a FAT volume that every
@@ -67,8 +67,21 @@ In the build VM, with the payload extracted and the CD and the update at hand
 make GL=1 PPC=1 prebuilt SETUP_OPTIONS='--iso "/path/AmigaOS XL.iso" --update /path/AmithlonUpdate131.lha'
 ```
 
+Run `make wifi` first (on a host that is not x86: `CROSS=x86_64-linux-gnu-
+make wifi`), or the stick has no wireless network.
+`FIRMWARE=DIR` names the directory of `regulatory.db` and `regulatory.db.p7s`
+(the wireless-regdb package; Debian's `-upstream` ones, as the kernel checks
+their signature). Without them wireless cards keep to the channels that are
+allowed everywhere.
+
 Use `PREBUILT_OPTIONS` to pass options to mkusb.py, for example
-`--grub-dir` and `--stub`. The result is `build/amithlon-prebuilt.img` and
+`--grub-dir` and `--stub`. Two are needed: `--firmware-dir`, a
+linux-firmware collection (Debian's `firmware-*` packages, unpacked into one
+directory, will do), and `--firmware-licenses`, one file with the terms of
+what goes on. That is the `copyright` file of those packages with
+`wifi-build/work/out/LICENSES` after it. mkusb.py stops without them, as the
+sticks up to 0.1.2 had no firmware and no wireless network, so an AMD or
+NVIDIA chip was not used. The result is `build/amithlon-prebuilt.img` and
 the file to give away, `build/amithlon-prebuilt.img.xz`, with its SHA-256 in
 `amithlon-prebuilt.img.xz.sha256`.
 

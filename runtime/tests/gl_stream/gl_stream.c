@@ -634,8 +634,11 @@ static void es3_tests(void)
     }
     CHECK("ES 3: glGetError", es("glGetError", "") == 0);
 
-    /* a compute shader writes a storage buffer; it is read back big-endian */
-    {
+    /* a compute shader writes a storage buffer; it is read back big-endian.
+     * Not where there is OpenGL ES 3.0 only (MESA_GLES_VERSION_OVERRIDE=3.0) */
+    es("glGetIntegerv", "uu", 0x821Cu, names);      /* GL_MINOR_VERSION, as ogles3.library asks */
+    printf("gl_stream: OpenGL ES 3.%u\n", get32(names));
+    if (get32(names) >= 1) {
         uint32_t cs = es("glCreateShader", "u", 0x91B9u), strings = amiga_alloc(4), back = amiga_alloc(16);
         uint32_t cprog = es("glCreateProgram", ""), status = amiga_alloc(4), init = amiga_alloc(16);
 
@@ -748,6 +751,23 @@ static void mgl_tests(void)
     mgl_ctx = amiga_alloc(16);
     put32(mgl_ctx, 0);
     CHECK("no context: nothing done", mgl(GLF_glGenLists, "u", 1u) == 0);
+    {
+        /* one that the renderer cannot make (there is no API 9): its calls
+         * do not reach the context before, and what it asks is answered 0 */
+        uint32_t bad = control(1, 3, 9u, 0u, 0u), answer = amiga_alloc(4), lost;
+
+        control(3, 3, id, (uint32_t)W, (uint32_t)H);
+        put32(mgl_ctx, id);
+        mgl(GLF_glClearColor, "ffff", 0.5, 0.5, 0.5, 0.5);
+        mgl(GLF_glGetIntegerv, "uu", 0x0D33u, answer);      /* GL_MAX_TEXTURE_SIZE: leftovers in the reply area */
+        lost = get32(answer);
+        control(3, 3, bad, (uint32_t)W, (uint32_t)H);
+        put32(mgl_ctx, bad);
+        mgl(GLF_glGetIntegerv, "uu", 0x0D33u, answer);
+        CHECK("a context that could not be made answers 0", lost > 0 && get32(answer) == 0);
+        control(2, 1, bad);
+        put32(mgl_ctx, 0);
+    }
     put32(mgl_ctx, id);
     CHECK("made current", control(3, 3, id, (uint32_t)W, (uint32_t)H) == 1);
     mgl(GLF_glClearColor, "ffff", 0.0, 1.0, 0.0, 1.0);
@@ -796,6 +816,7 @@ int main(int argc, char **argv)
         printf("gl_stream: no EGL display\n");
         return 2;
     }
+    render3d_gl21 = getenv("R3D_GL21") != 0;    /* the renderer's OpenGL 2.1 side */
     server.renderer = render3d_new(display, why, sizeof(why));
     if (!server.renderer) {
         printf("gl_stream: no renderer: %s\n", why);
