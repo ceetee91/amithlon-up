@@ -992,6 +992,41 @@ static void pointer_update(struct output *output, struct pointer *pointer, const
     }
 }
 
+/* The pages of the screen written directly so far, by the processor: a number
+ * that grows with each page written for the first time since GET_CHANGES.
+ * Drawing commands are not in it. */
+static uint64_t pages_written(void)
+{
+    struct amithlon_fb_stats stats;
+
+    memset(&stats, 0, sizeof(stats));
+    return ioctl(control, AMITHLON_FB_GET_STATS, &stats) ? 0 : stats.write_faults;
+}
+
+/* Something has just woken the presenter. If it was a direct write, it is
+ * perhaps only the first: a program without double buffering (Velocity)
+ * copies its next frame into the visible screen from the top down, and a
+ * picture taken now would have that frame's first rows above the last frame.
+ * So wait until nothing new was written for a millisecond, about five at
+ * most, for programs that draw all the time. What drawing commands or a
+ * change of the visible part have made is complete and is not waited for.
+ * The pointer goes on moving. Only with amithlon.settle=1: it costs a
+ * millisecond or more, and was only ever seen to help in QEMU. */
+static void writes_settle(struct output *output, struct pointer *pointer, const struct place *at,
+                          const struct screen_mode *mode)
+{
+    static uint64_t settled;
+    uint64_t start = now_ns(), now;
+
+    while ((now = pages_written()) != settled) {
+        settled = now;
+        if (now_ns() - start >= 5000000)
+            return;
+        usleep(1000);
+        pointer_update(output, pointer, at, mode);
+    }
+}
+
 /* ---- Main ----------------------------------------------------------------- */
 
 static int give_up(const char *why)
@@ -1048,7 +1083,7 @@ int main(int argc, char **argv)
     enum scale scale = SCALE_FIT;
     char option[16];
     struct place at = {0};
-    int ready = 0, redraw = 1;
+    int ready = 0, redraw = 1, settle;
     uint64_t frames = 0, uploads = 0, since;
 
     signal(SIGPIPE, SIG_IGN);
@@ -1081,6 +1116,9 @@ int main(int argc, char **argv)
         return give_up("the video memory cannot be mapped");
     if (boot_option("amithlon.scale", option, sizeof(option)))
         scale = !strcmp(option, "integer") ? SCALE_INTEGER : !strcmp(option, "stretch") ? SCALE_STRETCH : SCALE_FIT;
+    settle = boot_option("amithlon.settle", option, sizeof(option)) && strcmp(option, "0");
+    if (settle)
+        say("GPU presenter: waits for direct writes to the screen to end (amithlon.settle)\n");
 
     output.card = open(argc > 1 ? argv[1] : "/dri-card0", O_RDWR | O_CLOEXEC);
     if (output.card < 0)
@@ -1169,7 +1207,8 @@ int main(int argc, char **argv)
         /* Until something is written or the pointer moves; at least every
          * 30 ms, for changes of mode and palette. At most one frame per
          * vertical blank: gpu_present waits for the last flip. */
-        poll(&wait, 1, 30);
+        if (poll(&wait, 1, 30) > 0 && (wait.revents & POLLIN) && settle)
+            writes_settle(&output, &pointer, &at, &mode);
     }
     flip_wait(&gpu, &output);
     if (output.saved)

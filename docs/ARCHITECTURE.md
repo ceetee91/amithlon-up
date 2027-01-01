@@ -887,6 +887,21 @@ libraries then runs beside it as a process of its own, on the CPU. Which
 chips that concerns, and the way they are used before that (OpenGL 2.1), is in
 [readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor).
 
+`amithlon-gl` sleeps until the Amiga writes to the screen, and takes the
+picture at the first write. A program without double buffering copies its
+frame into the visible screen from the top down, so the picture can have a
+strip of the next frame at the top until the next refresh (the demo Velocity).
+`amithlon.settle=1` makes it wait until nothing new has been written for a
+millisecond, about five at most (`writes_settle()`). What drawing commands or
+a screen swap have made is not waited for; the pictures of the 3D renderer
+are, because it writes them into the same memory. It is off by default: the
+strips were seen in QEMU only, where the copy is slow, and the wait delays
+each picture. *Ran it, in QEMU, 2027-01-01:* with Velocity, pictures taken
+while the demo was copying fell from about 20% to 10%, and the strips at the
+top from 24 in 246 pictures to 1 in 231; the wait was 2 to 3.5 ms on average,
+and the frame rate the same, with Velocity and with Warp3D's gears. Such a
+program tears on an Amiga too. Not tried on a real PC.
+
 **amdgpu.** *Known from: read (the driver in Linux 7.2.7,
 `drivers/acpi/video_detect.c`); ran in QEMU only as far as "it loads and
 is skipped": QEMU has no AMD graphics chip, and no real machine has run it
