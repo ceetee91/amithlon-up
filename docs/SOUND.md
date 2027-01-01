@@ -877,6 +877,17 @@ BlitzQuake plays with `-ahi`. By hand, in a drawer with `baer` and
 `puh.elf`: `Stack 100000`, `Run >NIL: baer 0x1c0001 44100`; it ends with
 Ctrl-C (`Break`).
 
+**Switch it on for speed too.** Without it the emulator still keeps time for
+the silent channels: at the end of each sample it sets a timer for the next
+(length x period, `sound_start_channel`). Music players park a channel whose
+sample has ended on a loop of one word, as on an Amiga, and then that is
+thousands of timer interrupts a second for each channel, each a signal to the
+emulator. *Ran it, 2027-01-01, in QEMU:* the demo Zillement (P61 player) had
+two channels at length 1 and periods 381 and 360, which asks for 9,600 a
+second; the emulator managed about 1,800 to 2,800 and had no time left for the
+demo. With `baer` the registers never reach the emulator, and there were 21 a
+second, as on an idle Workbench. What it costs on a real PC was not measured.
+
 The CD's version had two faults, both mended here:
 
 - **All four channels were on the right.** `runtime/baer_fix.py` puts 0 and
