@@ -2156,11 +2156,13 @@ def test_wifi(a):
           and b'Problem loading in-kernel X.509' not in log,
           'the kernel did not take the regulatory database of the image')
 
-    # WPA3, and an access point that goes away 70 s after the start, for
-    # ten seconds. The Amiga's "wait" spans that.
+    # WPA3, and an access point that goes away 90 s after the start, for
+    # ten seconds. The Amiga's "wait" spans that, from about 50 s on a fast
+    # host and 80 s on one that emulates the processor (there, with 70 s and
+    # a wait of 50, the one ping of the name server fell into the gap).
     written, said = network_session(
-        a, 'wifi-wpa3', wifi_options('wpa3', more='amithlon.wifi_rig_restart=70'), 83, '192.168.83.15', 3,
-        [('wait 50', 52), ('AmiTCP:bin/ping >RAM:n-again -c 4 192.168.83.2', 8)])
+        a, 'wifi-wpa3', wifi_options('wpa3', more='amithlon.wifi_rig_restart=90'), 83, '192.168.83.15', 3,
+        [('wait 70', 72), ('AmiTCP:bin/ping >RAM:n-again -c 4 192.168.83.2', 8)])
     check_supplicant_ran(said)
     check(re.search(r'Wi-Fi: joined "Rig Net" after \d+ s: .* security SAE \(WPA3\), cipher CCMP', said),
           'the wireless card did not join the WPA3 network; /netinit said:\n' + said)
