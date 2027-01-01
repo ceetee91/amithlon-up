@@ -737,6 +737,15 @@ def firmware(a, scratch):
     the list of them first."""
     wanted = firmware_wanted(a)
     files, lines, missing, links, placed = [], [], [], [], {}
+    # Names that differ only in upper and lower case (radeon/hawaii_mc.bin
+    # and radeon/HAWAII_mc.bin, which are different files) are one name to
+    # FAT. The kernel would get the wrong one, so none of them goes on under
+    # its own name: each gets a number, and its name is a link (links.txt).
+    spellings = {}
+    for _, name in wanted:
+        for path in firmware_found(a.firmware_dir, name):
+            name = os.path.relpath(path, a.firmware_dir)
+            spellings.setdefault(name.lower(), set()).add(name)
     for family, name in wanted:
         found = firmware_found(a.firmware_dir, name)
         if not found:
@@ -753,6 +762,11 @@ def firmware(a, scratch):
             if real in placed:
                 links.append((name, placed[real]))
                 continue
+            alike = sorted(spellings[name.lower()])
+            if len(alike) > 1:
+                links.append((name, '%s.case%d' % (name, alike.index(name) + 1)))
+                name = links[-1][1]
+                stick = 'amithlon/firmware/' + name
             placed[real] = name
             with open(path, 'rb') as f:
                 digest = hashlib.sha256(f.read()).hexdigest()
@@ -763,8 +777,9 @@ def firmware(a, scratch):
     text = FIRMWARE % (a.firmware_dir, ', '.join(sorted({family for family, _ in wanted})))
     text += 'SHA-256, and the file as it is named under that directory and here:\n\n' + '\n'.join(lines) + '\n'
     if links:
-        text += ('\n%d more names are the same files as some of those, and are in links.txt: FAT has no '
-                 'links, so each file is here once.\n' % len(links))
+        text += ('\n%d more names stand for some of those files, and are in links.txt: FAT has no links, so '
+                 'each file is here once, and files whose names differ only in upper and lower case have '
+                 '.case1, .case2 added.\n' % len(links))
     if missing:
         text += ('\nNot there, and so not here (a card that needs one of these will say so in '
                  'log.txt):\n\n' + '\n'.join(missing) + '\n')

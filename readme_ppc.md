@@ -62,8 +62,9 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
 - **OpenGL 2.1 on those older chips.** Before amithlon-gl gives up it tries
   desktop OpenGL 2.1. So without any option the order is OpenGL ES 3,
   OpenGL 2.1, and then the CPU. The shaders for it are small, one for each
-  combination of drawing modes (24 instructions at most as Mesa's softpipe
-  counts them; the oldest chips allow about 64). A self-test draws a small
+  combination of drawing modes. The oldest chips allow 64 instructions; all
+  9,344 combinations go through Mesa's real compiler for the Radeons of
+  2002 to 2006, with 22 at most. A self-test draws a small
   picture first (Z buffer, texture, blending, reading back); if that is
   wrong, the log says what, and the CPU draws. If the program dies later,
   the CPU presenter takes over and the Amiga goes on; 3D works again after
@@ -75,6 +76,19 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   software renderer held to OpenGL 2.1. Reports are welcome, with the log's
   lines that start with `display:`. On a chip with OpenGL ES 3 nothing of
   this is used.
+- **Old Radeons.** The middle row was checked with Mesa 25.0.7's driver on
+  pretended cards, eight models of those years (`radeon_noop_drm_shim`, which
+  draws nothing); the others are from Mesa's lists of chips. No real card yet:
+
+  | Radeon | Drawn by |
+  |---|---|
+  | 7000 to 9250 (R100, R200) | the CPU: Mesa has no driver for them any more |
+  | 9500 to X1950, and the Xpress and X1200 in chipsets (R300 to R500) | OpenGL 2.1, all 205 chips of Mesa's `r300` driver; the CPU if the monitor is wider than 2048 pixels and the chip is older than the X1000 series |
+  | HD 2000 and later | OpenGL ES 3, as before |
+
+  All of them need their firmware on the stick (`amithlon/firmware/radeon/`).
+  `mkusb.py` copies it from the machine that builds the stick and says how
+  many files it found; with none, the CPU draws.
 - **3D without the GPU presenter.** The renderer of the 3D libraries needs
   no screen. Beside the CPU presenter the supervisor starts it as a
   process of its own (`amithlon-gl --3d-only`), on Mesa's software

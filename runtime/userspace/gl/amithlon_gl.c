@@ -235,7 +235,7 @@ struct gpu {
 
 /* The same screen with desktop OpenGL 2.1, for a graphics chip without
  * OpenGL ES 3 (unless amithlon.gl21=0). 0 if the chip can do it. */
-static int gpu_start_21(struct gpu *gpu)
+static int gpu_start_21(struct gpu *gpu, const struct output *output)
 {
     static const EGLint config_wanted[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
@@ -243,6 +243,7 @@ static int gpu_start_21(struct gpu *gpu)
     static const EGLint none[] = {EGL_NONE};
     EGLConfig configs[64], chosen = 0;
     EGLint count = 0;
+    GLint largest = 0;
     const char *name;
     char why[512] = "";
 
@@ -273,6 +274,14 @@ static int gpu_start_21(struct gpu *gpu)
 #else
         return -1;
 #endif
+    }
+    /* An Amiga screen may be as large as the monitor, and is one texture:
+     * Radeons of the 9500 to the X850 and Intel's of that time end at 2048. */
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+    if (largest < output->mode.hdisplay || largest < output->mode.vdisplay) {
+        say("GPU presenter: OpenGL 2.1 of %s has textures up to %d, the screen is %ux%u\n", name ? name : "(no name)",
+            largest, output->mode.hdisplay, output->mode.vdisplay);
+        return -1;
     }
     render3d_gl21 = 1;
     if (render3d_check(gpu->egl, why, sizeof(why))) {
@@ -334,7 +343,7 @@ static int gpu_start(struct gpu *gpu, struct output *output)
                 say("GPU presenter: no OpenGL ES 3, and amithlon.gl21=0: OpenGL 2.1 is not tried\n");
             return -1;
         }
-        if (gpu_start_21(gpu))
+        if (gpu_start_21(gpu, output))
             return -1;
         gpu->gl21 = 1;
         display->replaceable = 1;
