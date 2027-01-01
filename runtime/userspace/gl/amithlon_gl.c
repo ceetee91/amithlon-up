@@ -19,6 +19,11 @@
  *      stretch); and shown with a page flip at the next vertical blank.
  *
  * The mouse pointer is the KMS cursor, as in the CPU presenter.
+ *
+ * It also has the renderer of the Amiga's 3D libraries, in a thread
+ * (render3d_serve.c). As "amithlon-gl --3d-only" it is nothing but that, in
+ * a process beside the CPU presenter, for a PC whose graphics chip cannot do
+ * the above: no screen, no graphics card, Mesa's software renderer.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -107,6 +112,25 @@ static int boot_option(const char *name, char *value, size_t size)
         }
     return 0;
 }
+
+#ifdef AMITHLON_TEST_MESA
+/* Only in test builds: amithlon.test_mesa=NAME=VALUE,NAME=VALUE sets
+ * variables for Mesa, e.g. MESA_GLES_VERSION_OVERRIDE=2.0 for a chip
+ * without OpenGL ES 3. */
+static void test_mesa(void)
+{
+    char list[512], *rest, *value;
+
+    if (!boot_option("amithlon.test_mesa", list, sizeof(list)))
+        return;
+    for (char *one = strtok_r(list, ",", &rest); one; one = strtok_r(0, ",", &rest))
+        if ((value = strchr(one, '='))) {
+            *value++ = 0;
+            setenv(one, value, 1);
+            say("TEST BUILD: %s=%s\n", one, value);
+        }
+}
+#endif
 
 static int display_lock(void)
 {
@@ -768,6 +792,38 @@ static int give_up(const char *why)
     return 1;
 }
 
+/* The boot options of the 3D renderer. Returns 0 if there is to be none. */
+static int options_3d(void)
+{
+    char option[16];
+
+    render3d_trace_states = boot_option("amithlon.trace3d", option, sizeof(option)) && strcmp(option, "0");
+    if (boot_option("amithlon.count3d", option, sizeof(option)))
+        render3d_count_frames = (unsigned int)strtoul(option, 0, 10);
+    return !boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0");
+}
+
+/* --3d-only: the 3D renderer without a screen. */
+static int only_3d(void)
+{
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get_display =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay egl;
+    EGLint major, minor;
+    char page[32];
+
+    if (!options_3d())
+        return 0;
+    egl = get_display ? get_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0) : EGL_NO_DISPLAY;
+    if (egl == EGL_NO_DISPLAY || !eglInitialize(egl, &major, &minor)) {
+        say("3D: Mesa cannot be started without a screen (EGL error 0x%x); no 3D\n", eglGetError());
+        return 1;
+    }
+    snprintf(page, sizeof(page), "/proc/self/fd/%d", AMITHLON_DISPLAY_FD);
+    render3d_serve_alone(egl, page);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     static struct output output;
@@ -781,6 +837,11 @@ int main(int argc, char **argv)
     uint64_t frames = 0, uploads = 0, since;
 
     signal(SIGPIPE, SIG_IGN);
+    if (argc > 1 && !strcmp(argv[1], "--3d-only"))
+        return only_3d();
+#ifdef AMITHLON_TEST_MESA
+    test_mesa();    /* not for the above: the software renderer is no old chip */
+#endif
     display = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, AMITHLON_DISPLAY_FD, 0);
     if (display == MAP_FAILED) {
         display = 0;
@@ -814,10 +875,7 @@ int main(int argc, char **argv)
         return give_up("the shaders cannot be made");
     /* Warp3D's renderer, in a thread of its own with a context of its own:
      * it serves /dev/amithlon_3d (amithlon.3d=0 leaves it out) */
-    render3d_trace_states = boot_option("amithlon.trace3d", option, sizeof(option)) && strcmp(option, "0");
-    if (boot_option("amithlon.count3d", option, sizeof(option)))
-        render3d_count_frames = (unsigned int)strtoul(option, 0, 10);
-    if (!boot_option("amithlon.3d", option, sizeof(option)) || strcmp(option, "0"))
+    if (options_3d())
         render3d_serve_start(gpu.egl);
     display->limit_width = output.mode.hdisplay;
     display->limit_height = output.mode.vdisplay;

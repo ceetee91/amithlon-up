@@ -85,6 +85,12 @@ void render3d_log(const char *format, ...) __attribute__((format(printf, 1, 2)))
  * /dev/amithlon_3d with a renderer on this display. 0 if it started. */
 int render3d_serve_start(EGLDisplay display);
 
+/* The same in the calling thread, for a program that only does this
+ * (amithlon-gl --3d-only): returns when the serving is over. lock_file: the
+ * page shared with the supervisor; its presenter, another process then,
+ * takes a flock() of it where a presenter in this one takes the lock below. */
+int render3d_serve_alone(EGLDisplay display, const char *lock_file);
+
 /* Held by the serving thread while it writes into the emulator's memory,
  * and by the presenter while it collects the written pages. Such a write
  * (through /proc/<pid>/mem) pins the page, faulting it writable once, and

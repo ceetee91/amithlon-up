@@ -65,7 +65,7 @@ enum scale { SCALE_FIT, SCALE_INTEGER, SCALE_STRETCH };
 
 static struct display_shared *display;
 static long presenter_pid = -1;
-static long display_fd = -1;    /* the memfd of the shared page */
+static long renderer_pid = -1;  /* the 3D renderer beside the CPU presenter, if there is one */
 
 /* The GPU presenter, if the image has it (mkgl.py, mkinitramfs.py --gl). */
 #define GL_LOADER "/gl/lib/ld-linux-x86-64.so.2"
@@ -82,6 +82,7 @@ static __u32 video_memory_bytes;
  * pages (changed_rows()). */
 static int video_memory_tracked;
 static int video_memory_fd = -1;    /* the descriptor of /dev/amithlon_fb then */
+static long display_fd = -1;        /* the memfd of the shared page */
 
 /* --- what amithlon_fb says was written ------------------------------------ */
 
@@ -101,6 +102,7 @@ static int changed_rows(const struct screen_mode *mode, __u8 *candidate, __u32 r
     __u64 kept = (__u64)mode->xres * size;
 
     static __u64 next_report;
+    int failed;
 
     if (!video_memory_tracked)
         return 0;
@@ -121,7 +123,13 @@ static int changed_rows(const struct screen_mode *mode, __u8 *candidate, __u32 r
     }
     tracked_changes.pages = (__u64)(unsigned long)tracked_pages;
     tracked_changes.page_bits = TRACKED_PAGE_BITS;
-    if (sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CHANGES, &tracked_changes))
+    /* Not while the 3D renderer, a process of its own beside this presenter,
+     * writes a picture: what it copies after the pages were collected would
+     * not be reported again (render3d_serve.c). */
+    (void)sys(__NR_flock, display_fd, LOCK_EX);
+    failed = sys(__NR_ioctl, video_memory_fd, AMITHLON_FB_GET_CHANGES, &tracked_changes) != 0;
+    (void)sys(__NR_flock, display_fd, LOCK_UN);
+    if (failed)
         return 0;
     for (__u32 y = 0; y < rows; ++y) {
         __u64 first = (origin + y * row_bytes) >> 12, last = (origin + y * row_bytes + kept - 1) >> 12;
@@ -1428,33 +1436,57 @@ static int fd_as(long from, long to)
     return sys(__NR_dup2, from, to) == to ? 0 : -1;
 }
 
-/* In the presenter's process: becomes the GPU presenter. Returns only if
- * that cannot be started. */
-static void presenter_exec_gl(void)
+/* In the presenter's process: becomes the GPU presenter; in the renderer's
+ * (alone): the 3D renderer without a screen, on Mesa's software renderer.
+ * Returns only if that cannot be started. */
+static void presenter_exec_gl(int alone)
 {
-    static const char *const argv[] = {GL_LOADER, "--library-path", "/gl/lib", GL_PROGRAM, PRESENTER_CARD, 0};
-    static const char *const environment[] = {
+    const char *const argv[] = {GL_LOADER, "--library-path", "/gl/lib", GL_PROGRAM,
+                                alone ? "--3d-only" : PRESENTER_CARD, 0};
+    const char *const environment[] = {
         "LD_LIBRARY_PATH=/gl/lib", "LIBGL_DRIVERS_PATH=/gl/lib/dri", "GBM_BACKENDS_PATH=/gl/lib/gbm",
         "__EGL_VENDOR_LIBRARY_FILENAMES=/gl/share/50_mesa.json", "MESA_SHADER_CACHE_DISABLE=true",
-        "HOME=/tmp", 0};
+        "HOME=/tmp", alone ? "LIBGL_ALWAYS_SOFTWARE=1" : 0, 0};
 
     if (fd_as(display_fd, AMITHLON_DISPLAY_FD) || fd_as(video_memory_fd, AMITHLON_CONTROL_FD))
         return;
     (void)sys(__NR_execve, GL_LOADER, argv, environment);
 }
 
+/* Starts the 3D renderer as a process of its own, beside the CPU presenter:
+ * the GPU presenter would have had it. It is not waited for, as Mesa takes a
+ * while; until it serves /dev/amithlon_3d the Amiga's libraries say that
+ * there is no 3D driver. */
+static void renderer_start(void)
+{
+    char option[8] = "";
+
+    if (boot_option_value("amithlon.3d", option, sizeof(option)) && text_equal(option, "0"))
+        return;
+    renderer_pid = sys(__NR_fork);
+    if (renderer_pid)
+        return;
+    (void)sys(__NR_prctl, PR_SET_NAME, "render3d");
+    (void)sys(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
+    presenter_exec_gl(1);
+    print("display: %s cannot be started: no 3D\n", GL_PROGRAM);
+    (void)sys(__NR_exit, 1);
+    __builtin_unreachable();
+}
+
 /* Starts the presenter and waits for its first frame: the GPU presenter if
  * the image has it and the video memory is amithlon_fb's (unless
  * amithlon.presenter=cpu), and the supervisor's own if not or if that
- * gives up. */
+ * gives up. With its own, the 3D renderer is started on the side. */
 static int presenter_start(void)
 {
     long parent = sys(__NR_getpid);
-    int status = 0, gl = 0;
+    int status = 0, gl = 0, renderer = 0;
     char option[8] = "";
     struct stat info;
 
     if (video_memory_tracked && sys(__NR_stat, GL_PROGRAM, &info) == 0) {
+        renderer = 1;
         gl = !(boot_option_value("amithlon.presenter", option, sizeof(option)) && text_equal(option, "cpu"));
         if (!gl)
             print("display: amithlon.presenter=cpu: the supervisor draws the screen itself\n");
@@ -1473,7 +1505,7 @@ again:
         (void)sys(__NR_prctl, PR_SET_NAME, "display");
         (void)sys(__NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
         if (gl) {
-            presenter_exec_gl();
+            presenter_exec_gl(0);
             print("display: %s cannot be started\n", GL_PROGRAM);
             (void)sys(__NR_exit, 1);
         }
@@ -1484,8 +1516,11 @@ again:
     for (unsigned int i = 0; i < (gl ? 2000u : 200u); ++i) {
         __u32 ready = __atomic_load_n(&display->ready, __ATOMIC_ACQUIRE);
 
-        if (ready == 1)
+        if (ready == 1) {
+            if (renderer && !gl)
+                renderer_start();
             return 0;
+        }
         if (ready == 2 || display_pause())
             break;
         /* The GPU presenter ended without a word. */

@@ -142,12 +142,15 @@ $(O)/%.ko: kernel/%/*.c $(wildcard kernel/*/*.h include/*.h) $(O)/kernel \
 # Mesa and libdrm development files for x86-64 (multiarch :amd64 packages
 # when cross-building; mkgl.py names them).
 GL_CC ?= gcc
+# GL_TEST=1: a build for tests, which takes variables for Mesa from the boot
+# option amithlon.test_mesa (amithlon_gl.c). Not for a release.
+GL_FLAGS := $(if $(GL_TEST),-DAMITHLON_TEST_MESA)
 gl: $(O)/gl/amithlon-gl
 GL_SOURCES := userspace/gl/amithlon_gl.c userspace/gl/render3d.c userspace/gl/render3d_serve.c \
               userspace/gl/glstream.c userspace/gl/gl_decode.auto.c
 $(O)/amithlon-gl: $(GL_SOURCES) userspace/gl/render3d.h include/amithlon_fb_abi.h include/amithlon_display_abi.h \
 		include/amithlon_3d_ring.h include/amithlon_warp3d.h | $(O)
-	$(GL_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -I/usr/include/libdrm -o $@ $(GL_SOURCES) \
+	$(GL_CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(GL_FLAGS) -Iinclude -I/usr/include/libdrm -o $@ $(GL_SOURCES) \
 	    -lgbm -lEGL -lGLESv2 -ldrm -lpthread -lm
 $(O)/gl/amithlon-gl: $(O)/amithlon-gl mkgl.py
 	python3 mkgl.py --binary $< -o $(O)/gl
