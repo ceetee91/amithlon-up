@@ -59,6 +59,18 @@ either a Linux program next to it or an Amiga library loaded from LIBS:.
   If it can't start, the supervisor's own CPU presenter takes over. That
   happens on graphics chips without OpenGL ES 3: Intel's before Sandy
   Bridge (2011), Radeons before the HD 2000, GeForces before the 8 series.
+- **OpenGL 2.1 on those older chips, if asked for.** With the boot option
+  `amithlon.gl21=1` amithlon-gl tries such a chip with desktop OpenGL 2.1
+  before it gives up. Its shaders are small, one for each combination of
+  drawing modes (24 instructions at most as Mesa's softpipe counts them;
+  the oldest chips allow about 64). A self-test draws a small picture
+  first (Z buffer, texture, blending, reading back); if that is wrong, the
+  log says what, and the CPU draws as without the option. OpenGL ES
+  programs get no context then (ogles2/ogles3 report "no GPU"); Warp3D,
+  StormMESA and MiniGL work. **Nobody has run this on such a chip yet**:
+  it was tested with Mesa's software renderer held to OpenGL 2.1. Reports
+  are welcome, with the log's lines that start with `display:`. On a chip
+  with OpenGL ES 3 the option does nothing.
 - **3D without the GPU presenter.** The renderer of the 3D libraries needs
   no screen. Beside the CPU presenter the supervisor starts it as a
   process of its own (`amithlon-gl --3d-only`), on Mesa's software
@@ -372,6 +384,7 @@ The settings below are kernel command-line options:
 | Option | Default | What it does |
 |---|---|---|
 | `amithlon.presenter=cpu` | GPU | Show the screen with the supervisor's CPU presenter instead of amithlon-gl; 3D is drawn by the CPU too then (up to 0.1.2 there was none) |
+| `amithlon.gl21=1` | off | Try a graphics chip without OpenGL ES 3 with OpenGL 2.1 (not yet tried on a real one) |
 | `amithlon.scale=fit\|integer\|stretch` | fit | How the Amiga screen is scaled to the panel |
 | `amithlon.cursor=0` | KMS cursor | The emulator draws the mouse pointer itself |
 | `amithlon.accel=off` | on | amithlon_fb refuses the emulator's drawing commands (the emulator draws itself) |
@@ -410,6 +423,7 @@ faster and never gets stuck:
 | tests/gl_stream | GL commands through the encoders into glstream.c on llvmpipe | `sh tests/gl_stream/run.sh`; with `MESA_GLES_VERSION_OVERRIDE=3.0` as on a chip without OpenGL ES 3.1 |
 | tests/w3d_host | Warp3D's renderer on llvmpipe | `sh tests/w3d_host/run.sh` |
 | tests/w3d_host/pictures.sh | 252 pictures of the renderer, byte for byte against `pictures.txt` (recorded on llvmpipe of Mesa 25.0.7; `--record` writes it again); `--counts N` prints the counters | `sh tests/w3d_host/pictures.sh` |
+| tests/w3d_host/gl21.sh | the renderer's OpenGL 2.1 side on a Mesa held to 2.1: w3d_host, gl_stream, and the 252 pictures against the OpenGL ES 3 side's (rounding may differ) | `sh tests/w3d_host/gl21.sh` |
 | tests/w3d_compare/ring_run.sh | what warp3d_native.c writes into the ring for a scripted run of calls, against `ring-expected.txt`; with an older warp3d_native.c as argument, old against new with pictures | `sh tests/w3d_compare/ring_run.sh` |
 | tests/w3d_compare | our Warp3D.library against the original 4.2 with its Permedia2 driver: the same calls, results and drawing compared; intended differences and open gaps are in `known-differences.txt`; needs `amiga/warp3d/build.sh` first | `sh tests/w3d_compare/run.sh` |
 
@@ -454,7 +468,8 @@ In Amithlon under QEMU:
 | Test | Result |
 |---|---|
 | gl_stream | 73/73; with OpenGL ES 3.0 only 71/71 |
-| w3d_host | 90/90 |
+| w3d_host | 107/107 |
+| gl21.sh | w3d_host 107/107, gl_stream 73/73, 244 pictures the same, 8 differ by rounding |
 | w3d_compare | 157 cases, 56 known differences, 0 failures |
 | ppc_cpu (both hosts, interpreter and JIT, 300,000 random instructions) | pass |
 | swap_test (interpreter and JIT) | pass |
@@ -462,7 +477,7 @@ In Amithlon under QEMU:
 | clut_test (in Amithlon, 8-bit Workbench) | 14/14 |
 | jobs_loadseg (lha, arc by name, in Amithlon) | 2/2 |
 | agl_test | 19/19 |
-| es_test (ES 2 / ES 3) | 24/24, 36/36 |
+| es_test (ES 2 / ES 3) | 24/24, 37/37 |
 | carry_test (in Amithlon) | 264,000 cases, 0 wrong (119,024 wrong before the fix) |
 | warpos_test | 20/20 |
 | powerup_test (with the hook checks) | 32/32 |
@@ -550,7 +565,9 @@ Demos from Pouet's Amiga PPC/RTG list (under QEMU's emulated CPU, so slowly):
   further; the PPC version, with the 68k mostly idle, keeps time.
 - Real hardware: everything above was tested under QEMU, with Mesa on
   llvmpipe and virtio-gpu. Intel, AMD and NVIDIA GPUs still have to be
-  measured.
+  measured, and `amithlon.gl21=1` needs its first chip of that age.
+- The OpenGL ES 3 side reads a Z value of exactly 1.0 back as 0.99609
+  (`depth_fragment_source` in render3d.c); the OpenGL 2.1 side reads 1.0.
 - PPCStartTask and PPCStopTask (PowerUp's debugger interface) do nothing;
   exception hooks cannot resume a crashed task.
 - Programs that end on their own need screenshots taken while they run:

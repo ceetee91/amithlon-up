@@ -23,10 +23,19 @@ struct r3d_memory {
 
 struct render3d;
 
+/* Set by the program before render3d_new: draw with desktop OpenGL 2.1
+ * instead, for a graphics chip without OpenGL ES 3. */
+extern int render3d_gl21;
+
 /* Makes a context on this display and makes it current in the calling
  * thread, which is the one that executes commands from then on. NULL, with
  * the reason in "why", if that cannot be done. */
 struct render3d *render3d_new(EGLDisplay display, char *why, size_t why_size);
+
+/* Makes a renderer, has it draw a small picture and compares that, and ends
+ * it: 0, or -1 with the reason in "why". For graphics drivers that nobody
+ * has tried. No context is current afterwards. */
+int render3d_check(EGLDisplay display, char *why, size_t why_size);
 
 /* A new ring: every context and texture goes away. */
 void render3d_reset(struct render3d *renderer);

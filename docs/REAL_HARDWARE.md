@@ -276,6 +276,13 @@ Never type `of=/dev/sda` or `of=/dev/nvme0n1` from memory. Afterwards
    Workbench is not as it should be *(ran it; not looked into: that disk
    was made to be started from its CD)*.
 
+**An older graphics chip** (before about 2007; Intel's before 2011) cannot
+show the screen through OpenGL ES 3. The Amiga works all the same, with 3D
+drawn by the CPU, slowly. The log says `OpenGL ES 3 through Mesa cannot be
+started`. The option `amithlon.gl21=1` tries such a chip with OpenGL 2.1;
+*assumed* to work, no real one has run it, so a log of one is welcome
+([readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor)).
+
 Other screen modes are chosen in `Prefs/ScreenMode` as always. Only modes
 that fit the monitor's resolution are offered, because the resolution
 cannot be changed (section 7). Since 2026-10-13 the list has **the

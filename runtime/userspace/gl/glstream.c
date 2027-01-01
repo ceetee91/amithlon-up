@@ -59,6 +59,7 @@ struct glstream {
     unsigned long calls, unknown;
     unsigned char seen[(GLF_COUNT + 7) / 8];    /* functions logged once */
     int image_logs;
+    int said_es30;
 };
 
 static void arena_reset(struct glstream *gs);
@@ -298,7 +299,7 @@ static int context_command(struct glstream *gs, const struct r3d_gl_context *k)
         /* a chip with ES 3.0 only (Intel's Sandy Bridge); ogles3.library asks
          * the context for its version before it promises 3.1 */
         c->egl = eglCreateContext(gs->display, EGL_NO_CONFIG_KHR, share ? share->egl : EGL_NO_CONTEXT, es30);
-        if (c->egl)
+        if (c->egl && !gs->said_es30++)
             render3d_log("GL: no OpenGL ES 3.1 here; 3.0 it is\n");
     }
     eglBindAPI(EGL_OPENGL_ES_API);  /* as the Warp3D renderer has it */
@@ -407,7 +408,7 @@ static int swap_command(struct glstream *gs, const struct r3d_memory *memory, co
     uint8_t *rgba, *row;
     unsigned int bpp;
     uint32_t rows;
-    GLint read_framebuffer;
+    GLint read_framebuffer = c ? (GLint)c->framebuffer : 0;
 
     if (!c || !c->framebuffer || !k->width || !k->height)
         return -1;

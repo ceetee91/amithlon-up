@@ -952,6 +952,7 @@ int main(int argc, char **argv)
     display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
     if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor))
         die("no surfaceless EGL display");
+    render3d_gl21 = getenv("R3D_GL21") != 0;    /* the renderer's OpenGL 2.1 side */
     if (serve) {
         doorbell.work.address = AMIGA;
         doorbell.work.size = RING_BYTES;

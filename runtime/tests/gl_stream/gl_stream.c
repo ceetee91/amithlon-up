@@ -816,6 +816,7 @@ int main(int argc, char **argv)
         printf("gl_stream: no EGL display\n");
         return 2;
     }
+    render3d_gl21 = getenv("R3D_GL21") != 0;    /* the renderer's OpenGL 2.1 side */
     server.renderer = render3d_new(display, why, sizeof(why));
     if (!server.renderer) {
         printf("gl_stream: no renderer: %s\n", why);

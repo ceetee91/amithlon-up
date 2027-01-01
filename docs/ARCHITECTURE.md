@@ -880,6 +880,13 @@ What that surface is depends on the graphics device:
   LVDS, DSI) is taken if it is connected, otherwise the first other
   connected one, with the display controller that already drives it.
 
+**With the 3D parts in the image** (`make GL=1`) another program shows the
+screen first: `amithlon-gl`, through the graphics chip. The presenter
+described here takes over if that cannot start, and the renderer of the 3D
+libraries then runs beside it as a process of its own, on the CPU. Which
+chips that concerns, and the option `amithlon.gl21=1` for them, is in
+[readme_ppc.md](../readme_ppc.md#supervisor-userspacesupervisor).
+
 **amdgpu.** *Known from: read (the driver in Linux 7.2.7,
 `drivers/acpi/video_detect.c`); ran in QEMU only as far as "it loads and
 is skipped": QEMU has no AMD graphics chip, and no real machine has run it
