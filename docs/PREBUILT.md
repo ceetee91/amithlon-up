@@ -6,7 +6,7 @@ and the PC makes everything else from them the first time the stick starts.
 
 ## For the user
 
-1. Write `amithlon-prebuilt.img.xz` (163 MiB; the stick image is 2.1 GiB,
+1. Write `amithlon-prebuilt.img.xz` (about 280 MiB; the stick image is 2.4 GiB,
    mostly empty) to a USB stick of 4 GB or more. balenaEtcher, Raspberry Pi
    Imager, GNOME Disks and Rufus write it as it is; elsewhere
    `xz -dc amithlon-prebuilt.img.xz | dd of=/dev/sdX bs=4M` (docs/REAL_HARDWARE.md). Its first partition, `AMITHLON`, is a FAT volume that every

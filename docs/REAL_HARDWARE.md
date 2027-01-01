@@ -116,7 +116,7 @@ amithlon/shared/              the files of PCGet and PCPut (section 14)
 amithlon/pictures/            pictures of the screen, made with Print Screen (section 15); appears at the first press
 amithlon/wifi.txt             the wireless network's name and passphrase; empty lines until filled in
 amithlon/firmware/            firmware files of wireless cards, of AMD graphics chips (amdgpu/) and
-                              of Intel's display (i915/*_dmc*), copied from the build host, and a
+                              of Intel's (i915/), copied from the build host, and a
                               README.txt that lists each with
                               its SHA-256
 amithlon/README.txt           a short version of this document
@@ -2897,12 +2897,12 @@ its helper modules (`/gpu/i915`), waits up to 15 seconds for the card of
 that chip, and the driver takes the screen over from the firmware's
 picture (dark for a moment). `i915` needs no firmware for a picture. From
 Skylake (2015) on it loads a small program for the display's power saving
-states (DMC); the stick has all that `i915.ko` names, 18 files of 140 KB
-together (the Coffee Lake of the OptiPlex takes `kbl_dmc_ver1_04.bin`).
+states (DMC; the Coffee Lake of the OptiPlex takes `kbl_dmc_ver1_04.bin`).
 The driver's firmware for the GPU's engines (GuC, HuC, GSC) is for
-drawing and video, which nothing here does, and is not on the stick; the
-chips that cannot start their engines without it (Alder Lake P on) say
-so and show the picture all the same. Without the right DMC file
+drawing and video. Chips from Alder Lake P on cannot start their engines
+without it: they say so and show the picture all the same, but the GPU
+cannot draw. The stick has all the files `i915.ko` names since 0.1.3;
+before, it had the DMC files only. Without the right DMC file
 the driver says so and keeps the display fully powered, which costs a
 little power and nothing else. The driver keeps its own settings for
 panel self refresh: unlike `amdgpu` it takes the presenter's report of

@@ -160,8 +160,8 @@ machine.
 
 - PCs without UEFI, and PCs with Secure Boot on.
 - Touch screens and pens (a touch screen works as a touchpad at best).
-- Some newer Intel graphics chips need firmware (GuC) that the stick
-  does not have yet; they may keep the firmware's picture.
+- Newer Intel graphics chips (Alder Lake P on) need firmware (GuC) to
+  draw. The stick has it since 0.1.3, but no such PC has tried it yet.
 - NVIDIA graphics with Linux's `nouveau` driver, and sound through an
   NVIDIA card's HDMI, have not met a real NVIDIA card yet. Reports are
   very welcome.

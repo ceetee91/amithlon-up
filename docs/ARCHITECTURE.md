@@ -965,11 +965,12 @@ image grows by 16 KB, the initramfs by 1.7 MB
 ([REAL_HARDWARE, section 17](REAL_HARDWARE.md#17-the-intel-graphics-driver)).
 It needs no firmware for a picture. Its display firmware (DMC,
 `i915/*_dmc*.bin`), from Skylake on, lets the display go into its power
-saving states; the stick has every DMC file `i915.ko` names, 18 files,
-140 KB.
+saving states.
 Without the right one the driver says so and keeps the display powered.
 The firmware for the GPU's engines (GuC, HuC, GSC) is for drawing and
-video and is not on the stick. Panel self refresh stays as the driver
+video. From Alder Lake P on the engines do not start without the GuC's, and
+there is no 3D on the GPU then. The stick has every file `i915.ko` names
+(up to 0.1.2 a stick had at most the DMC files). Panel self refresh stays as the driver
 sets it: `i915` takes the presenter's `DRM_IOCTL_MODE_DIRTYFB`
 (`intel_user_framebuffer_dirty()` flushes the surface for the display
 and tells panel self refresh and frame buffer compression that the

@@ -44,8 +44,8 @@ system can read and write. On it:
                                   NVIDIA graphics chips (what nouveau names,
                                   about 70 MB), and of
                                   AMD graphics chips (all of amdgpu/, about
-                                  38 MB: firmware()) and the display
-                                  firmware of Intel's (i915/*_dmc*, 0.3 MB),
+                                  38 MB: firmware()) and of Intel's
+                                  (what i915 names, about 10 MB),
                                   which are the makers'
                                   and are copied from the build host
                                   (--firmware-dir), with a list of what was
@@ -344,7 +344,7 @@ FIRMWARE = '''Firmware of network cards and graphics chips
 ===========================================
 
 A wireless card, some wired ones (Realtek, Broadcom), an AMD graphics
-chip and the display part of an Intel one, is handed its own programs by its Linux driver when it is switched
+chip and an Intel one, is handed its own programs by its Linux driver when it is switched
 on, from files that the maker
 publishes. The files here are those files, unchanged, as the Linux
 distribution of the computer
@@ -689,9 +689,8 @@ def firmware_wanted(a):
     initramfs may ask for, as mkinitramfs.py recorded them beside it
     (OUTPUT.wifi, OUTPUT.gpu, and OUTPUT.net for the wired network cards):
     (family, name) pairs. A name may end in /*
-    for a whole directory. For amdgpu that is all of amdgpu/, for i915 the
-    display's files (DMC) that i915.ko names: mkinitramfs.py (GPU_FIRMWARE)
-    says why."""
+    for a whole directory. For amdgpu that is all of amdgpu/, for i915 what
+    i915.ko names: mkinitramfs.py (GPU_FIRMWARE) says why."""
     if a.firmware_dir == 'none':
         return []
     wanted = []
