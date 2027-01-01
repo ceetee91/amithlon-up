@@ -69,6 +69,10 @@ make GL=1 PPC=1 prebuilt SETUP_OPTIONS='--iso "/path/AmigaOS XL.iso" --update /p
 
 Run `make wifi` first (on a host that is not x86: `CROSS=x86_64-linux-gnu-
 make wifi`), or the stick has no wireless network.
+`FIRMWARE=DIR` names the directory of `regulatory.db` and `regulatory.db.p7s`
+(the wireless-regdb package; Debian's `-upstream` ones, as the kernel checks
+their signature). Without them wireless cards keep to the channels that are
+allowed everywhere.
 
 Use `PREBUILT_OPTIONS` to pass options to mkusb.py, for example
 `--grub-dir` and `--stub`. Two are needed: `--firmware-dir`, a
